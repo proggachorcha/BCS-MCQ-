@@ -1173,15 +1173,17 @@ export const ExamView: React.FC<ExamViewProps> = ({
             aria-hidden="true"
             className="pointer-events-none absolute -right-10 -top-12 h-36 w-36 rounded-full bg-brass/12 dark:bg-brass/14"
           />
-          <div className="relative space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7]">
+          <div className="relative space-y-2">
+            <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7]">
               <ClipboardCheck className="h-3.5 w-3.5 text-emerald-brand dark:text-[#7de0b7] shrink-0" />
               <span>বিসিএস ও প্রিলিমিনারি পরীক্ষা</span>
             </div>
-            <h2 className="inline-block text-xl sm:text-2xl font-bold tracking-tight text-emerald-deep dark:text-ink">
-              পরীক্ষা ও অনুশীলন সাজান
+            <div>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-emerald-deep dark:text-ink">
+                পরীক্ষা ও অনুশীলন সাজান
+              </h2>
               <span className="editorial-underline" />
-            </h2>
+            </div>
             <p className="text-xs sm:text-[13px] text-ink-muted max-w-xl">
               বিষয়, প্রশ্নের সংখ্যা ও সময় নির্ধারণ করে নিজের মতো অনুশীলন বা মডেল টেস্ট দিন
             </p>

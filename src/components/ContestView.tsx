@@ -438,16 +438,18 @@ export const ContestView: React.FC<ContestViewProps> = ({
           className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full bg-brass/12 dark:bg-brass/14"
         />
         <div className="relative flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7]">
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7]">
               <Trophy className="h-3.5 w-3.5 text-brass shrink-0" />
               বাংলাদেশ সময় (BST) অনুযায়ী পরিচালিত
             </div>
-            <h1 className="mt-1.5 inline-block text-2xl font-bold tracking-tight text-emerald-deep dark:text-ink">
-              প্রতিযোগিতা (Contest)
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-emerald-deep dark:text-ink">
+                প্রতিযোগিতা (Contest)
+              </h1>
               <span className="editorial-underline" />
-            </h1>
-            <p className="mt-1.5 text-xs sm:text-[13px] text-ink-muted max-w-xl">
+            </div>
+            <p className="text-xs sm:text-[13px] text-ink-muted max-w-xl">
               নিবন্ধন করে স্থায়ী ৬-অঙ্কের রোল নম্বর নিন, নির্ধারিত সময়ে পরীক্ষা দিন এবং OMR ও সনদপত্র সংগ্রহ করুন।
             </p>
           </div>
