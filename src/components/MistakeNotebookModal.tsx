@@ -157,16 +157,18 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
-            <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-bad">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-bad">
                 <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
                 <span>স্মার্ট স্পেসড রিভিশন</span>
               </div>
-              <h1 className="mt-0.5 inline-block text-xl sm:text-2xl font-bold text-emerald-deep dark:text-ink leading-snug">
-                ভুল খাতা ও স্মার্ট রিভিশন
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-emerald-deep dark:text-ink leading-snug">
+                  ভুল খাতা ও স্মার্ট রিভিশন
+                </h1>
                 <span className="editorial-underline" />
-              </h1>
-              <p className="mt-1 text-[13px] text-ink-muted leading-relaxed tabular-nums">
+              </div>
+              <p className="text-[13px] text-ink-muted leading-relaxed tabular-nums">
                 {dueQuestions.length > 0
                   ? `আজকের রিভিশন ${toBanglaDigits(dueQuestions.length)}টি · মোট জমা ${toBanglaDigits(mistakeQuestions.length)}টি`
                   : mistakeQuestions.length > 0

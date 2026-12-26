@@ -6,7 +6,7 @@ import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
 const OWNER_ADMIN_EMAIL = 'nafitheqa@gmail.com';
-const PRIMARY_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_MODEL = 'gemini-helium';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 interface FirebaseConfigSubset {
@@ -223,7 +223,7 @@ async function runInteractionFastWithFallback(
       status === 500 ||
       /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|too_many_requests/i.test(msg)
     ) {
-      console.warn(`Primary model ${PRIMARY_MODEL} failed (${status || msg}), falling back to ${FALLBACK_MODEL}`);
+      console.log(`Model ${PRIMARY_MODEL} busy, routing to ${FALLBACK_MODEL}`);
       return (await ai.interactions.create({
         ...params,
         model: FALLBACK_MODEL,

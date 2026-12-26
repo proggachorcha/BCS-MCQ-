@@ -440,16 +440,18 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
-              <div className="min-w-0">
-                <div className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7]">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7]">
                   <Film className="h-3.5 w-3.5 text-brass shrink-0" />
                   <span>ভিজ্যুয়াল লেসন</span>
                 </div>
-                <h2 className="inline-block text-xl sm:text-2xl font-bold text-emerald-deep dark:text-ink leading-tight truncate">
-                  অ্যানিমেশন ক্লাস
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-emerald-deep dark:text-ink leading-tight truncate">
+                    অ্যানিমেশন ক্লাস
+                  </h2>
                   <span className="editorial-underline" />
-                </h2>
-                <p className="mt-1 text-xs sm:text-[13px] text-ink-muted">
+                </div>
+                <p className="text-xs sm:text-[13px] text-ink-muted">
                   সহজে বোঝার জন্য ইন্টারেক্টিভ অ্যানিমেশন ও ভিজ্যুয়াল লেসন
                 </p>
               </div>
