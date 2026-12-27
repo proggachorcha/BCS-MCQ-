@@ -192,6 +192,8 @@ import {
   AI_GK_UPDATED_EVENT,
   loadAiGkQueueState,
   runAutonomousAiGkSweep,
+  startAiGkCloudSync,
+  stopAiGkCloudSync,
 } from './lib/aiGkAutoPilot';
 import { formatScoreBn, toBanglaDigits } from './lib/bangladesh';
 import { Toast } from './components/Toast';
@@ -2762,17 +2764,32 @@ export default function App() {
     [db.questions, approvedSubmitted],
   );
 
+  const [aiCloudLoaded, setAiCloudLoaded] = useState(false);
+
   useEffect(() => {
     const syncPending = () => {
       const q = loadAiGkQueueState();
       setAiPendingCount(q.updates.length + q.newQuestions.length);
+      setAiCloudLoaded(Boolean(q.cloudLoaded));
     };
+    syncPending();
     window.addEventListener(AI_GK_UPDATED_EVENT, syncPending);
     return () => window.removeEventListener(AI_GK_UPDATED_EVENT, syncPending);
   }, []);
 
   useEffect(() => {
-    if (!isAdmin || !user || !allQuestions.length) return;
+    if (!isAdmin || !user) {
+      stopAiGkCloudSync();
+      return;
+    }
+    const unsubscribe = startAiGkCloudSync();
+    return () => {
+      unsubscribe();
+    };
+  }, [isAdmin, user]);
+
+  useEffect(() => {
+    if (!isAdmin || !user || !aiCloudLoaded || !allQuestions.length) return;
     const timer = window.setTimeout(() => {
       void runAutonomousAiGkSweep(allQuestions, { mode: 'auto' }).then((res) => {
         if (res && (res.newUpdates > 0 || res.newQuestions > 0)) {
@@ -2785,7 +2802,7 @@ export default function App() {
       });
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [isAdmin, user, allQuestions, showToast]);
+  }, [isAdmin, user, aiCloudLoaded, allQuestions, showToast]);
 
   const dueMistakeQuestions = useMemo(() => {
     if (!mistakeIds.length || !allQuestions.length) return [];

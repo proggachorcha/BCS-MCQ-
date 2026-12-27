@@ -819,6 +819,52 @@
       },
       "required": ["actionType", "title", "summary", "status", "undoable", "createdBy", "createdAt", "updatedAt"]
     },
+    "AiGkMeta": {
+      "title": "AiGkMeta",
+      "description": "Compact owner-admin-only sync state for AI GK auto-monitor (no error logs, bounded checkedAtById map pruned to 7 days).",
+      "type": "object",
+      "properties": {
+        "autoEnabled": { "type": "boolean" },
+        "checkedAtById": { "type": "object" },
+        "lastAuditAt": { "type": "number" },
+        "lastGeneratedDay": { "type": "string", "maxLength": 10 },
+        "lastAutoSweepAt": { "type": "number" },
+        "lastSummary": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["autoEnabled", "checkedAtById", "updatedBy", "updatedAt"]
+    },
+    "AiGkPendingItem": {
+      "title": "AiGkPendingItem",
+      "description": "Ephemeral owner-admin-only AI GK proposal synced across PC and phone. Permanently deleted immediately when accepted (sent to Google Sheet) or dismissed.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["update", "new"] },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "origCat": { "type": "string", "maxLength": 120 },
+        "origQ": { "type": "string", "maxLength": 1200 },
+        "origOpts": { "type": "array", "items": { "type": "string" } },
+        "origAns": { "type": "number" },
+        "origExp": { "type": "string", "maxLength": 1500 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "cat": { "type": "string", "maxLength": 120 },
+        "q": { "type": "string", "maxLength": 2000 },
+        "opts": { "type": "array", "items": { "type": "string" } },
+        "ans": { "type": "number" },
+        "exp": { "type": "string", "maxLength": 4000 },
+        "sources": { "type": "array", "items": { "type": "object" } },
+        "createdAtMs": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "kind", "questionId", "origCat", "origQ", "origOpts", "origAns", "origExp",
+        "reason", "cat", "q", "opts", "ans", "exp", "sources",
+        "createdAtMs", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
     "MathShortcut": {
       "title": "MathShortcut",
       "description": "Public math shortcut and formula flashcard curated by the verified owner admin.",
@@ -1261,6 +1307,14 @@
     "/aiActionLogs/{logId}": {
       "schema": { "$ref": "#/entities/AiActionLog" },
       "description": "Strictly admin-only AI Assistant action log with undo metadata."
+    },
+    "/aiGkMeta/{configId}": {
+      "schema": { "$ref": "#/entities/AiGkMeta" },
+      "description": "Strictly owner-admin-only compact sync state for AI GK auto-monitor across devices."
+    },
+    "/aiGkPending/{proposalId}": {
+      "schema": { "$ref": "#/entities/AiGkPendingItem" },
+      "description": "Strictly owner-admin-only ephemeral pending AI GK update confirmations and new question drafts; permanently deleted upon accept or dismiss."
     },
     "/mathShortcuts/{shortcutId}": {
       "schema": { "$ref": "#/entities/MathShortcut" },

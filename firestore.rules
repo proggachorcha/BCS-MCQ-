@@ -748,6 +748,56 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAiGkMeta(data) {
+      return data.keys().hasAll(['autoEnabled', 'checkedAtById', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'autoEnabled', 'checkedAtById', 'lastAuditAt', 'lastGeneratedDay',
+          'lastAutoSweepAt', 'lastSummary', 'updatedBy', 'updatedAt'
+        ])
+        && data.autoEnabled is bool
+        && data.checkedAtById is map && data.checkedAtById.size() <= 600
+        && (!('lastAuditAt' in data) || (data.lastAuditAt is number && data.lastAuditAt >= 0))
+        && (!('lastGeneratedDay' in data) || (data.lastGeneratedDay is string && data.lastGeneratedDay.size() <= 10))
+        && (!('lastAutoSweepAt' in data) || (data.lastAutoSweepAt is number && data.lastAutoSweepAt >= 0))
+        && (!('lastSummary' in data) || (data.lastSummary is string && data.lastSummary.size() <= 300))
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiGkPendingItem(data) {
+      return data.keys().hasAll([
+          'kind', 'questionId', 'origCat', 'origQ', 'origOpts', 'origAns', 'origExp',
+          'reason', 'cat', 'q', 'opts', 'ans', 'exp', 'sources',
+          'createdAtMs', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'kind', 'questionId', 'origCat', 'origQ', 'origOpts', 'origAns', 'origExp',
+          'reason', 'cat', 'q', 'opts', 'ans', 'exp', 'sources',
+          'createdAtMs', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.kind is string && (data.kind in ['update', 'new'])
+        && data.questionId is string && data.questionId.size() <= 128
+        && data.origCat is string && data.origCat.size() <= 120
+        && data.origQ is string && data.origQ.size() <= 1200
+        && data.origOpts is list && data.origOpts.size() <= 4
+        && (data.origOpts.size() == 0 || data.origOpts[0] is string)
+        && data.origAns is number && data.origAns >= 0 && data.origAns <= 3
+        && data.origExp is string && data.origExp.size() <= 1500
+        && data.reason is string && data.reason.size() <= 500
+        && data.cat is string && data.cat.size() >= 1 && data.cat.size() <= 120
+        && data.q is string && data.q.size() >= 1 && data.q.size() <= 2000
+        && data.opts is list && data.opts.size() >= 2 && data.opts.size() <= 4
+        && data.opts[0] is string
+        && data.ans is number && data.ans >= 0 && data.ans < data.opts.size()
+        && data.exp is string && data.exp.size() <= 4000
+        && data.sources is list && data.sources.size() <= 4
+        && (data.sources.size() == 0 || data.sources[0] is map)
+        && data.createdAtMs is number && data.createdAtMs >= 0
+        && data.createdBy is string && isValidId(data.createdBy) && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---------- /users/{userId} (Strict PII Isolation) ----------
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -1720,6 +1770,52 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'undoable', 'updatedAt']);
       allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // ---------- /aiGkMeta/{configId} (Strictly Owner-Only AI GK Sync State) ----------
+    match /aiGkMeta/{configId} {
+      allow get: if isValidId(configId) && configId == 'main' && isAdmin();
+      allow list: if false;
+      allow create: if isValidId(configId)
+        && configId == 'main'
+        && isAdmin()
+        && isValidAiGkMeta(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && configId == 'main'
+        && isAdmin()
+        && isValidAiGkMeta(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'autoEnabled', 'checkedAtById', 'lastAuditAt', 'lastGeneratedDay',
+          'lastAutoSweepAt', 'lastSummary', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(configId) && configId == 'main' && isAdmin();
+    }
+
+    // ---------- /aiGkPending/{proposalId} (Strictly Owner-Only Ephemeral AI GK Proposals) ----------
+    match /aiGkPending/{proposalId} {
+      allow get: if isValidId(proposalId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(proposalId)
+        && isAdmin()
+        && isValidAiGkPendingItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(proposalId)
+        && isAdmin()
+        && isValidAiGkPendingItem(incoming())
+        && incoming().kind == existing().kind
+        && incoming().questionId == existing().questionId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'origCat', 'origQ', 'origOpts', 'origAns', 'origExp',
+          'reason', 'cat', 'q', 'opts', 'ans', 'exp', 'sources',
+          'createdAtMs', 'updatedAt'
+        ]);
+      allow delete: if isValidId(proposalId) && isAdmin();
     }
 
     // ---------- /ludoCodes/{code} (Exact Ludo Room Code Lookup, Zero Scraping) ----------

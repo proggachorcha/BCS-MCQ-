@@ -23,9 +23,13 @@ import {
   abortAiGkSweep,
   getTimeSensitivePool,
   loadAiGkQueueState,
+  removeAiGkNewProposal,
+  removeAiGkUpdateProposal,
+  removeAllAiGkNewProposals,
   runAutonomousAiGkSweep,
+  setAiGkAutoEnabled,
+  setAiGkError,
   subscribeAiGkProgress,
-  updateAiGkQueueState,
   type AiGkLiveProgress,
   type AiGkQueueState,
   type AiNewQuestionProposal,
@@ -81,15 +85,10 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
 
   const handleToggleAuto = () => {
     const nextEnabled = !queueState.autoEnabled;
-    const updated = updateAiGkQueueState((prev) => ({
-      ...prev,
-      autoEnabled: nextEnabled,
-      lastError: undefined,
-    }));
-    setQueueState(updated);
+    void setAiGkAutoEnabled(nextEnabled);
     onToast(
       nextEnabled
-        ? 'AI স্বয়ংক্রিয় মনিটর চালু করা হয়েছে — নিজে থেকেই প্রশ্ন যাচাই ও নতুন প্রশ্ন রেডি রাখবে।'
+        ? 'AI স্বয়ংক্রিয় মনিটর চালু করা হয়েছে — সব ডিভাইসে সিঙ্ক হয়ে প্রশ্ন যাচাই ও রেডি রাখবে।'
         : 'AI স্বয়ংক্রিয় মনিটর বন্ধ করা হয়েছে।',
     );
   };
@@ -121,11 +120,8 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
   const handleConfirmUpdate = async (proposal: AiUpdateProposal) => {
     const existing = questions.find((q) => q.id === proposal.id);
     if (!existing) {
-      updateAiGkQueueState((prev) => ({
-        ...prev,
-        updates: prev.updates.filter((u) => u.id !== proposal.id),
-      }));
-      onToast('মূল প্রশ্নটি আর প্রশ্নব্যাংকে পাওয়া যায়নি; তালিকা থেকে সরানো হয়েছে।');
+      await removeAiGkUpdateProposal(proposal);
+      onToast('মূল প্রশ্নটি আর প্রশ্নব্যাংকে পাওয়া যায়নি; তালিকা ও Firestore থেকে মুছে ফেলা হয়েছে।');
       return;
     }
 
@@ -140,20 +136,21 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
         exp: proposal.updatedExp,
       };
       await onApplyQuestionUpdate(existing.id, updatedQuestion);
-      updateAiGkQueueState((prev) => ({
-        ...prev,
-        updates: prev.updates.filter((u) => u.id !== proposal.id),
-      }));
+      await removeAiGkUpdateProposal(proposal);
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleDismissUpdate = (id: string) => {
-    updateAiGkQueueState((prev) => ({
-      ...prev,
-      updates: prev.updates.filter((u) => u.id !== id),
-    }));
+  const handleDismissUpdate = (proposal: AiUpdateProposal) => {
+    setBusyId(proposal.id);
+    void removeAiGkUpdateProposal(proposal)
+      .then(() => {
+        onToast('প্রস্তাবটি বাতিল করে Firestore থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।');
+      })
+      .finally(() => {
+        setBusyId(null);
+      });
   };
 
   const handleApproveSingleNew = async (item: AiNewQuestionProposal) => {
@@ -169,10 +166,7 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
         src: 'sheet',
       };
       await onApproveNewQuestions([toInsert]);
-      updateAiGkQueueState((prev) => ({
-        ...prev,
-        newQuestions: prev.newQuestions.filter((n) => n.draftId !== item.draftId),
-      }));
+      await removeAiGkNewProposal(item.draftId);
     } finally {
       setBusyId(null);
     }
@@ -182,6 +176,7 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
     if (!queueState.newQuestions.length || bulkBusy) return;
     setBulkBusy(true);
     try {
+      const draftIds = queueState.newQuestions.map((n) => n.draftId);
       const batch: Question[] = queueState.newQuestions.map((item, idx) => ({
         id: `ai_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
         cat: item.cat,
@@ -192,20 +187,34 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
         src: 'sheet',
       }));
       await onApproveNewQuestions(batch);
-      updateAiGkQueueState((prev) => ({
-        ...prev,
-        newQuestions: [],
-      }));
+      await removeAllAiGkNewProposals(draftIds);
     } finally {
       setBulkBusy(false);
     }
   };
 
   const handleDismissNew = (draftId: string) => {
-    updateAiGkQueueState((prev) => ({
-      ...prev,
-      newQuestions: prev.newQuestions.filter((n) => n.draftId !== draftId),
-    }));
+    setBusyId(draftId);
+    void removeAiGkNewProposal(draftId)
+      .then(() => {
+        onToast('প্রশ্নটি বাতিল করে Firestore থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।');
+      })
+      .finally(() => {
+        setBusyId(null);
+      });
+  };
+
+  const handleDismissAllNew = () => {
+    if (!queueState.newQuestions.length || bulkBusy) return;
+    const draftIds = queueState.newQuestions.map((n) => n.draftId);
+    setBulkBusy(true);
+    void removeAllAiGkNewProposals(draftIds)
+      .then(() => {
+        onToast('সব অপেক্ষমান নতুন প্রশ্ন Firestore থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।');
+      })
+      .finally(() => {
+        setBulkBusy(false);
+      });
   };
 
   const pendingTotal = queueState.updates.length + queueState.newQuestions.length;
@@ -327,9 +336,7 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
               <div className="flex-1 leading-relaxed">{queueState.lastError}</div>
               <button
                 type="button"
-                onClick={() =>
-                  updateAiGkQueueState((prev) => ({ ...prev, lastError: undefined }))
-                }
+                onClick={() => setAiGkError(undefined)}
                 className="shrink-0 opacity-80 hover:opacity-100 cursor-pointer"
                 aria-label="বন্ধ করুন"
               >
@@ -400,7 +407,7 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => handleDismissUpdate(item.id)}
+                            onClick={() => handleDismissUpdate(item)}
                             className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <X className="h-3.5 w-3.5" />
@@ -515,9 +522,7 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
                   <button
                     type="button"
                     disabled={bulkBusy}
-                    onClick={() =>
-                      updateAiGkQueueState((prev) => ({ ...prev, newQuestions: [] }))
-                    }
+                    onClick={handleDismissAllNew}
                     className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-ink-muted hover:text-bad transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

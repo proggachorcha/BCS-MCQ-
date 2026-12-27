@@ -170,6 +170,99 @@ async function fetchLiveCurrentAffairsNews(focus?: string): Promise<NewsHeadline
   return combined;
 }
 
+const SOURCE_STOPWORDS = new Set([
+  'এবং', 'কিন্তু', 'অথবা', 'জন্য', 'সাথে', 'থেকে', 'মধ্যে', 'হয়েছে', 'হয়েছে', 'করেছে',
+  'হবে', 'করে', 'করা', 'নিয়ে', 'নিয়ে', 'কোন', 'কোনটি', 'কোথায়', 'কোথায়', 'কবে',
+  'বর্তমান', 'সর্বশেষ', 'সাম্প্রতিক', 'নতুন', 'সাল', 'সালে', 'সালের', 'নাম', 'কী', 'কি',
+  'হলো', 'হল', 'একটি', 'এটি', 'তার', 'তাদের', 'বাংলাদেশ', 'বাংলাদেশের', 'বাংলাদেশে',
+  'ভারত', 'ভারতের', 'ভারতে', 'বিশ্ব', 'বিশ্বের', 'আন্তর্জাতিক', 'জাতীয়', 'জাতীয়',
+  'সরকারি', 'সরকার', 'মন্ত্রণালয়', 'মন্ত্রণালয়', 'বিশ্ববিদ্যালয়', 'বিশ্ববিদ্যালয়',
+  'জেলা', 'জেলার', 'উপজেলা', 'অবস্থিত', 'প্রথম', 'দ্বিতীয়', 'দ্বিতীয়', 'তৃতীয়',
+  'তৃতীয়', 'সঠিক', 'উত্তর', 'ব্যাখ্যা', 'প্রশ্ন', 'মোট', 'সংখ্যা', 'তথ্য', 'পরিবর্তন',
+  'অনুযায়ী', 'অনুযায়ী', 'হিসেবে', 'যায়', 'যায়', 'নয়', 'নয়', 'the', 'and', 'for',
+  'with', 'from', 'that', 'this', 'what', 'which', 'when', 'where', 'who', 'into',
+  'over', 'after', 'before', 'about', 'latest', 'news', 'update', 'report', 'bangladesh',
+  'india', 'world', 'global', 'national', 'government', 'university', 'minister',
+  'bbc', 'bangla', 'anandabazar', 'patrika', 'abp', 'ananda', 'prothom', 'alo',
+]);
+
+const NOISE_HEADLINE_RE =
+  /(weather\s*update|তাপমাত্রা|আবহাওয়া|আবহাওয়া|শীত|বৃষ্টিপাত|রাশিফল|horoscope|ক্রিকেট\s*লাইভ|লাইভ\s*স্কোর|আজকের\s*বাজারদর|স্বর্ণের\s*দাম|রূপার\s*দাম)/i;
+
+const WEATHER_TOPIC_RE = /(আবহাওয়া|আবহাওয়া|তাপমাত্রা|জলবায়ু|জলবায়ু|ঘূর্ণিঝড়|ঘূর্ণিঝড়|weather|climate|monsoon|cyclone)/i;
+
+function extractMeaningfulTokens(text: string): string[] {
+  const cleaned = (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0980-\u09ff\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  for (const part of cleaned.split(' ')) {
+    if (part.length < 3) continue;
+    if (/^\d+$/.test(part) && part.length < 4) continue;
+    if (SOURCE_STOPWORDS.has(part)) continue;
+    if (!seen.has(part)) {
+      seen.add(part);
+      tokens.push(part);
+    }
+  }
+  return tokens;
+}
+
+function pickRelevantSourcesForItem(
+  headlines: NewsHeadlineItem[],
+  selectedIndices: unknown,
+  targetText: string,
+): Array<{ url: string; title: string }> {
+  if (!headlines.length || !Array.isArray(selectedIndices) || selectedIndices.length === 0) {
+    return [];
+  }
+  const targetTokens = new Set(extractMeaningfulTokens(targetText));
+  if (targetTokens.size === 0) return [];
+  const isWeatherQuestion = WEATHER_TOPIC_RE.test(targetText);
+
+  const uniqueIndices = new Set<number>();
+  for (const raw of selectedIndices) {
+    const idx = Math.floor(Number(raw));
+    if (idx >= 1 && idx <= headlines.length) {
+      uniqueIndices.add(idx - 1);
+    }
+  }
+
+  const matched: Array<{ url: string; title: string; score: number }> = [];
+  for (const idx of uniqueIndices) {
+    const h = headlines[idx];
+    if (!h || !h.url.startsWith('https://')) continue;
+    if (!isWeatherQuestion && NOISE_HEADLINE_RE.test(h.title)) continue;
+
+    // Strip trailing publication suffix (" - BBC", " - Anandabazar Patrika") before matching
+    const cleanTitle = h.title.replace(/\s+[-–|]\s+[^-–|]{2,40}$/, '').trim();
+    const titleTokens = extractMeaningfulTokens(cleanTitle);
+    let overlapCount = 0;
+    let strongOverlap = false;
+    for (const tok of titleTokens) {
+      if (targetTokens.has(tok)) {
+        overlapCount += 1;
+        if (tok.length >= 8) strongOverlap = true;
+      }
+    }
+
+    if (overlapCount >= 2 || (overlapCount >= 1 && strongOverlap)) {
+      matched.push({
+        url: h.url.slice(0, 500),
+        title: h.title.slice(0, 180),
+        score: overlapCount + (strongOverlap ? 1 : 0),
+      });
+    }
+  }
+
+  matched.sort((a, b) => b.score - a.score);
+  return matched.slice(0, 3).map(({ url, title }) => ({ url, title }));
+}
+
 function parseJsonSafe<T>(rawText: string, fallback: T): T {
   const trimmed = (rawText || '').trim();
   if (!trimmed) return fallback;
@@ -308,22 +401,23 @@ async function startServer(): Promise<void> {
     const liveHeadlines = await fetchLiveCurrentAffairsNews();
     const newsDigest = liveHeadlines
       .slice(0, 14)
-      .map((h, i) => `${i + 1}. ${h.title} (${h.pubDate || todayIso})`)
+      .map((h, i) => `[S${i + 1}] ${h.title} (${h.pubDate || todayIso})`)
       .join('\n');
 
     const systemInstruction = [
       `Today's date is ${todayIso}. You are an expert Bangladesh BCS & competitive exam editor.`,
-      'Verify each provided MCQ against current verified facts and the live recent news digest.',
+      'Verify each provided MCQ against current verified facts and the numbered live news digest ([S1], [S2], ...).',
       'Flag `needsUpdate: true` ONLY when a factual answer, current officeholder/leader, latest statistic/budget, award winner, member count, or time-sensitive current affair has actually changed or is factually wrong.',
       'Keep static historical facts unchanged (`needsUpdate: false`).',
       'Whenever `needsUpdate: true`, write natural, crystal-clear Bengali for `reason`, `updatedQuestion`, `updatedOpts` (4 distinct options), `updatedAns` (0-3), and `updatedExp` (concise verified explanation with date/year context).',
+      'For `sourceIndices`, include ONLY the 1-based headline numbers [S#] that are DIRECTLY about the exact same fact, institution, person, or event as THAT specific question. NEVER attach unrelated news (politics, weather, crime, sports) just to have a source. Return [] if no headline directly matches that question.',
     ].join(' ');
 
     try {
       const interaction = await runInteractionFastWithFallback(ai, {
         input:
           `Check these ${batch.length} BCS GK questions as of ${todayIso}.\n` +
-          (newsDigest ? `Recent verified news headlines:\n${newsDigest}\n\n` : '') +
+          (newsDigest ? `Recent numbered news headlines:\n${newsDigest}\n\n` : '') +
           `Questions JSON:\n${JSON.stringify(batch)}`,
         system_instruction: systemInstruction,
         store: false,
@@ -346,6 +440,7 @@ async function startServer(): Promise<void> {
                     updatedOpts: { type: 'array', items: { type: 'string' } },
                     updatedAns: { type: 'integer' },
                     updatedExp: { type: 'string' },
+                    sourceIndices: { type: 'array', items: { type: 'integer' } },
                   },
                   required: ['id', 'needsUpdate', 'reason'],
                 },
@@ -361,6 +456,7 @@ async function startServer(): Promise<void> {
         { items: [] },
       );
       const byId = new Map(batch.map((q) => [q.id, q]));
+      const digestHeadlines = liveHeadlines.slice(0, 14);
       const updates = (Array.isArray(parsed.items) ? parsed.items : [])
         .map((row) => {
           const orig = byId.get(String(row?.id || ''));
@@ -374,23 +470,32 @@ async function startServer(): Promise<void> {
             0,
             Math.min(finalOpts.length - 1, Math.floor(Number(row.updatedAns ?? orig.ans))),
           );
+          const updatedQuestion =
+            String(row.updatedQuestion || orig.q).trim().slice(0, 2000) || orig.q;
+          const updatedExp = String(row.updatedExp || orig.exp).trim().slice(0, 4000);
+          const reason = String(row.reason || 'সাম্প্রতিক তথ্য পরিবর্তন হয়েছে').slice(0, 500);
+          const itemSources = pickRelevantSourcesForItem(
+            digestHeadlines,
+            row.sourceIndices,
+            `${orig.q} ${updatedQuestion} ${reason} ${updatedExp}`,
+          );
           return {
             id: orig.id,
-            reason: String(row.reason || 'সাম্প্রতিক তথ্য পরিবর্তন হয়েছে').slice(0, 500),
+            reason,
             updatedCat: String(row.updatedCat || orig.cat).trim().slice(0, 120) || orig.cat,
-            updatedQuestion: String(row.updatedQuestion || orig.q).trim().slice(0, 2000) || orig.q,
+            updatedQuestion,
             updatedOpts: finalOpts,
             updatedAns: finalAns,
-            updatedExp: String(row.updatedExp || orig.exp).trim().slice(0, 4000),
+            updatedExp,
+            sources: itemSources,
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      const sources = liveHeadlines.slice(0, 4).map((h) => ({ url: h.url, title: h.title }));
       res.json({
         checkedCount: batch.length,
         updates,
-        sources,
+        sources: [],
         checkedAtMs: Date.now(),
       });
     } catch (err) {
@@ -419,16 +524,17 @@ async function startServer(): Promise<void> {
 
     const todayIso = new Date().toISOString().slice(0, 10);
     const liveHeadlines = await fetchLiveCurrentAffairsNews(focus);
-    const newsDigest = liveHeadlines
-      .slice(0, 16)
-      .map((h, i) => `${i + 1}. ${h.title} (${h.pubDate || todayIso})`)
+    const digestHeadlines = liveHeadlines.slice(0, 16);
+    const newsDigest = digestHeadlines
+      .map((h, i) => `[S${i + 1}] ${h.title} (${h.pubDate || todayIso})`)
       .join('\n');
 
     const systemInstruction = [
       `Today's date is ${todayIso}. You are an expert Bangladesh BCS Preliminary exam question setter.`,
-      'Use the provided recent verified news digest plus your verified knowledge of Bangladesh & international current affairs (appointments, summits, economy, budget, awards, sports, indices, treaties).',
+      'Use the provided numbered recent news digest ([S1], [S2], ...) plus your verified knowledge of Bangladesh & international current affairs (appointments, summits, economy, budget, awards, sports, indices, treaties).',
       'Create high-yield, unambiguous BCS-standard MCQs in crisp Bengali.',
       'Each MCQ MUST have exactly 4 distinct options, a valid zero-based correct answer index (0 to 3), and a concise verified explanation mentioning the relevant date/year.',
+      'For `sourceIndices`, include ONLY the 1-based headline numbers [S#] that DIRECTLY support THAT exact MCQ. NEVER attach unrelated news (weather, politics, crime, local gossip) just to fill a source list. Return [] if no headline directly matches that specific MCQ.',
       'Do NOT repeat or paraphrase any question from the provided existingSample list.',
     ].join(' ');
 
@@ -438,7 +544,7 @@ async function startServer(): Promise<void> {
           `Generate ${count} fresh BCS-standard Current Affairs MCQs in Bengali as of ${todayIso}.` +
           `\nTopic focus: ${focus}` +
           `\nCategory label: ${category}` +
-          (newsDigest ? `\n\nLive recent news headlines for grounding:\n${newsDigest}` : '') +
+          (newsDigest ? `\n\nNumbered recent news headlines for grounding:\n${newsDigest}` : '') +
           (existingSample.length > 0
             ? `\n\nAvoid duplicating these existing questions:\n${existingSample.join('\n')}`
             : ''),
@@ -460,6 +566,7 @@ async function startServer(): Promise<void> {
                     opts: { type: 'array', items: { type: 'string' } },
                     ans: { type: 'integer' },
                     exp: { type: 'string' },
+                    sourceIndices: { type: 'array', items: { type: 'integer' } },
                   },
                   required: ['cat', 'q', 'opts', 'ans', 'exp'],
                 },
@@ -485,21 +592,27 @@ async function startServer(): Promise<void> {
           const uniqueOpts = new Set(opts.map((o) => o.toLowerCase()));
           if (uniqueOpts.size < 4) return null;
           const ans = Math.max(0, Math.min(3, Math.floor(Number(item?.ans) || 0)));
+          const exp = String(item?.exp || '').trim().slice(0, 4000);
+          const itemSources = pickRelevantSourcesForItem(
+            digestHeadlines,
+            item.sourceIndices,
+            `${qText} ${opts[ans] || ''} ${exp}`,
+          );
           return {
             draftId: `ai_gk_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
             cat: String(item?.cat || category).trim().slice(0, 120) || category,
             q: qText,
             opts,
             ans,
-            exp: String(item?.exp || '').trim().slice(0, 4000),
+            exp,
+            sources: itemSources,
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      const sources = liveHeadlines.slice(0, 5).map((h) => ({ url: h.url, title: h.title }));
       res.json({
         questions: generated,
-        sources,
+        sources: [],
         generatedAtMs: Date.now(),
       });
     } catch (err) {
