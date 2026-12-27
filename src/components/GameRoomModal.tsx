@@ -6,6 +6,8 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Download,
   Eye,
   EyeOff,
   FileCode2,
@@ -142,6 +144,7 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
   // Inline card action states
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [editorDeleteConfirming, setEditorDeleteConfirming] = useState(false);
   const [githubStatus, setGithubStatus] = useState<GithubGamesStatus | null>(null);
   const [githubUploadFileName, setGithubUploadFileName] = useState('');
   const [githubHtmlInput, setGithubHtmlInput] = useState('');
@@ -399,6 +402,7 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
     setExistingPreviewHtml('');
     setUploadedFileName('');
     setFormError('');
+    setEditorDeleteConfirming(false);
     setEditorTab('form');
     setEditorOpen(true);
   }, []);
@@ -666,6 +670,67 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
       }
     },
     [activeBaseUrl, githubStatus, onToast],
+  );
+
+  const handleDownloadGameHtml = useCallback(
+    async (game: GameMetaItem) => {
+      try {
+        onToast('গেমটির HTML ফাইল প্রস্তুত হচ্ছে...');
+        let html = '';
+        if (game.sourceType === 'upload') {
+          html = await fetchGamePayload(game);
+        } else if (game.url) {
+          const targetUrl = normalizeGameUrl(game.url);
+          const res = await fetch(targetUrl);
+          if (!res.ok) throw new Error(`HTML ফাইল লোড করা যায়নি (HTTP ${res.status})`);
+          html = await res.text();
+        }
+        if (!html || !html.trim()) {
+          throw new Error('গেমটির কোনো HTML কোড পাওয়া যায়নি।');
+        }
+
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        const slug = slugifyGameFilename(game.title);
+        a.download = slug.endsWith('.html') ? slug : `${slug}.html`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        onToast(`“${game.title}” এর HTML সফলভাবে ডাউনলোড হয়েছে!`);
+      } catch (err) {
+        console.error('Download game HTML error:', err);
+        onToast(err instanceof Error ? err.message : 'HTML ডাউনলোড করতে সমস্যা হয়েছে।');
+      }
+    },
+    [onToast],
+  );
+
+  const handleCopyGameHtml = useCallback(
+    async (game: GameMetaItem) => {
+      try {
+        let html = '';
+        if (game.sourceType === 'upload') {
+          html = await fetchGamePayload(game);
+        } else if (game.url) {
+          const targetUrl = normalizeGameUrl(game.url);
+          const res = await fetch(targetUrl);
+          if (!res.ok) throw new Error(`HTML ফাইল লোড করা যায়নি (HTTP ${res.status})`);
+          html = await res.text();
+        }
+        if (!html || !html.trim()) {
+          throw new Error('গেমটির কোনো HTML কোড পাওয়া যায়নি।');
+        }
+        await navigator.clipboard.writeText(html);
+        onToast('HTML কোড ক্লিপবোর্ডে কপি করা হয়েছে!');
+      } catch (err) {
+        console.error('Copy game HTML error:', err);
+        onToast(err instanceof Error ? err.message : 'কোড কপি করতে সমস্যা হয়েছে।');
+      }
+    },
+    [onToast],
   );
 
   const activePreviewHtml = htmlInput.trim() ? htmlInput : existingPreviewHtml;
@@ -1039,111 +1104,85 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
                 {/* Admin-only Divided Management Bar */}
                 {isAdmin && (
                   <div className="border-t border-line/80 bg-surface-subtle/40 px-1.5 py-1">
-                    {confirmingDelete ? (
-                      <div className="flex items-center justify-between gap-1.5 px-1 py-0.5">
-                        <span className="text-[11px] font-semibold text-bad truncate">
-                          মুছে ফেলবেন?
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleConfirmDelete(game)}
-                            className="h-7 px-2.5 rounded-md bg-bad text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                          >
-                            হ্যাঁ
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setPendingDeleteId(null)}
-                            className="h-7 px-2.5 rounded-md border border-line bg-surface text-ink text-[11px] font-semibold cursor-pointer"
-                          >
-                            না
-                          </button>
-                        </div>
+                    <div className="grid grid-cols-[1fr_1px_1.5fr] items-center gap-1">
+                      <div className="grid grid-cols-2 items-center">
+                        <button
+                          type="button"
+                          disabled={!canMoveUp}
+                          onClick={() => void handleMove(globalIndex, -1)}
+                          title={
+                            !canReorder
+                              ? 'ক্রম বদলাতে “সব” ও “সাজানো ক্রম” রাখুন'
+                              : globalIndex <= 0
+                                ? 'এটিই প্রথম গেম'
+                                : 'আগে নিন'
+                          }
+                          aria-label="গেম আগে নিন"
+                          className="h-8 flex items-center justify-center rounded-md text-emerald-deep hover:bg-surface disabled:text-ink-muted disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMoveDown}
+                          onClick={() => void handleMove(globalIndex, 1)}
+                          title={
+                            !canReorder
+                              ? 'ক্রম বদলাতে “সব” ও “সাজানো ক্রম” রাখুন'
+                              : globalIndex >= filteredItems.length - 1
+                                ? 'এটিই শেষ গেম'
+                                : 'পরে নিন'
+                          }
+                          aria-label="গেম পরে নিন"
+                          className="h-8 flex items-center justify-center rounded-md text-emerald-deep hover:bg-surface disabled:text-ink-muted disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                    ) : (
-                      <div className="grid grid-cols-[1fr_1px_1.5fr] items-center gap-1">
-                        <div className="grid grid-cols-2 items-center">
-                          <button
-                            type="button"
-                            disabled={!canMoveUp}
-                            onClick={() => void handleMove(globalIndex, -1)}
-                            title={
-                              !canReorder
-                                ? 'ক্রম বদলাতে “সব” ও “সাজানো ক্রম” রাখুন'
-                                : globalIndex <= 0
-                                  ? 'এটিই প্রথম গেম'
-                                  : 'আগে নিন'
-                            }
-                            aria-label="গেম আগে নিন"
-                            className="h-8 flex items-center justify-center rounded-md text-emerald-deep hover:bg-surface disabled:text-ink-muted disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed transition-colors"
-                          >
-                            {isBusy ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!canMoveDown}
-                            onClick={() => void handleMove(globalIndex, 1)}
-                            title={
-                              !canReorder
-                                ? 'ক্রম বদলাতে “সব” ও “সাজানো ক্রম” রাখুন'
-                                : globalIndex >= filteredItems.length - 1
-                                  ? 'এটিই শেষ গেম'
-                                  : 'পরে নিন'
-                            }
-                            aria-label="গেম পরে নিন"
-                            className="h-8 flex items-center justify-center rounded-md text-emerald-deep hover:bg-surface disabled:text-ink-muted disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed transition-colors"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
 
-                        <span className="h-4 w-px bg-line-strong/60" aria-hidden="true" />
+                      <span className="h-4 w-px bg-line-strong/60" aria-hidden="true" />
 
-                        <div className="grid grid-cols-3 items-center">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => openEditEditor(game)}
-                            title="এডিট বা ফাইল পরিবর্তন"
-                            aria-label="গেম এডিট করুন"
-                            className="h-8 flex items-center justify-center rounded-md text-ink-muted hover:text-emerald-brand hover:bg-surface cursor-pointer transition-colors"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleToggleHidden(game)}
-                            title={game.hidden ? 'প্রকাশ করুন' : 'লুকান'}
-                            aria-label={game.hidden ? 'গেম প্রকাশ করুন' : 'গেম লুকান'}
-                            className="h-8 flex items-center justify-center rounded-md text-ink-muted hover:text-warn hover:bg-surface cursor-pointer transition-colors"
-                          >
-                            {game.hidden ? (
-                              <Eye className="h-3.5 w-3.5" />
-                            ) : (
-                              <EyeOff className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setPendingDeleteId(game.id)}
-                            title="মুছে ফেলুন"
-                            aria-label="গেম মুছে ফেলুন"
-                            className="h-8 flex items-center justify-center rounded-md text-ink-muted hover:text-bad hover:bg-bad-bg/60 cursor-pointer transition-colors"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                      <div className="grid grid-cols-3 items-center">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDownloadGameHtml(game)}
+                          title="HTML ব্যাকআপ ডাউনলোড"
+                          aria-label="গেমের HTML ডাউনলোড করুন"
+                          className="h-8 flex items-center justify-center rounded-md text-ink-muted hover:text-brass hover:bg-surface cursor-pointer transition-colors"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openEditEditor(game)}
+                          title="এডিট বা সেটিংস"
+                          aria-label="গেম এডিট করুন"
+                          className="h-8 flex items-center justify-center rounded-md text-ink-muted hover:text-emerald-brand hover:bg-surface cursor-pointer transition-colors"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleToggleHidden(game)}
+                          title={game.hidden ? 'প্রকাশ করুন (শিক্ষার্থীরা দেখতে পাবে)' : 'লুকিয়ে রাখুন (শিক্ষার্থীদের থেকে গোপন)'}
+                          aria-label={game.hidden ? 'গেম প্রকাশ করুন' : 'গেম লুকান'}
+                          className="h-8 flex items-center justify-center rounded-md text-ink-muted hover:text-warn hover:bg-surface cursor-pointer transition-colors"
+                        >
+                          {game.hidden ? (
+                            <Eye className="h-3.5 w-3.5" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          )}
+                        </button>
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
               </article>
@@ -1247,6 +1286,17 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">আবার শুরু</span>
               </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadGameHtml(playingGame)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/12 px-2.5 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer"
+                  title="এই গেমের HTML ফাইল ডাউনলোড করুন"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                  <span className="hidden sm:inline">HTML ব্যাকআপ</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void toggleNativeFullscreen()}
@@ -1388,6 +1438,43 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
             <div className="flex-1 overflow-y-auto p-4 sm:p-5">
               {editorTab === 'form' ? (
                 <div className="space-y-4">
+                  {/* Existing Game Code Backup & Download Banner */}
+                  {editingGame && (
+                    <div className="rounded-2xl border border-brass-line/80 bg-brass-tint/40 p-3 sm:p-4 space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="min-w-0">
+                          <h4 className="text-xs sm:text-[13px] font-bold text-emerald-deep dark:text-[#f0cf80] flex items-center gap-1.5">
+                            <FileCode2 className="h-4 w-4 text-brass shrink-0" />
+                            <span>সংরক্ষিত HTML কোড ব্যাকআপ ও ডাউনলোড</span>
+                          </h4>
+                          <p className="text-[11px] text-ink-muted mt-0.5 leading-relaxed">
+                            ডিভাইসে মূল ফাইল না থাকলেও এখান থেকে ১ ক্লিকে গেমটির বর্তমান কোড ডাউনলোড বা কপি করে এডিট করতে পারবেন।
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadGameHtml(editingGame)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brass-line bg-surface px-3 text-xs font-bold text-ink hover:border-brass hover:bg-brass-tint transition cursor-pointer shadow-xs"
+                            title="গেমটির সম্পূর্ণ HTML ফাইল ডাউনলোড করুন"
+                          >
+                            <Download className="h-3.5 w-3.5 text-brass" />
+                            <span>HTML ডাউনলোড</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyGameHtml(editingGame)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-bold text-ink hover:bg-surface-subtle transition cursor-pointer shadow-xs"
+                            title="সম্পূর্ণ HTML কোড ক্লিপবোর্ডে কপি করুন"
+                          >
+                            <Copy className="h-3.5 w-3.5 text-emerald-brand" />
+                            <span>কোড কপি</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Storage Mode Switch (Matches Animation Gallery) */}
                   <div>
                     <div className="grid grid-cols-2 gap-2">
@@ -1577,6 +1664,21 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
                             ? `কম্প্যাক্ট সাইজ: ${formatKbBangla(htmlStats.kb)} / ২০০ KB`
                             : 'একটি স্বয়ংসম্পূর্ণ .html ফাইল (সর্বোচ্চ ২০০ KB)'}
                         </p>
+                        {editingGame?.sourceType === 'upload' && !htmlInput.trim() && (
+                          <div className="mt-2 flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDownloadGameHtml(editingGame);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-surface px-3 py-1 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7] border border-line shadow-xs hover:border-emerald-brand hover:bg-surface-subtle transition cursor-pointer"
+                            >
+                              <Download className="h-3.5 w-3.5 text-brass" />
+                              <span>বর্তমান সংরক্ষিত HTML নামিয়ে নিন</span>
+                            </button>
+                          </div>
+                        )}
                         {htmlInput.trim() && (
                           <div className="mt-2.5 h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-line/60">
                             <div
@@ -1689,6 +1791,76 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
                       এখন লুকিয়ে রাখুন (শুধু অ্যাডমিন দেখতে পাবেন)
                     </span>
                   </label>
+
+                  {/* Danger Zone: Collapsible & Hidden Deletion */}
+                  {editingGame && (
+                    <div className="pt-2 border-t border-line/60">
+                      <details className="group rounded-xl border border-line/80 bg-surface-subtle/30 p-3 text-xs transition-colors">
+                        <summary className="flex items-center justify-between font-semibold text-ink-muted group-open:text-bad cursor-pointer select-none">
+                          <span className="flex items-center gap-1.5">
+                            <Trash2 className="h-3.5 w-3.5 text-bad/80" />
+                            <span>গেম ডিলিট অপশন (বিপদজনক জোন)</span>
+                          </span>
+                          <span className="text-[11px] text-ink-muted group-open:rotate-180 transition-transform">
+                            ▼
+                          </span>
+                        </summary>
+                        <div className="mt-3 space-y-2.5 pt-2.5 border-t border-line/50">
+                          <p className="text-[11.5px] text-ink-muted leading-relaxed">
+                            সচরাচর গেম ডিলিট করার প্রয়োজন নেই—শিক্ষার্থীদের থেকে গোপন রাখতে চাইলে উপরের <strong>“এখন লুকিয়ে রাখুন”</strong> অপশনটি ব্যবহার করাই নিরাপদ। ডিলিট করলে এটি ডাটাবেস থেকে স্থায়ীভাবে মুছে যাবে।
+                          </p>
+
+                          {editorDeleteConfirming ? (
+                            <div className="rounded-lg border border-bad-line bg-bad-bg/60 p-2.5 space-y-2">
+                              <p className="text-[11.5px] font-bold text-bad">
+                                আপনি কি নিশ্চিত যে “{editingGame.title}” গেমটি স্থায়ীভাবে মুছে ফেলতে চান?
+                              </p>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={saving || busyId === editingGame.id}
+                                  onClick={async () => {
+                                    const targetGame = editingGame;
+                                    setEditorOpen(false);
+                                    await handleConfirmDelete(targetGame);
+                                  }}
+                                  className="h-7 px-3 rounded-md bg-bad text-white text-[11px] font-bold hover:bg-bad/90 cursor-pointer disabled:opacity-50"
+                                >
+                                  হ্যাঁ, নিশ্চিত মুছে ফেলুন
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditorDeleteConfirming(false)}
+                                  className="h-7 px-3 rounded-md border border-line bg-surface text-ink text-[11px] font-semibold cursor-pointer"
+                                >
+                                  বাতিল
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadGameHtml(editingGame)}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brass-line bg-surface px-2.5 text-[11px] font-bold text-ink hover:bg-brass-tint transition cursor-pointer"
+                              >
+                                <Download className="h-3.5 w-3.5 text-brass" />
+                                <span>আগে ব্যাকআপ ডাউনলোড</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditorDeleteConfirming(true)}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-bad/40 bg-bad-bg/40 px-3 text-[11px] font-bold text-bad hover:bg-bad hover:text-white transition cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>গেমটি মুছে ফেলুন</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </details>
+                    </div>
+                  )}
 
                   {formError && (
                     <div className="rounded-xl border border-bad/45 bg-bad-bg/60 px-3 py-2.5 text-xs font-medium text-bad">

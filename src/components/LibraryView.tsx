@@ -35,7 +35,7 @@ import {
   Gamepad2,
   Newspaper,
 } from 'lucide-react';
-import heroStudyBooksImg from '../assets/images/hero_study_books_1798299422457.jpg';
+import heroBooksCapImg from '../assets/images/hero_books_cap.png';
 import { OPTION_LETTERS } from '../lib/constants';
 import { toBanglaDigits } from '../lib/bangladesh';
 import {
@@ -437,68 +437,170 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   return (
     <div className="animate-soft-enter space-y-5">
       {/* Primary Editorial Hero Banner */}
-      <section className="editorial-banner relative overflow-hidden rounded-3xl px-4 py-4 sm:px-7 sm:py-6">
-        <div
+      <section className="relative overflow-hidden rounded-[22px] sm:rounded-[28px] border border-[#d6eadc] bg-[#fafbf9] px-3.5 py-4 min-[420px]:px-4 min-[420px]:py-5 sm:px-7 sm:py-6 md:px-8 md:py-7 shadow-[0_10px_28px_-12px_rgba(5,76,47,0.14)] dark:border-[#234737] dark:bg-[#102019] dark:shadow-[0_12px_30px_-14px_rgba(0,0,0,0.45)]">
+        {/* Right-side Layered Emerald Organic Waves Backdrop */}
+        <svg
           aria-hidden="true"
-          className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-brass/10 dark:bg-brass/12"
-        />
-        <div className="relative z-10 flex items-center justify-between gap-3 sm:gap-6">
-          <div className="min-w-0 flex-1 space-y-2 sm:space-y-2.5">
-            {/* Clean unboxed kicker */}
-            <p className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold tracking-wide text-emerald-deep dark:text-[#f0cf80]">
-              <GraduationCap className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-brass" aria-hidden="true" />
-              <span className="truncate">প্রজ্ঞাচর্চা · বিসিএস ও প্রিলিমিনারি প্রস্তুতি</span>
-            </p>
+          viewBox="0 0 460 320"
+          preserveAspectRatio="xMaxYMid slice"
+          className="pointer-events-none absolute inset-y-0 right-0 h-full w-[136px] min-[400px]:w-[164px] min-[460px]:w-[210px] sm:w-[320px] md:w-[385px] lg:w-[440px]"
+        >
+          <defs>
+            <linearGradient id="prgHeroMintSweep" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#bce8c6" />
+              <stop offset="55%" stopColor="#86caa1" />
+              <stop offset="100%" stopColor="#4c9d73" />
+            </linearGradient>
+            <linearGradient id="prgHeroSageCurve" x1="15%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#9cd7b0" />
+              <stop offset="60%" stopColor="#58ac80" />
+              <stop offset="100%" stopColor="#2c7b55" />
+            </linearGradient>
+            <linearGradient id="prgHeroDeepWave" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#065836" />
+              <stop offset="65%" stopColor="#04472c" />
+              <stop offset="100%" stopColor="#08643e" />
+            </linearGradient>
+            <linearGradient id="prgHeroDeepRibbon" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#a7e1b4" />
+              <stop offset="100%" stopColor="#6dc08d" />
+            </linearGradient>
+          </defs>
 
-            {/* Inline unboxed stat row with crisp separators */}
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs font-semibold text-ink-muted tabular-nums">
-              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <BookOpen className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-brass shrink-0" aria-hidden="true" />
+          {/* Soft light mint sweeping outer arc */}
+          <path
+            d="M172,0 L460,0 L460,320 L0,320 C75,286 122,250 185,222 C110,185 112,86 172,0 Z"
+            fill="url(#prgHeroMintSweep)"
+            className="opacity-70 dark:opacity-30"
+          />
+
+          {/* Secondary sage emerald arc */}
+          <path
+            d="M236,0 L460,0 L460,320 L80,320 C165,280 235,260 325,210 C395,172 420,90 410,0 Z"
+            fill="url(#prgHeroSageCurve)"
+            className="opacity-85 dark:opacity-38"
+          />
+
+          {/* Soft pale-mint circle framing the illustration */}
+          <circle
+            cx="296"
+            cy="150"
+            r="128"
+            fill="#e9f6ee"
+            className="dark:fill-[#1b3a2d]"
+          />
+
+          {/* Bottom-left to bottom-right light mint ribbon */}
+          <path
+            d="M42,320 C138,266 232,268 312,248 C388,230 432,196 460,164 L460,320 Z"
+            fill="url(#prgHeroDeepRibbon)"
+            className="opacity-90 dark:opacity-45"
+          />
+
+          {/* Deep emerald sweeping corner wave */}
+          <path
+            d="M116,320 C196,268 278,278 348,252 C408,230 442,202 460,182 L460,320 Z"
+            fill="url(#prgHeroDeepWave)"
+            className="dark:opacity-90"
+          />
+
+          {/* Subtle glossy emerald contour highlight */}
+          <path
+            d="M208,320 C268,282 325,268 382,250 C422,238 446,222 460,206 L460,320 Z"
+            fill="#0a6b43"
+            fillOpacity="0.35"
+          />
+        </svg>
+
+        <div className="relative z-10 flex items-center justify-between gap-2 min-[400px]:gap-3 sm:gap-5">
+          {/* Left Content Column */}
+          <div className="min-w-0 flex-1 space-y-2.5 sm:space-y-3">
+            {/* Kicker with extending thin hairline */}
+            <div className="flex items-center gap-2 sm:gap-2.5">
+              <GraduationCap
+                className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#055a36] dark:text-[#6fdba8]"
+                aria-hidden="true"
+              />
+              <span className="truncate text-[11px] min-[400px]:text-[11.5px] sm:text-[13.5px] font-bold tracking-tight text-[#055a36] dark:text-[#9de8c5]">
+                প্রজ্ঞাচর্চা · বিসিএস ও প্রিলিমিনারি প্রস্তুতি
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden sm:block h-[1.5px] flex-1 max-w-[120px] rounded-full bg-[#0a633d]/22 dark:bg-[#6fdba8]/25"
+              />
+            </div>
+
+            {/* Soft Mint Stats Capsule Bar */}
+            <div className="inline-flex max-w-full flex-wrap items-center gap-x-2 min-[400px]:gap-x-2.5 sm:gap-x-3.5 gap-y-1 rounded-full border border-[#cce9d6] bg-[#e2f5e9]/95 px-2.5 py-1 sm:px-4 sm:py-1.5 text-[10.5px] min-[400px]:text-[11.5px] sm:text-[13px] font-bold text-[#20332b] shadow-[0_2px_10px_-2px_rgba(6,92,55,0.1)] backdrop-blur-[2px] tabular-nums dark:border-[#2a5441] dark:bg-[#193629]/92 dark:text-[#e3f4ec]">
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
+                <BookOpen
+                  className="h-3 w-3 sm:h-4 sm:w-4 text-[#07663e] dark:text-[#6fdba8] shrink-0"
+                  aria-hidden="true"
+                />
                 {toBanglaDigits(questions.length)} প্রশ্ন
               </span>
-              <span className="text-brass-line" aria-hidden="true">|</span>
-              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <Layers className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-emerald-brand shrink-0" aria-hidden="true" />
+              <span
+                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/32 dark:bg-[#6fdba8]/30"
+                aria-hidden="true"
+              />
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
+                <Layers
+                  className="h-3 w-3 sm:h-4 sm:w-4 text-[#07663e] dark:text-[#6fdba8] shrink-0"
+                  aria-hidden="true"
+                />
                 {toBanglaDigits(catNames.length)} বিষয়
               </span>
-              <span className="text-brass-line" aria-hidden="true">|</span>
-              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <Clock className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-brass shrink-0" aria-hidden="true" />
+              <span
+                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/32 dark:bg-[#6fdba8]/30"
+                aria-hidden="true"
+              />
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
+                <Clock
+                  className="h-3 w-3 sm:h-4 sm:w-4 text-[#07663e] dark:text-[#6fdba8] shrink-0"
+                  aria-hidden="true"
+                />
                 {toBanglaDigits(sessionCount)} সেশন
               </span>
             </div>
 
-            {/* Bold single-line headline with warm brass accent underline */}
+            {/* Bold Emerald Headline + Two-Tone Progress Underline */}
             <div>
-              <h2 className="inline-block whitespace-nowrap text-[clamp(17px,4.9vw,29px)] font-bold leading-tight tracking-tight text-emerald-deep dark:text-ink">
+              <h2 className="whitespace-nowrap text-[clamp(16px,4.55vw,34px)] font-extrabold leading-[1.18] tracking-tight text-[#045b36] dark:text-[#eefaf4]">
                 আজকের প্রস্তুতি শুরু করুন
-                <span
-                  aria-hidden="true"
-                  className="mt-1 block h-[3px] w-3/4 rounded-full bg-gradient-to-r from-brass via-[#e0b24e] to-transparent"
-                />
               </h2>
-              <p className="mt-1.5 max-w-xl text-[11.5px] sm:text-[13.5px] leading-relaxed text-ink-muted">
+              <div
+                aria-hidden="true"
+                className="mt-1.5 h-[4px] w-[82%] max-w-[240px] sm:max-w-[330px] overflow-hidden rounded-full bg-gradient-to-r from-[#0a7346]/25 via-[#0a7346]/12 to-transparent dark:from-[#49c590]/30 dark:via-[#49c590]/12"
+              >
+                <span className="block h-full w-[52%] rounded-full bg-[#077145] dark:bg-[#3cc088]" />
+              </div>
+              <p className="mt-2 max-w-[235px] min-[400px]:max-w-[290px] sm:max-w-lg text-[11px] min-[400px]:text-[12px] sm:text-[15px] font-medium leading-relaxed text-[#323f3b] dark:text-[#c7d9d0]">
                 বিষয়ভিত্তিক ব্যাখ্যাসহ অনুশীলন কিংবা সময়নিয়ন্ত্রিত মডেল টেস্ট বেছে নিন
               </p>
             </div>
           </div>
 
-          {/* Harmonized Study Illustration */}
-          <div className="shrink-0 flex items-center justify-center">
+          {/* Right Illustration floating cleanly inside the pale-mint wave circle */}
+          <div className="shrink-0 flex items-center justify-center self-center pr-0 min-[420px]:pr-1 sm:pr-3 md:pr-5">
             {!heroImgFailed ? (
-              <div className="relative h-[68px] w-[68px] min-[410px]:h-20 min-[410px]:w-20 sm:h-36 sm:w-36 md:h-40 md:w-40 overflow-hidden rounded-2xl dark:bg-[#f4ead4] dark:p-1 dark:shadow-md dark:ring-1 dark:ring-brass/25">
+              <div className="relative h-[70px] w-[88px] min-[400px]:h-[84px] min-[400px]:w-[106px] min-[460px]:h-[104px] min-[460px]:w-[134px] sm:h-[154px] sm:w-[202px] md:h-[176px] md:w-[232px] select-none flex items-center justify-center">
+                {/* Soft elliptical ground shadow matching the reference */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-[6%] left-[12%] right-[12%] h-[18%] rounded-[100%] bg-[#0e6a41]/14 blur-[2px] dark:bg-black/35"
+                />
                 <img
-                  src={heroStudyBooksImg}
+                  src={heroBooksCapImg}
                   alt="বিসিএস প্রস্তুতির বই ও গ্র্যাজুয়েশন ক্যাপ"
                   referrerPolicy="no-referrer"
                   onError={() => setHeroImgFailed(true)}
-                  className="h-full w-full object-contain mix-blend-multiply dark:mix-blend-normal select-none"
+                  className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(4,62,38,0.14)] select-none"
                 />
               </div>
             ) : (
               <div
                 aria-hidden="true"
-                className="flex h-16 w-16 sm:h-28 sm:w-28 items-center justify-center rounded-2xl border border-emerald-brand/25 bg-surface/80 text-emerald-deep"
+                className="flex h-16 w-16 sm:h-28 sm:w-28 items-center justify-center rounded-full border border-[#cce9d6] bg-[#e9f6ee] text-[#055a36]"
               >
                 <GraduationCap className="h-8 w-8 sm:h-12 sm:w-12" />
               </div>
