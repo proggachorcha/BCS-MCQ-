@@ -741,7 +741,7 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
   if (!open) return null;
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="animate-soft-enter space-y-4 pb-8">
       {/* Cohesive Header & Filter Card */}
       <section className="editorial-banner relative overflow-hidden rounded-3xl p-4 sm:p-5">
         <div
@@ -918,19 +918,26 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
 
       {/* Loading Skeleton */}
       {loading && !hasLoaded && (
-        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-          {Array.from({ length: 8 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="surface-card rounded-2xl border border-line bg-surface overflow-hidden animate-pulse"
-            >
-              <div className="h-28 sm:h-32 bg-surface-subtle" />
-              <div className="p-3 space-y-2">
-                <div className="h-4 w-3/4 rounded bg-surface-subtle" />
-                <div className="h-3 w-1/2 rounded bg-surface-subtle" />
+        <section
+          aria-busy="true"
+          aria-label="গেম লোড হচ্ছে"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4"
+        >
+          {Array.from({ length: 8 }).map((_, idx) => {
+            const staggerClass = `card-stagger-${(idx % 6) + 1}`;
+            return (
+              <div
+                key={idx}
+                className={`surface-card animate-card-pop ${staggerClass} rounded-2xl border border-line bg-surface overflow-hidden`}
+              >
+                <div className="h-28 sm:h-32 skeleton-shimmer" />
+                <div className="p-3 space-y-2">
+                  <div className="h-4 w-3/4 rounded-md skeleton-shimmer" />
+                  <div className="h-3 w-1/2 rounded-md skeleton-shimmer" />
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </section>
       )}
 
@@ -1013,7 +1020,7 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
       {/* Game Card Grid */}
       {pageItems.length > 0 && (
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-          {pageItems.map((game) => {
+          {pageItems.map((game, idx) => {
             const globalIndex = filteredItems.findIndex((x) => x.id === game.id);
             const showNew = isNewGame(game.createdAtMs);
             const isBusy = busyId === game.id;
@@ -1021,11 +1028,12 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
             const confirmingDelete = pendingDeleteId === game.id;
             const canMoveUp = !isBusy && canReorder && globalIndex > 0;
             const canMoveDown = !isBusy && canReorder && globalIndex < filteredItems.length - 1;
+            const staggerClass = `card-stagger-${(idx % 6) + 1}`;
 
             return (
               <article
                 key={game.id}
-                className={`group relative surface-card flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-150 hover:border-emerald-brand/55 hover:shadow-[var(--shadow-card-hover)] ${
+                className={`group relative surface-card animate-card-pop ${staggerClass} card-interactive flex flex-col overflow-hidden rounded-2xl border border-line bg-surface hover:border-emerald-brand/55 hover:shadow-[var(--shadow-card-hover)] ${
                   game.hidden ? 'opacity-80 border-dashed border-warn/55' : ''
                 }`}
               >
@@ -1234,7 +1242,7 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={playingGame.title}
-          className="fixed inset-0 z-[100] flex flex-col bg-emerald-deep text-white"
+          className="animate-sheet-enter fixed inset-0 z-[100] flex flex-col bg-emerald-deep text-white"
         >
           <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/15 bg-emerald-deep px-3 sm:px-4">
             <div className="flex items-center gap-2 min-w-0">
@@ -1383,9 +1391,9 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={editingGame ? 'গেম এডিট করুন' : 'নতুন গেম আপলোড করুন'}
-          className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/55 sm:p-4"
+          className="animate-backdrop-fade fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/55 sm:p-4"
         >
-          <div className="flex max-h-[92vh] w-full sm:max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-line bg-surface text-ink shadow-xl">
+          <div className="animate-modal-enter flex max-h-[92vh] w-full sm:max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-line bg-surface text-ink shadow-xl">
             {/* Modal Header */}
             <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
               <div className="min-w-0">

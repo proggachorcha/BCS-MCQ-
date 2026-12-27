@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   BookOpen,
@@ -30,6 +31,7 @@ import {
   GITHUB_ANIMATIONS_BASE_URL,
   MAX_ANIMATION_HTML_BYTES,
   buildProtectedSrcDoc,
+  compressAnimationThumbnail,
   createAnimation,
   deleteAnimation,
   fetchAnimationPayload,
@@ -37,7 +39,7 @@ import {
   getSmartAnimationEmoji,
   getUtf8Bytes,
   isNewAnimation,
-  isValidAnimationHttpsUrl,
+  isValidThumbnailUrl,
   loadFavoriteAnimationIds,
   normalizeAnimationUrl,
   recordAnimationView,
@@ -256,10 +258,11 @@ const AnimationVisualStage: React.FC<VisualStageProps> = ({
   }, [thumbnailUrl]);
 
   const cleanThumb = (thumbnailUrl || '').trim();
-  const hasPhoto = Boolean(cleanThumb && isValidAnimationHttpsUrl(cleanThumb) && !imgFailed);
+  const hasPhoto = Boolean(cleanThumb && isValidThumbnailUrl(cleanThumb) && !imgFailed);
   const tone = getStageTone(topic || title || 'general');
   const motif = getMotifKind(title, topic);
   const resolvedEmoji = getSmartAnimationEmoji(title, topic, emoji);
+  const cleanDuration = (duration || '').trim();
 
   return (
     <div
@@ -280,17 +283,17 @@ const AnimationVisualStage: React.FC<VisualStageProps> = ({
           {/* Subtle measured scrim for crisp Play button & duration legibility */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-black/10 transition-opacity duration-200 group-hover:from-black/60"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-black/10 to-transparent"
           />
           {/* Centered cinema play button on photo thumbnails */}
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <span
-              className={`flex items-center justify-center rounded-full border border-white/60 bg-black/40 text-white backdrop-blur-[4px] shadow-md transition-all duration-200 group-hover:scale-110 group-hover:bg-emerald-deep group-hover:border-white/80 ${
-                compact ? 'h-9 w-9' : 'h-11 w-11 sm:h-12 sm:w-12'
+              className={`flex items-center justify-center rounded-full border border-white/65 bg-black/45 text-white backdrop-blur-[4px] shadow-md transition-all duration-200 group-hover:scale-110 group-hover:bg-emerald-deep group-hover:border-white/85 ${
+                compact ? 'h-8 w-8' : 'h-9 w-9 sm:h-10 sm:w-10'
               }`}
             >
               <Play
-                className={`${compact ? 'h-4 w-4' : 'h-5 w-5'} fill-current ml-0.5`}
+                className={`${compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} fill-current ml-0.5`}
                 aria-hidden="true"
               />
             </span>
@@ -304,35 +307,29 @@ const AnimationVisualStage: React.FC<VisualStageProps> = ({
           {/* Curved horizon floor sheen matching Game Room */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-8 left-[-10%] right-[-10%] h-16 rounded-t-[100%] bg-white/38 dark:bg-white/[0.05]"
+            className="pointer-events-none absolute -bottom-7 left-[-10%] right-[-10%] h-12 rounded-t-[100%] bg-white/35 dark:bg-white/[0.05]"
           />
 
-          {/* Central hero visual icon inside subtle elevated halo */}
-          <div className="relative z-10 flex h-full w-full items-center justify-center pb-1">
-            <div
-              className={`flex items-center justify-center rounded-2xl bg-white/65 dark:bg-white/10 border border-white/80 dark:border-white/15 shadow-[0_6px_18px_-6px_rgba(4,62,38,0.16)] backdrop-blur-[2px] transition-transform duration-200 group-hover:scale-105 group-hover:-translate-y-0.5 ${
-                compact ? 'h-14 w-14' : 'h-[68px] w-[68px] sm:h-[78px] sm:w-[78px]'
-              }`}
+          {/* Clean floating central icon (no boxy square wrapper, matching Game Room) */}
+          <div className="relative z-10 flex h-full w-full items-center justify-center">
+            <span
+              className={`${
+                compact ? 'text-[34px]' : 'text-[42px] sm:text-[48px]'
+              } leading-none select-none drop-shadow-[0_4px_10px_rgba(4,48,30,0.14)] transition-transform duration-200 group-hover:scale-110`}
+              aria-hidden="true"
             >
-              <span
-                className={`${
-                  compact ? 'text-[34px]' : 'text-[40px] sm:text-[46px]'
-                } leading-none select-none drop-shadow-xs`}
-                aria-hidden="true"
-              >
-                {resolvedEmoji}
-              </span>
-            </div>
+              {resolvedEmoji}
+            </span>
           </div>
 
           {/* Crisp bottom-right play button cue matching Game Room */}
           <span
-            className={`pointer-events-none absolute bottom-2.5 right-2.5 z-10 flex items-center justify-center rounded-full bg-surface/95 text-emerald-deep border border-line/80 shadow-xs transition-all duration-200 group-hover:scale-105 group-hover:bg-emerald-deep group-hover:text-white group-hover:border-emerald-deep ${
-              compact ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9'
+            className={`pointer-events-none absolute bottom-2 right-2 z-10 flex items-center justify-center rounded-full bg-surface/95 text-emerald-deep border border-line/80 shadow-xs transition-all duration-200 group-hover:scale-105 group-hover:bg-emerald-deep group-hover:text-white group-hover:border-emerald-deep ${
+              compact ? 'h-6 w-6' : 'h-7 w-7 sm:h-8 sm:w-8'
             }`}
           >
             <Play
-              className={`${compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} fill-current ml-0.5`}
+              className={`${compact ? 'h-2.5 w-2.5' : 'h-3 w-3 sm:h-3.5 sm:w-3.5'} fill-current ml-0.5`}
               aria-hidden="true"
             />
           </span>
@@ -341,27 +338,28 @@ const AnimationVisualStage: React.FC<VisualStageProps> = ({
 
       {/* Top-left "নতুন" badge for recent lessons */}
       {isNew && (
-        <span className="absolute top-2.5 left-2.5 z-10 rounded-md bg-emerald-deep px-2 py-0.5 text-[10.5px] font-bold text-white shadow-xs">
+        <span className="absolute top-2 left-2 z-10 rounded-md bg-emerald-deep px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
           নতুন
         </span>
       )}
 
-      {/* Bottom-left subtle video label / duration */}
-      <span
-        className={`pointer-events-none absolute bottom-2.5 left-2.5 z-10 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] sm:text-[10.5px] font-bold backdrop-blur-[3px] tabular-nums ${
-          hasPhoto
-            ? 'bg-black/55 text-white border border-white/15'
-            : 'bg-surface/82 text-emerald-deep dark:text-ink border border-line/70'
-        }`}
-      >
-        <Film className="h-2.5 w-2.5 sm:h-3 sm:w-3 shrink-0" aria-hidden="true" />
-        <span>{duration?.trim() ? duration.trim() : 'অ্যানিমেশন'}</span>
-      </span>
+      {/* Bottom-left duration badge ONLY when explicitly provided (keeps thumbnail crisp & standard) */}
+      {cleanDuration && (
+        <span
+          className={`pointer-events-none absolute bottom-2 left-2 z-10 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold backdrop-blur-[3px] tabular-nums ${
+            hasPhoto
+              ? 'bg-black/65 text-white'
+              : 'bg-surface/90 text-emerald-deep dark:text-ink border border-line/70'
+          }`}
+        >
+          <span>{cleanDuration}</span>
+        </span>
+      )}
 
-      {/* Subtle video progress hairline accent */}
+      {/* Subtle video progress hairline accent on hover */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-black/5 dark:bg-white/10"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] bg-transparent"
       >
         <div
           className={`h-full w-0 bg-gradient-to-r ${tone.accent} transition-all duration-300 group-hover:w-full`}
@@ -406,6 +404,10 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
   const [topic, setTopic] = useState('');
   const [description, setDescription] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [thumbnailMode, setThumbnailMode] = useState<'upload' | 'url'>('upload');
+  const [thumbnailUploading, setThumbnailUploading] = useState(false);
+  const [thumbnailSizeKb, setThumbnailSizeKb] = useState<number | null>(null);
+  const thumbFileInputRef = useRef<HTMLInputElement | null>(null);
   const [emojiInput, setEmojiInput] = useState('');
   const [durationInput, setDurationInput] = useState('');
   const [urlInput, setUrlInput] = useState('');
@@ -585,6 +587,8 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
     );
     setDescription('');
     setThumbnailUrl('');
+    setThumbnailMode('upload');
+    setThumbnailSizeKb(null);
     setEmojiInput('');
     setDurationInput('');
     setUrlInput('');
@@ -603,7 +607,14 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
     setTitle(item.title);
     setTopic(item.topic);
     setDescription(item.description);
-    setThumbnailUrl(item.thumbnailUrl || '');
+    const thumb = item.thumbnailUrl || '';
+    setThumbnailUrl(thumb);
+    setThumbnailMode(thumb.startsWith('https://') ? 'url' : 'upload');
+    setThumbnailSizeKb(
+      thumb.startsWith('data:image/')
+        ? Math.max(1, Math.round(((thumb.length - thumb.indexOf(',') - 1) * 3) / 4 / 1024))
+        : null,
+    );
     setEmojiInput(item.emoji || '');
     setDurationInput(item.duration || '');
     setUrlInput(item.url);
@@ -614,6 +625,23 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
     setEditorDeleteConfirming(false);
     setEditorTab('form');
     setEditorOpen(true);
+  };
+
+  const handleThumbnailFilePick = async (file: File) => {
+    setThumbnailUploading(true);
+    setFormError('');
+    try {
+      const { dataUrl, sizeKb } = await compressAnimationThumbnail(file);
+      setThumbnailUrl(dataUrl);
+      setThumbnailSizeKb(sizeKb);
+      onToast(`কভার ছবি প্রস্তুত হয়েছে (${toBanglaDigits(sizeKb)} KB)`);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'ছবিটি আপলোড করা যায়নি। আবার চেষ্টা করুন।',
+      );
+    } finally {
+      setThumbnailUploading(false);
+    }
   };
 
   const closeEditor = () => {
@@ -659,7 +687,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
 
   const openPreviewTab = useCallback(async () => {
     if (sourceType === 'url') {
-      if (!isValidAnimationHttpsUrl(normalizedPreviewUrl)) {
+      if (!normalizedPreviewUrl.startsWith('https://')) {
         setFormError('প্রিভিউ দেখার আগে একটি সঠিক https:// লিংক অথবা ফাইলের নাম দিন।');
         return;
       }
@@ -853,7 +881,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
       {playingItem ? (
         <>
           <div
-            className={`flex items-center justify-between gap-2 shrink-0 border-b-2 border-brass bg-emerald-deep px-3.5 sm:px-5 py-3 text-white ${
+            className={`animate-soft-enter flex items-center justify-between gap-2 shrink-0 border-b-2 border-brass bg-emerald-deep px-3.5 sm:px-5 py-3 text-white ${
               isFullscreen ? 'rounded-none' : 'rounded-2xl shadow-sm'
             }`}
           >
@@ -1167,19 +1195,26 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
 
           {/* Loading Skeleton */}
           {loading && !hasLoaded && !loadError && (
-            <section className="grid grid-cols-1 min-[440px]:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="surface-card rounded-2xl border border-line bg-surface overflow-hidden animate-pulse"
-                >
-                  <div className="aspect-[16/10] w-full bg-surface-subtle" />
-                  <div className="p-3.5 space-y-2">
-                    <div className="h-4 w-3/4 rounded bg-surface-subtle" />
-                    <div className="h-3 w-1/2 rounded bg-surface-subtle" />
+            <section
+              aria-busy="true"
+              aria-label="অ্যানিমেশন লোড হচ্ছে"
+              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5"
+            >
+              {Array.from({ length: 8 }).map((_, idx) => {
+                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
+                return (
+                  <div
+                    key={idx}
+                    className={`surface-card animate-card-pop ${staggerClass} rounded-2xl border border-line bg-surface overflow-hidden`}
+                  >
+                    <div className="aspect-[16/10] w-full skeleton-shimmer" />
+                    <div className="p-2.5 sm:p-3 space-y-2">
+                      <div className="h-3.5 w-3/4 rounded-md skeleton-shimmer" />
+                      <div className="h-3 w-1/2 rounded-md skeleton-shimmer" />
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </section>
           )}
 
@@ -1259,18 +1294,19 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
             </section>
           )}
 
-          {/* Video & Picture Card Grid (matching Game Room rhythm) */}
+          {/* Compact Standard Video & Picture Card Grid (matching Game Room 2/3/4 layout) */}
           {filteredItems.length > 0 && (
-            <section className="grid grid-cols-1 min-[440px]:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-              {filteredItems.map((item) => {
+            <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+              {filteredItems.map((item, idx) => {
                 const isFav = favoriteIdSet.has(item.id);
                 const showNew = isNewAnimation(item.createdAtMs);
                 const isBusy = busyId === item.id;
+                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
 
                 return (
                   <article
                     key={item.id}
-                    className="group relative surface-card flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-150 hover:border-emerald-brand/55 hover:shadow-[var(--shadow-card-hover)]"
+                    className={`group relative surface-card animate-card-pop ${staggerClass} card-interactive flex flex-col overflow-hidden rounded-2xl border border-line bg-surface hover:border-emerald-brand/55 hover:shadow-[var(--shadow-card-hover)]`}
                   >
                     {/* Favorite Star Toggle (outside launch button for valid semantics) */}
                     <button
@@ -1279,13 +1315,13 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                       aria-pressed={isFav}
                       aria-label={isFav ? 'প্রিয় তালিকা থেকে সরান' : 'প্রিয় তালিকায় যোগ করুন'}
                       title={isFav ? 'প্রিয় তালিকা থেকে সরান' : 'প্রিয় তালিকায় রাখুন'}
-                      className={`absolute top-2.5 right-2.5 z-20 flex h-8 w-8 items-center justify-center rounded-full border shadow-xs transition-all cursor-pointer ${
+                      className={`absolute top-2 right-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow-xs transition-all cursor-pointer ${
                         isFav
                           ? 'border-brass/70 bg-brass-tint text-brass'
                           : 'border-line/80 bg-surface/92 text-ink-muted backdrop-blur-[2px] hover:border-brass/60 hover:text-brass'
                       }`}
                     >
-                      <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                      <Star className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
                     </button>
 
                     {/* Tappable Video-Style Card */}
@@ -1303,20 +1339,20 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                         isNew={showNew}
                       />
 
-                      <div className="p-3 sm:p-3.5 flex-1 flex flex-col justify-between gap-1.5">
-                        <div className="space-y-1">
-                          <h3 className="text-[14.5px] sm:text-[15.5px] font-bold text-ink leading-snug line-clamp-2">
+                      <div className="p-2.5 sm:p-3 flex-1 flex flex-col justify-between gap-1">
+                        <div className="space-y-0.5">
+                          <h3 className="text-[13px] sm:text-[14px] font-bold text-ink leading-snug line-clamp-2">
                             {item.title}
                           </h3>
                           {item.description && (
-                            <p className="text-[11.5px] sm:text-xs text-ink-muted leading-snug line-clamp-1">
+                            <p className="hidden sm:block text-[11px] text-ink-muted leading-snug line-clamp-1">
                               {item.description}
                             </p>
                           )}
                         </div>
-                        <p className="inline-flex items-center gap-1.5 pt-0.5 text-[11.5px] sm:text-xs text-ink-muted leading-snug tabular-nums min-w-0">
+                        <p className="inline-flex items-center gap-1 pt-0.5 text-[10.5px] sm:text-[11.5px] text-ink-muted leading-snug tabular-nums min-w-0">
                           <BookOpen
-                            className="h-3.5 w-3.5 text-emerald-brand shrink-0"
+                            className="h-3 w-3 text-emerald-brand shrink-0"
                             aria-hidden="true"
                           />
                           <span className="truncate">
@@ -1326,36 +1362,36 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                       </div>
                     </button>
 
-                    {/* Admin-only Compact Divided Management Bar (delete tucked inside Edit modal) */}
+                    {/* Admin-only Compact Management Bar (delete tucked inside Edit modal) */}
                     {isAdmin && (
-                      <div className="border-t border-line/80 bg-surface-subtle/40 px-2.5 py-1.5 flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-ink-muted tabular-nums truncate">
+                      <div className="border-t border-line/80 bg-surface-subtle/40 px-2 py-1 flex items-center justify-between gap-1.5">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-ink-muted tabular-nums truncate">
                           {item.sourceType === 'url' ? (
                             <>
-                              <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
-                              <span>GitHub লিংক</span>
+                              <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              <span>GitHub</span>
                             </>
                           ) : (
                             <>
-                              <FileCode2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <FileCode2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                               <span>{formatKbBangla(item.sizeKb)}</span>
                             </>
                           )}
                         </span>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDownloadHtml(item)}
                             title="HTML ব্যাকআপ ডাউনলোড"
                             aria-label="HTML ডাউনলোড করুন"
-                            className="h-7 w-7 flex items-center justify-center rounded-md text-ink-muted hover:text-brass hover:bg-surface disabled:opacity-40 cursor-pointer transition-colors"
+                            className="h-6.5 w-6.5 flex items-center justify-center rounded-md text-ink-muted hover:text-brass hover:bg-surface disabled:opacity-40 cursor-pointer transition-colors"
                           >
                             {isBusy ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <Loader2 className="h-3 w-3 animate-spin" />
                             ) : (
-                              <Download className="h-3.5 w-3.5" />
+                              <Download className="h-3 w-3" />
                             )}
                           </button>
                           <button
@@ -1364,9 +1400,9 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                             onClick={() => openEditForm(item)}
                             title="এডিট, ছবি ও সেটিংস"
                             aria-label="এডিট করুন"
-                            className="h-7 w-7 flex items-center justify-center rounded-md text-ink-muted hover:text-emerald-brand hover:bg-surface disabled:opacity-40 cursor-pointer transition-colors"
+                            className="h-6.5 w-6.5 flex items-center justify-center rounded-md text-ink-muted hover:text-emerald-brand hover:bg-surface disabled:opacity-40 cursor-pointer transition-colors"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
+                            <Pencil className="h-3 w-3" />
                           </button>
                         </div>
                       </div>
@@ -1379,46 +1415,55 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
         </>
       )}
 
-      {/* ADMIN EDITOR / PREVIEW MODAL */}
-      {isAdmin && editorOpen && (
+      {/* ADMIN EDITOR / PREVIEW FULL-SCREEN OVERLAY */}
+      {isAdmin && editorOpen && createPortal(
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-3 sm:p-4"
+          className="animate-sheet-enter fixed inset-0 z-[80] flex h-[100dvh] w-screen flex-col bg-surface overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-label={editingItem ? 'অ্যানিমেশন এডিট করুন' : 'নতুন অ্যানিমেশন যোগ করুন'}
-          onClick={closeEditor}
         >
-          <div
-            className="surface-card flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-line bg-surface-subtle/50 px-5 py-3.5 shrink-0">
-              <div className="min-w-0">
-                <h3 className="text-base font-bold text-ink truncate">
-                  {editingItem ? 'অ্যানিমেশন এডিট করুন' : 'নতুন অ্যানিমেশন যোগ করুন'}
-                </h3>
-                <p className="text-[11.5px] text-ink-muted truncate">
-                  কভার ছবি, আইকন ও সময় যোগ করলে কার্ডটি ভিডিও-ধাঁচে দেখাবে
-                </p>
+          {/* Full-Screen Header */}
+          <div className="shrink-0 border-b-2 border-brass bg-emerald-deep px-3.5 sm:px-6 py-3 text-white shadow-sm">
+            <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={closeEditor}
+                  disabled={saving}
+                  aria-label="ফিরে যান"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/22 disabled:opacity-50 cursor-pointer transition"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold truncate">
+                    {editingItem ? 'অ্যানিমেশন এডিট করুন' : 'নতুন অ্যানিমেশন যোগ করুন'}
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-white/75 truncate">
+                    কভার ছবি, আইকন ও সময় যোগ করলে কার্ডটি ভিডিও-ধাঁচে দেখাবে
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={closeEditor}
                 disabled={saving}
                 aria-label="বন্ধ করুন"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-muted hover:text-ink cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/85 hover:bg-white/20 hover:text-white disabled:opacity-50 cursor-pointer transition"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+          </div>
 
-            {/* Editor Mode Tabs */}
-            <div className="flex items-center gap-1 border-b border-line px-5 py-2 shrink-0 bg-canvas/40">
+          {/* Editor Mode Tabs */}
+          <div className="shrink-0 border-b border-line bg-surface-subtle/50 px-3.5 sm:px-6 py-2">
+            <div className="mx-auto flex w-full max-w-4xl items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setEditorTab('form')}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition cursor-pointer ${
                   editorTab === 'form'
                     ? 'bg-emerald-deep text-white shadow-xs'
                     : 'text-ink-muted hover:text-ink hover:bg-surface'
@@ -1429,7 +1474,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
               <button
                 type="button"
                 onClick={() => void openPreviewTab()}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition cursor-pointer ${
                   editorTab === 'preview'
                     ? 'bg-emerald-deep text-white shadow-xs'
                     : 'text-ink-muted hover:text-ink hover:bg-surface'
@@ -1438,42 +1483,44 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                 লাইভ প্রিভিউ
               </button>
             </div>
+          </div>
 
-            {/* Modal Body */}
-            {editorTab === 'preview' ? (
-              <div className="flex-1 overflow-hidden p-4 bg-[#0b1612] min-h-[380px]">
-                {previewLoading ? (
-                  <div className="flex h-full min-h-[340px] items-center justify-center gap-2 text-sm text-white/80">
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                    <span>প্রিভিউ লোড হচ্ছে...</span>
-                  </div>
-                ) : sourceType === 'url' ? (
-                  <iframe
-                    title="অ্যানিমেশন প্রিভিউ"
-                    src={normalizedPreviewUrl}
-                    sandbox="allow-scripts"
-                    referrerPolicy="no-referrer"
-                    className="h-full min-h-[340px] w-full rounded-xl border-0 bg-white"
-                  />
-                ) : (
-                  <iframe
-                    title="অ্যানিমেশন প্রিভিউ"
-                    srcDoc={buildProtectedSrcDoc(activePreviewHtml)}
-                    sandbox="allow-scripts"
-                    referrerPolicy="no-referrer"
-                    className="h-full min-h-[340px] w-full rounded-xl border-0 bg-white"
-                  />
-                )}
-              </div>
-            ) : (
-              <form
-                onSubmit={(e) => void handleSave(e)}
-                className="flex flex-1 flex-col overflow-hidden"
-              >
-                <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                  {/* Live Card Thumbnail Preview */}
-                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-4 items-start rounded-2xl border border-line/80 bg-canvas/55 p-3">
-                    <div className="group overflow-hidden rounded-xl border border-line bg-surface shadow-xs">
+          {/* Full-Screen Body */}
+          {editorTab === 'preview' ? (
+            <div className="flex-1 overflow-hidden bg-[#0b1612] p-2 sm:p-4">
+              {previewLoading ? (
+                <div className="flex h-full items-center justify-center gap-2 text-sm text-white/80">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <span>প্রিভিউ লোড হচ্ছে...</span>
+                </div>
+              ) : sourceType === 'url' ? (
+                <iframe
+                  title="অ্যানিমেশন প্রিভিউ"
+                  src={normalizedPreviewUrl}
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full rounded-xl border-0 bg-white"
+                />
+              ) : (
+                <iframe
+                  title="অ্যানিমেশন প্রিভিউ"
+                  srcDoc={buildProtectedSrcDoc(activePreviewHtml)}
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full rounded-xl border-0 bg-white"
+                />
+              )}
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => void handleSave(e)}
+              className="flex flex-1 flex-col overflow-hidden bg-canvas/30"
+            >
+              <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
+                <div className="mx-auto w-full max-w-4xl space-y-4">
+                  {/* Live Card Thumbnail Preview + Device Upload / URL Switch */}
+                  <div className="grid grid-cols-1 sm:grid-cols-[190px_1fr] gap-3.5 items-start rounded-2xl border border-line/80 bg-surface p-3.5 shadow-xs">
+                    <div className="group overflow-hidden rounded-xl border border-line bg-surface shadow-xs max-w-[220px] sm:max-w-none mx-auto sm:mx-0 w-full">
                       <AnimationVisualStage
                         title={title || 'নতুন লেসন'}
                         topic={topic || 'সাধারণ'}
@@ -1483,24 +1530,122 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                         compact
                       />
                     </div>
-                    <div className="space-y-2.5">
-                      <div>
-                        <label className="mb-1 flex items-center gap-1.5 text-xs font-bold text-ink">
-                          <ImageIcon className="h-3.5 w-3.5 text-emerald-brand" />
-                          কভার ছবির HTTPS লিংক (ঐচ্ছিক)
-                        </label>
-                        <input
-                          type="url"
-                          value={thumbnailUrl}
-                          onChange={(e) => setThumbnailUrl(e.target.value)}
-                          placeholder="https://example.com/poster.jpg"
-                          maxLength={1000}
-                          className="editorial-field w-full h-9 rounded-xl px-3 text-xs font-mono"
-                        />
-                        <p className="mt-1 text-[10.5px] text-ink-muted leading-snug">
-                          ছবি না দিলে নিচের আইকন ও বিষয়ের রঙ অনুযায়ী সুন্দর পোস্টার দেখাবে।
-                        </p>
+                    <div className="space-y-2.5 min-w-0">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                            <ImageIcon className="h-3.5 w-3.5 text-emerald-brand" />
+                            কভার ছবি (ঐচ্ছিক)
+                          </label>
+                          <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-[10.5px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setThumbnailMode('upload')}
+                              className={`rounded-md px-2 py-0.5 transition cursor-pointer ${
+                                thumbnailMode === 'upload'
+                                  ? 'bg-emerald-deep text-white'
+                                  : 'text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              ডিভাইস থেকে
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setThumbnailMode('url')}
+                              className={`rounded-md px-2 py-0.5 transition cursor-pointer ${
+                                thumbnailMode === 'url'
+                                  ? 'bg-emerald-deep text-white'
+                                  : 'text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              লিংক
+                            </button>
+                          </div>
+                        </div>
+
+                        {thumbnailMode === 'upload' ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={thumbnailUploading}
+                              onClick={() => thumbFileInputRef.current?.click()}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-brand/50 bg-surface px-3 text-xs font-bold text-emerald-deep hover:bg-emerald-tint/40 disabled:opacity-50 cursor-pointer transition"
+                            >
+                              {thumbnailUploading ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Upload className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {thumbnailUploading
+                                  ? 'প্রস্তুত হচ্ছে...'
+                                  : thumbnailUrl
+                                    ? 'অন্য ছবি বদলান'
+                                    : 'ছবি বাছাই করুন'}
+                              </span>
+                            </button>
+                            <input
+                              ref={thumbFileInputRef}
+                              type="file"
+                              accept="image/*"
+                              hidden
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  void handleThumbnailFilePick(file);
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                            {thumbnailUrl && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setThumbnailUrl('');
+                                  setThumbnailSizeKb(null);
+                                }}
+                                className="inline-flex h-9 items-center gap-1 rounded-xl border border-bad-line bg-bad-bg px-2.5 text-xs font-semibold text-bad hover:opacity-90 cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                <span>সরান</span>
+                              </button>
+                            )}
+                            {thumbnailSizeKb !== null && (
+                              <span className="text-[11px] font-semibold text-emerald-deep tabular-nums">
+                                {toBanglaDigits(thumbnailSizeKb)} KB
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="url"
+                              value={thumbnailUrl.startsWith('data:') ? '' : thumbnailUrl}
+                              onChange={(e) => {
+                                setThumbnailUrl(e.target.value);
+                                setThumbnailSizeKb(null);
+                              }}
+                              placeholder="https://example.com/poster.jpg"
+                              maxLength={1000}
+                              className="editorial-field flex-1 h-9 rounded-xl px-3 text-xs font-mono"
+                            />
+                            {thumbnailUrl && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setThumbnailUrl('');
+                                  setThumbnailSizeKb(null);
+                                }}
+                                aria-label="ছবি সরান"
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted hover:text-bad cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
+
                       <div className="flex items-center gap-2">
                         <div className="flex-1">
                           <label className="mb-1 block text-xs font-bold text-ink">
@@ -1510,12 +1655,12 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                             type="text"
                             value={durationInput}
                             onChange={(e) => setDurationInput(e.target.value)}
-                            placeholder="যেমন: ২:৩০ বা ৩ মিনিট"
+                            placeholder="যেমন: ২:৩০"
                             maxLength={30}
                             className="editorial-field w-full h-9 rounded-xl px-3 text-xs"
                           />
                         </div>
-                        <div className="w-20">
+                        <div className="w-16">
                           <label className="mb-1 block text-xs font-bold text-ink">
                             আইকন
                           </label>
@@ -1779,29 +1924,32 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
 
-                {/* Modal Footer */}
-                <div className="flex items-center justify-end gap-2 border-t border-line bg-surface-subtle/40 px-5 py-3 shrink-0">
+              {/* Sticky Full-Screen Footer */}
+              <div className="shrink-0 border-t border-line bg-surface px-4 sm:px-6 py-3 shadow-[0_-4px_14px_-6px_rgba(0,0,0,0.08)]">
+                <div className="mx-auto flex w-full max-w-4xl items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={closeEditor}
                     disabled={saving}
-                    className="btn-secondary h-9 px-4 text-xs"
+                    className="btn-secondary h-10 px-5 text-xs sm:text-sm"
                   >
                     বাতিল
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="btn-primary h-9 px-5 text-xs"
+                    className="btn-primary h-10 px-6 text-xs sm:text-sm"
                   >
                     {saving ? 'সংরক্ষণ হচ্ছে...' : editingItem ? 'আপডেট করুন' : 'প্রকাশ করুন'}
                   </button>
                 </div>
-              </form>
-            )}
-          </div>
-        </div>
+              </div>
+            </form>
+          )}
+        </div>,
+        document.body,
       )}
     </div>
   );

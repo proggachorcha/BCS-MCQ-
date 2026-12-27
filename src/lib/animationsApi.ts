@@ -61,12 +61,13 @@ export const ANIMATION_TOPIC_SUGGESTIONS = [
 ];
 
 export const ANIMATION_EMOJI_PRESETS = [
-  '🎬', '🧮', '✖️', '📐', '📊', '🔢',
+  '🎬', '🧮', '🔢', '📐', '📊', '⚡',
   '🔬', '⚛️', '🧪', '🧬', '🌍', '🗺️',
   '💻', '🤖', '📚', '✍️', '📖', '🇧🇩',
-  '🏛️', '🧠', '💡', '⚡', '🎯', '⏱️',
+  '🏛️', '🧠', '💡', '🎯', '⏱️', '🌟',
 ];
 
+export const MAX_THUMBNAIL_DATA_URL_CHARS = 80000;
 const NEW_ANIMATION_DAYS = 14;
 const FAVORITES_KEY = 'proggachorcha_fav_animations_v1';
 
@@ -108,11 +109,10 @@ export function getSmartAnimationEmoji(title: string, topic: string, customEmoji
   const cleaned = (customEmoji || '').trim();
   if (cleaned) return cleaned;
   const hay = `${title} ${topic}`.toLowerCase();
-  if (/গুণ|ভাগ|যোগ|বিয়োগ|মাল্টি|multiply/.test(hay)) return '✖️';
-  if (/শর্টকাট|ট্রিক|সূত্র/.test(hay)) return '⚡';
+  if (/গুণ|ভাগ|যোগ|বিয়োগ|মাল্টি|গণিত|পাটিগণিত|বীজগণিত|সংখ্যা|multiply|math/.test(hay)) return '🧮';
   if (/জ্যামিতি|ত্রিভুজ|কোণ|বৃত্ত|geometry/.test(hay)) return '📐';
   if (/পরিসংখ্যান|গ্রাফ|শতকরা|সুদ|লাভ|ক্ষতি|অনুপাত/.test(hay)) return '📊';
-  if (/গণিত|পাটিগণিত|বীজগণিত|সংখ্যা|math/.test(hay)) return '🧮';
+  if (/শর্টকাট|ট্রিক|সূত্র/.test(hay)) return '⚡';
   if (/রসায়ন|অ্যাসিড|পর্যায়|মৌল|chemistry/.test(hay)) return '🧪';
   if (/পদার্থ|আলো|শক্তি|গতি|পরমাণু|physics/.test(hay)) return '⚛️';
   if (/জীব|কোষ|ডিএনএ|প্রাণী|উদ্ভিদ|রক্ত|মানবদেহ|biology/.test(hay)) return '🧬';
@@ -130,7 +130,94 @@ export function getSmartAnimationEmoji(title: string, topic: string, customEmoji
 export function isValidThumbnailUrl(url: string): boolean {
   const trimmed = String(url || '').trim();
   if (!trimmed) return true;
+  if (trimmed.startsWith('data:image/webp;base64,') || trimmed.startsWith('data:image/jpeg;base64,')) {
+    return trimmed.length <= MAX_THUMBNAIL_DATA_URL_CHARS;
+  }
   return isValidAnimationHttpsUrl(trimmed);
+}
+
+/**
+ * Compresses a device image file into a lightweight 16:10-friendly WebP/JPEG data URL
+ * so it can be stored directly inside the animation metadata doc with fast loading.
+ */
+export async function compressAnimationThumbnail(
+  file: File,
+): Promise<{ dataUrl: string; sizeKb: number }> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('শুধুমাত্র ছবির ফাইল (JPG, PNG, WebP) বাছাই করুন।');
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('ছবিটি পড়া যায়নি। অন্য একটি ছবি চেষ্টা করুন।'));
+      el.src = objectUrl;
+    });
+
+    const attempts: { maxW: number; quality: number; mime: 'image/webp' | 'image/jpeg' }[] = [
+      { maxW: 640, quality: 0.84, mime: 'image/webp' },
+      { maxW: 600, quality: 0.76, mime: 'image/webp' },
+      { maxW: 520, quality: 0.7, mime: 'image/webp' },
+      { maxW: 480, quality: 0.62, mime: 'image/webp' },
+      { maxW: 560, quality: 0.78, mime: 'image/jpeg' },
+      { maxW: 480, quality: 0.68, mime: 'image/jpeg' },
+      { maxW: 420, quality: 0.58, mime: 'image/jpeg' },
+    ];
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('ব্রাউজার ছবি কম্প্রেস করতে পারেনি।');
+    }
+
+    // Center-crop cleanly to 16:10 landscape poster ratio so thumbnails look crisp and uniform
+    const targetRatio = 16 / 10;
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    const srcRatio = srcW / Math.max(1, srcH);
+
+    let cropX = 0;
+    let cropY = 0;
+    let cropW = srcW;
+    let cropH = srcH;
+    if (srcRatio > targetRatio) {
+      cropW = Math.round(srcH * targetRatio);
+      cropX = Math.round((srcW - cropW) / 2);
+    } else if (srcRatio < targetRatio) {
+      cropH = Math.round(srcW / targetRatio);
+      cropY = Math.round((srcH - cropH) / 2);
+    }
+
+    for (const { maxW, quality, mime } of attempts) {
+      const outW = Math.min(maxW, Math.max(160, cropW));
+      const outH = Math.max(100, Math.round(outW / targetRatio));
+      canvas.width = outW;
+      canvas.height = outH;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
+
+      const dataUrl = canvas.toDataURL(mime, quality);
+      if (
+        !dataUrl.startsWith('data:image/webp;base64,') &&
+        !dataUrl.startsWith('data:image/jpeg;base64,')
+      ) {
+        continue;
+      }
+      if (dataUrl.length <= MAX_THUMBNAIL_DATA_URL_CHARS) {
+        const approxBytes = Math.round(((dataUrl.length - dataUrl.indexOf(',') - 1) * 3) / 4);
+        return {
+          dataUrl,
+          sizeKb: Math.max(1, Math.round(approxBytes / 1024)),
+        };
+      }
+    }
+
+    throw new Error('ছবিটি অনেক বড় হয়ে যাচ্ছে। অনুগ্রহ করে ছোট আকারের ছবি বাছুন।');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 const META_COLLECTION = 'animations';
@@ -366,15 +453,15 @@ function validateAndPrepare(
   const title = String(input.title || '').trim().slice(0, 160);
   const topic = String(input.topic || '').trim().slice(0, 100);
   const description = String(input.description || '').trim().slice(0, 500);
-  const thumbnailUrl = String(input.thumbnailUrl || '').trim().slice(0, 1000);
+  const thumbnailUrl = String(input.thumbnailUrl || '').trim().slice(0, MAX_THUMBNAIL_DATA_URL_CHARS);
   const emoji = String(input.emoji || '').trim().slice(0, 16);
   const duration = String(input.duration || '').trim().slice(0, 30);
   const sourceType: AnimationSourceType = input.sourceType === 'url' ? 'url' : 'upload';
 
   if (!title) throw new Error('শিরোনাম লিখুন।');
   if (!topic) throw new Error('টপিক বা বিষয় লিখুন।');
-  if (thumbnailUrl && !isValidAnimationHttpsUrl(thumbnailUrl)) {
-    throw new Error('কভার ছবির লিংকটি অবশ্যই সঠিক https:// লিংক হতে হবে।');
+  if (thumbnailUrl && !isValidThumbnailUrl(thumbnailUrl)) {
+    throw new Error('কভার ছবির লিংকটি সঠিক https:// হতে হবে অথবা ডিভাইস থেকে ছবি আপলোড করুন।');
   }
 
   if (sourceType === 'url') {

@@ -884,8 +884,8 @@
         },
         "thumbnailUrl": {
           "type": "string",
-          "description": "Optional HTTPS cover image URL for video-style gallery card preview.",
-          "maxLength": 1000
+          "description": "Optional cover image for video-style gallery cards: either an HTTPS image URL or a compressed WebP/JPEG data URL uploaded from device (max 80000 chars).",
+          "maxLength": 80000
         },
         "emoji": {
           "type": "string",

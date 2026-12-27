@@ -160,7 +160,16 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 100
         && data.description is string && data.description.size() <= 500
-        && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1000 && (data.thumbnailUrl == '' || data.thumbnailUrl.matches('^https://.*'))))
+        && (!('thumbnailUrl' in data) || (
+          data.thumbnailUrl is string && (
+            data.thumbnailUrl == ''
+            || (data.thumbnailUrl.size() <= 1000 && data.thumbnailUrl.matches('^https://.*'))
+            || (data.thumbnailUrl.size() <= 80000 && (
+              data.thumbnailUrl.matches('^data:image/webp;base64,.*')
+              || data.thumbnailUrl.matches('^data:image/jpeg;base64,.*')
+            ))
+          )
+        ))
         && (!('emoji' in data) || (data.emoji is string && data.emoji.size() <= 16))
         && (!('duration' in data) || (data.duration is string && data.duration.size() <= 30))
         && data.sourceType is string && (data.sourceType in ['upload', 'url'])

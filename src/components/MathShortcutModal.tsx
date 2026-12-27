@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
   Bookmark,
   Calculator,
   Lightbulb,
@@ -112,6 +113,20 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
       void loadFormulas();
     }
   }, [open, hasLoaded, loadFormulas]);
+
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose]);
 
   const toggleBookmark = (id: string) => {
     setBookmarkedIds((prev) => {
@@ -305,23 +320,31 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#061811]/82 p-3 sm:p-5 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="animate-sheet-enter fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-canvas overflow-hidden"
       role="dialog"
       aria-modal="true"
+      aria-label="ম্যাথ শর্টকাট জোন ও ফর্মুলা কার্ড"
     >
-      <div className="animate-modal-enter flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-brass-line bg-surface shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-line bg-emerald-deep px-4 sm:px-5 py-3.5 text-white">
+      {/* Full-Screen Header */}
+      <div className="shrink-0 border-b-2 border-brass bg-emerald-deep px-3.5 sm:px-6 py-3.5 text-white shadow-sm">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brass text-[#11221c]">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="ফিরে যান"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/22 cursor-pointer transition"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <span className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brass text-[#11221c]">
               <Calculator className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <h3 className="text-base font-bold truncate">ম্যাথ শর্টকাট জোন ও ফর্মুলা কার্ড</h3>
-              <p className="text-[11.5px] text-white/80 truncate">
+              <h3 className="text-sm sm:text-base font-bold truncate">
+                ম্যাথ শর্টকাট জোন ও ফর্মুলা কার্ড
+              </h3>
+              <p className="text-[11px] sm:text-xs text-white/80 truncate">
                 বিসিএস ও চাকরির পরীক্ষার জন্য গুরুত্বপূর্ণ গাণিতিক শর্টকাট
               </p>
             </div>
@@ -331,10 +354,10 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
               <button
                 type="button"
                 onClick={openAddForm}
-                className="inline-flex items-center gap-1 rounded-xl bg-brass px-3 py-1.5 text-xs font-bold text-[#11221c] transition hover:opacity-90 cursor-pointer"
+                className="inline-flex h-9 items-center gap-1 rounded-xl bg-brass px-3 text-xs font-bold text-[#11221c] transition hover:opacity-90 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>নতুন সূত্র</span>
+                <span className="hidden min-[400px]:inline">নতুন সূত্র</span>
               </button>
             )}
             <button
@@ -343,7 +366,7 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
               disabled={loading}
               aria-label="রিফ্রেশ করুন"
               title="রিফ্রেশ করুন"
-              className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 hover:text-white disabled:opacity-50 cursor-pointer"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/85 hover:bg-white/20 hover:text-white disabled:opacity-50 cursor-pointer transition"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -351,65 +374,67 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="বন্ধ করুন"
-              className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/85 hover:bg-white/20 hover:text-white cursor-pointer transition"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
+      </div>
 
-        {/* Filter Tabs */}
-        <div className="shrink-0 border-b border-line bg-surface-subtle/45 px-4 sm:px-5 py-2.5">
-          <div
-            role="tablist"
-            aria-label="গণিত শর্টকাট বিষয় ফিল্টার"
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto overflow-y-hidden sm:flex-wrap sm:overflow-visible"
-          >
-            {filterTabs.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                    active
-                      ? 'border-emerald-deep bg-emerald-deep text-white shadow-xs'
-                      : 'border-line/85 bg-surface text-ink-soft hover:border-emerald-brand/45 hover:text-ink'
-                  }`}
-                >
-                  {tab.isBookmark && (
-                    <Bookmark
-                      className={`h-3.5 w-3.5 shrink-0 ${
-                        active ? 'text-[#f5d27b] fill-current' : 'text-brass'
-                      }`}
-                    />
-                  )}
-                  <span>{tab.label}</span>
-                  {typeof tab.count === 'number' && (
-                    <span
-                      className={`tabular-nums text-[11px] font-medium ${
-                        active ? 'text-white/85' : 'text-ink-muted'
-                      }`}
-                    >
-                      ({toBanglaDigits(tab.count)})
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+      {/* Filter Tabs */}
+      <div className="shrink-0 border-b border-line bg-surface/90 px-3.5 sm:px-6 py-2.5">
+        <div
+          role="tablist"
+          aria-label="গণিত শর্টকাট বিষয় ফিল্টার"
+          className="no-scrollbar mx-auto flex w-full max-w-5xl items-center gap-1.5 overflow-x-auto overflow-y-hidden sm:flex-wrap sm:overflow-visible"
+        >
+          {filterTabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  active
+                    ? 'border-emerald-deep bg-emerald-deep text-white shadow-xs'
+                    : 'border-line/85 bg-surface text-ink-soft hover:border-emerald-brand/45 hover:text-ink'
+                }`}
+              >
+                {tab.isBookmark && (
+                  <Bookmark
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      active ? 'text-[#f5d27b] fill-current' : 'text-brass'
+                    }`}
+                  />
+                )}
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' && (
+                  <span
+                    className={`tabular-nums text-[11px] font-medium ${
+                      active ? 'text-white/85' : 'text-ink-muted'
+                    }`}
+                  >
+                    ({toBanglaDigits(tab.count)})
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
+      </div>
 
-        {/* Content List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+      {/* Full-Screen Scrollable Content Area */}
+      <div className="flex-1 overflow-y-auto px-3.5 sm:px-6 py-4 sm:py-6">
+        <div className="mx-auto w-full max-w-5xl space-y-4">
           {/* Admin Add / Edit Form */}
           {isAdmin && formOpen && (
             <form
               onSubmit={(e) => void handleSave(e)}
-              className="rounded-2xl border border-emerald-brand/40 bg-emerald-tint/20 p-4 space-y-3"
+              className="animate-soft-enter rounded-2xl border border-emerald-brand/40 bg-emerald-tint/20 p-4 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-sm font-bold text-emerald-deep">
@@ -539,8 +564,33 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
 
           {/* Loading State */}
           {loading && !hasLoaded && !loadError ? (
-            <div className="rounded-2xl border border-line bg-surface p-10 text-center text-sm text-ink-muted">
-              সূত্রগুলো লোড হচ্ছে...
+            <div
+              aria-busy="true"
+              aria-label="সূত্রগুলো লোড হচ্ছে"
+              className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start"
+            >
+              {Array.from({ length: 4 }).map((_, idx) => {
+                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
+                return (
+                  <div
+                    key={idx}
+                    className={`animate-card-pop ${staggerClass} rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-2 flex-1">
+                        <div className="h-4 w-20 rounded-md skeleton-shimmer" />
+                        <div className="h-5 w-3/4 rounded-md skeleton-shimmer" />
+                      </div>
+                      <div className="h-7 w-20 rounded-lg skeleton-shimmer shrink-0" />
+                    </div>
+                    <div className="h-12 w-full rounded-xl skeleton-shimmer" />
+                    <div className="space-y-2">
+                      <div className="h-3.5 w-full rounded-md skeleton-shimmer" />
+                      <div className="h-3.5 w-2/3 rounded-md skeleton-shimmer" />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : !loadError && filtered.length === 0 ? (
             <div className="rounded-2xl border border-line bg-surface p-8 text-center space-y-3">
@@ -586,108 +636,111 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
               )}
             </div>
           ) : (
-            filtered.map((item) => {
-              const isBookmarked = Boolean(bookmarkedIds[item.id]);
-              const isConfirmingInline = pendingDeleteId === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3 shadow-xs transition hover:border-emerald-brand/50"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <span className="inline-block rounded-md bg-emerald-tint px-2 py-0.5 text-[10.5px] font-bold text-emerald-deep">
-                        {item.topic}
-                      </span>
-                      <h4 className="mt-1.5 text-base font-bold text-ink break-words">
-                        {item.title}
-                      </h4>
-                    </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+              {filtered.map((item, idx) => {
+                const isBookmarked = Boolean(bookmarkedIds[item.id]);
+                const isConfirmingInline = pendingDeleteId === item.id;
+                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
+                return (
+                  <div
+                    key={item.id}
+                    className={`animate-card-pop ${staggerClass} card-interactive rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3 shadow-xs hover:border-emerald-brand/50 hover:shadow-[var(--shadow-card-hover)]`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <span className="inline-block rounded-md bg-emerald-tint px-2 py-0.5 text-[10.5px] font-bold text-emerald-deep">
+                          {item.topic}
+                        </span>
+                        <h4 className="mt-1.5 text-base font-bold text-ink break-words">
+                          {item.title}
+                        </h4>
+                      </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleBookmark(item.id)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                          isBookmarked
-                            ? 'border-brass bg-brass-tint text-warn shadow-xs'
-                            : 'border-line bg-canvas text-ink-soft hover:text-ink'
-                        }`}
-                      >
-                        <Bookmark className={`h-3.5 w-3.5 shrink-0 ${isBookmarked ? 'fill-current' : ''}`} />
-                        <span>{isBookmarked ? 'বুকমার্কড' : 'বুকমার্ক'}</span>
-                      </button>
-                      {isAdmin && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openEditForm(item)}
-                            aria-label="সূত্র এডিট করুন"
-                            title="এডিট করুন"
-                            className="rounded-lg border border-line bg-canvas p-1.5 text-ink-soft transition hover:border-emerald-brand hover:text-emerald-deep cursor-pointer"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => requestDelete(item)}
-                            disabled={deletingId === item.id}
-                            aria-label="সূত্র মুছে ফেলুন"
-                            title="ডিলিট করুন"
-                            className="rounded-lg border border-line bg-canvas p-1.5 text-ink-soft transition hover:border-bad hover:text-bad disabled:opacity-50 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {isAdmin && isConfirmingInline && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-bad-line bg-bad-bg px-3 py-2 text-xs">
-                      <span className="font-semibold text-bad">সূত্রটি স্থায়ীভাবে মুছে ফেলবেন?</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setPendingDeleteId(null)}
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1 font-bold text-ink cursor-pointer"
+                          onClick={() => toggleBookmark(item.id)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                            isBookmarked
+                              ? 'border-brass bg-brass-tint text-warn shadow-xs'
+                              : 'border-line bg-canvas text-ink-soft hover:text-ink'
+                          }`}
                         >
-                          বাতিল
+                          <Bookmark className={`h-3.5 w-3.5 shrink-0 ${isBookmarked ? 'fill-current' : ''}`} />
+                          <span>{isBookmarked ? 'বুকমার্কড' : 'বুকমার্ক'}</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void performDelete(item)}
-                          disabled={deletingId === item.id}
-                          className="rounded-lg bg-bad px-2.5 py-1 font-bold text-white cursor-pointer"
-                        >
-                          মুছুন
-                        </button>
+                        {isAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(item)}
+                              aria-label="সূত্র এডিট করুন"
+                              title="এডিট করুন"
+                              className="rounded-lg border border-line bg-canvas p-1.5 text-ink-soft transition hover:border-emerald-brand hover:text-emerald-deep cursor-pointer"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDelete(item)}
+                              disabled={deletingId === item.id}
+                              aria-label="সূত্র মুছে ফেলুন"
+                              title="ডিলিট করুন"
+                              className="rounded-lg border border-line bg-canvas p-1.5 text-ink-soft transition hover:border-bad hover:text-bad disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
-                  )}
 
-                  <div className="flex items-start gap-2 rounded-xl border border-emerald-brand/30 bg-emerald-tint/25 p-3 text-xs sm:text-sm font-semibold text-emerald-deep whitespace-pre-wrap break-words">
-                    <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-emerald-brand" />
-                    <span>শর্টকাট ট্রিকস: {item.shortcut}</span>
-                  </div>
+                    {isAdmin && isConfirmingInline && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-bad-line bg-bad-bg px-3 py-2 text-xs">
+                        <span className="font-semibold text-bad">সূত্রটি স্থায়ীভাবে মুছে ফেলবেন?</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteId(null)}
+                            className="rounded-lg border border-line bg-surface px-2.5 py-1 font-bold text-ink cursor-pointer"
+                          >
+                            বাতিল
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void performDelete(item)}
+                            disabled={deletingId === item.id}
+                            className="rounded-lg bg-bad px-2.5 py-1 font-bold text-white cursor-pointer"
+                          >
+                            মুছুন
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-                  {(item.example || item.explanation) && (
-                    <div className="text-xs sm:text-[13px] text-ink space-y-1.5 whitespace-pre-wrap break-words">
-                      {item.example && (
-                        <p>
-                          <strong>উদাহরণ:</strong> {item.example}
-                        </p>
-                      )}
-                      {item.explanation && (
-                        <p className="text-ink-muted">
-                          <strong>ব্যাখ্যা:</strong> {item.explanation}
-                        </p>
-                      )}
+                    <div className="flex items-start gap-2 rounded-xl border border-emerald-brand/30 bg-emerald-tint/25 p-3 text-xs sm:text-sm font-semibold text-emerald-deep whitespace-pre-wrap break-words">
+                      <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-emerald-brand" />
+                      <span>শর্টকাট ট্রিকস: {item.shortcut}</span>
                     </div>
-                  )}
-                </div>
-              );
-            })
+
+                    {(item.example || item.explanation) && (
+                      <div className="text-xs sm:text-[13px] text-ink space-y-1.5 whitespace-pre-wrap break-words">
+                        {item.example && (
+                          <p>
+                            <strong>উদাহরণ:</strong> {item.example}
+                          </p>
+                        )}
+                        {item.explanation && (
+                          <p className="text-ink-muted">
+                            <strong>ব্যাখ্যা:</strong> {item.explanation}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>
