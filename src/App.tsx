@@ -347,11 +347,54 @@ export default function App() {
       ) {
         return 'contest';
       }
+      const validTabs: TabId[] = [
+        'lib',
+        'exam',
+        'contest',
+        'anim',
+        'games',
+        'blog',
+        'hist',
+        'rank',
+        'profile',
+      ];
+      const urlTab = url.searchParams.get('tab')?.trim();
+      if (urlTab && validTabs.includes(urlTab as TabId)) {
+        return urlTab as TabId;
+      }
+      const sessionTab = sessionStorage.getItem('prg_active_tab');
+      if (sessionTab && validTabs.includes(sessionTab as TabId)) {
+        return sessionTab as TabId;
+      }
+      const localTab = localStorage.getItem('prg_active_tab');
+      if (localTab && validTabs.includes(localTab as TabId)) {
+        return localTab as TabId;
+      }
     } catch {
       // ignore
     }
     return 'lib';
   });
+
+  useEffect(() => {
+    try {
+      if (tab) {
+        sessionStorage.setItem('prg_active_tab', tab);
+        localStorage.setItem('prg_active_tab', tab);
+        const url = new URL(window.location.href);
+        if (!url.searchParams.get('post') && !url.searchParams.get('contest')) {
+          if (tab !== 'lib') {
+            url.searchParams.set('tab', tab);
+          } else {
+            url.searchParams.delete('tab');
+          }
+          replaceUrlPreservingState(url.toString());
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [tab]);
   const [user, setUser] = useState<User | null>(null);
   const [userUsername, setUserUsername] = useState<string>('');
   const userUsernameRef = useRef(userUsername);
@@ -491,10 +534,28 @@ export default function App() {
   const syncingRef = useRef(false);
   const flushingRef = useRef<Promise<boolean> | null>(null);
 
-  const [libCat, setLibCat] = useState('');
+  const [libCat, setLibCat] = useState(() => {
+    try {
+      return sessionStorage.getItem('prg_lib_cat') || '';
+    } catch {
+      return '';
+    }
+  });
   const libCatRef = useRef(libCat);
   libCatRef.current = libCat;
   const [libQ, setLibQ] = useState('');
+
+  useEffect(() => {
+    try {
+      if (libCat) {
+        sessionStorage.setItem('prg_lib_cat', libCat);
+      } else {
+        sessionStorage.removeItem('prg_lib_cat');
+      }
+    } catch {
+      // ignore
+    }
+  }, [libCat]);
 
   const [setup, setSetup] = useState<ExamSetup>({
     cats: [],
@@ -2414,13 +2475,14 @@ export default function App() {
         destructive: true,
         onConfirm: () => {
           setSession(null);
-          if (prevTab !== safeNext && prevTab !== 'blog' && prevTab !== 'anim' && prevTab !== 'games') {
-            if (tabHistoryRef.current[tabHistoryRef.current.length - 1] !== prevTab) {
-              tabHistoryRef.current = [...tabHistoryRef.current.slice(-24), prevTab];
+          if (prevTab !== safeNext) {
+            const h = tabHistoryRef.current;
+            if (h[h.length - 1] !== prevTab) {
+              tabHistoryRef.current = [...h.slice(-24), prevTab];
             }
-            pushTabHistoryStep(safeNext);
           }
           setTab(safeNext);
+          armRootGuard();
           if (safeNext === 'rank' || safeNext === 'profile') {
             void refreshLeaderboard();
           }
@@ -2434,13 +2496,12 @@ export default function App() {
     }
     setMistakeModalOpen(false);
     if (prevTab !== safeNext) {
-      if (prevTab !== 'blog' && prevTab !== 'anim' && prevTab !== 'games') {
-        if (tabHistoryRef.current[tabHistoryRef.current.length - 1] !== prevTab) {
-          tabHistoryRef.current = [...tabHistoryRef.current.slice(-24), prevTab];
-        }
-        pushTabHistoryStep(safeNext);
+      const h = tabHistoryRef.current;
+      if (h[h.length - 1] !== prevTab) {
+        tabHistoryRef.current = [...h.slice(-24), prevTab];
       }
       setTab(safeNext);
+      armRootGuard();
     }
     if (safeNext === 'rank' || safeNext === 'profile') {
       void refreshLeaderboard();
@@ -2452,10 +2513,11 @@ export default function App() {
     syncPostUrlParam(null);
     const popped = tabHistoryRef.current.pop();
     const target: TabId =
-      popped && !(popped === 'up' && !isAdminRef.current) && popped !== 'blog' && popped !== 'anim' && popped !== 'games'
+      popped && !(popped === 'up' && !isAdminRef.current)
         ? popped
         : 'lib';
     setTab(target);
+    armRootGuard();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -3223,6 +3285,7 @@ export default function App() {
       const curTab = tabRef.current;
       const curSession = sessionRef.current;
 
+      // 1. Live exam running -> ask confirmation
       if (curTab === 'exam' && curSession?.live) {
         armRootGuard();
         setConfirmState({
@@ -3237,6 +3300,7 @@ export default function App() {
         return;
       }
 
+      // 2. Exam finished (viewing score/result) -> return to exam start setup
       if (curTab === 'exam' && curSession) {
         armRootGuard();
         activeExamRoomIdRef.current = null;
@@ -3245,6 +3309,7 @@ export default function App() {
         return;
       }
 
+      // 3. Tab history -> unwind backward through tabs previously visited
       if (tabHistoryRef.current.length > 0) {
         const prev = tabHistoryRef.current.pop()!;
         const safePrev: TabId = prev === 'up' && !isAdminRef.current ? 'lib' : prev;
@@ -3252,6 +3317,11 @@ export default function App() {
           syncPostUrlParam(null);
         }
         setMistakeModalOpen(false);
+        // Returning to Library from another tab always shows the clean full library
+        if (safePrev === 'lib') {
+          setLibCat('');
+          setLibQ('');
+        }
         setTab(safePrev);
         armRootGuard();
         if (safePrev === 'rank' || safePrev === 'profile') {
@@ -3261,6 +3331,7 @@ export default function App() {
         return;
       }
 
+      // 4. On Library with active category filter -> clear category filter to show all questions
       if (curTab === 'lib' && libCatRef.current !== '') {
         armRootGuard();
         setLibCat('');
@@ -3269,15 +3340,19 @@ export default function App() {
         return;
       }
 
+      // 5. On a secondary tab with no prior tab history -> return to clean Home (lib)
       if (curTab !== 'lib') {
         syncPostUrlParam(null);
         setMistakeModalOpen(false);
+        setLibCat('');
+        setLibQ('');
         setTab('lib');
         armRootGuard();
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
 
+      // 6. At Root Home (lib tab, all categories, no tab history, no open modals) -> double-back to exit
       const now = Date.now();
       if (now - lastRootBackAtRef.current < 2600) {
         exitAppFromCurrentDepth();
@@ -4766,27 +4841,59 @@ export default function App() {
         questions={allQuestions}
         isAdmin={isAdmin}
         focusMode={focusMode}
-        onNavigateTab={(tab) => goTab(tab)}
+        onNavigateTab={(tab) => {
+          setSearchOpen(false);
+          goTab(tab);
+        }}
         onSelectCategory={(cat) => {
+          setSearchOpen(false);
           setLibCat(cat);
           setLibQ('');
           goTab('lib');
         }}
         onSelectQuestion={(q) => {
+          setSearchOpen(false);
           setLibCat(q.cat);
           setLibQ('');
           goTab('lib');
           setHighlightQuestionRequest({ questionId: q.id, nonce: Date.now() });
         }}
-        onOpenGuide={() => setGuideOpen(true)}
-        onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
-        onOpenMistakeNotebook={() => setMistakeModalOpen(true)}
-        onOpenSyllabus={() => setSyllabusOpen(true)}
-        onToggleFocusMode={toggleFocusMode}
-        onTogglePomodoro={() => setPomodoroOpen((v) => !v)}
-        onOpenArena={openArena}
-        onOpenOmr={() => setOmrOpen(true)}
-        onOpenSquadRoom={() => setSquadOpen(true)}
+        onOpenGuide={() => {
+          setSearchOpen(false);
+          setGuideOpen(true);
+        }}
+        onOpenRevisionBooklet={() => {
+          setSearchOpen(false);
+          setRevisionBookletOpen(true);
+        }}
+        onOpenMistakeNotebook={() => {
+          setSearchOpen(false);
+          setMistakeModalOpen(true);
+        }}
+        onOpenSyllabus={() => {
+          setSearchOpen(false);
+          setSyllabusOpen(true);
+        }}
+        onToggleFocusMode={() => {
+          setSearchOpen(false);
+          toggleFocusMode();
+        }}
+        onTogglePomodoro={() => {
+          setSearchOpen(false);
+          setPomodoroOpen((v) => !v);
+        }}
+        onOpenArena={() => {
+          setSearchOpen(false);
+          openArena();
+        }}
+        onOpenOmr={() => {
+          setSearchOpen(false);
+          setOmrOpen(true);
+        }}
+        onOpenSquadRoom={() => {
+          setSearchOpen(false);
+          setSquadOpen(true);
+        }}
       />
 
       <SquadQuizModal
