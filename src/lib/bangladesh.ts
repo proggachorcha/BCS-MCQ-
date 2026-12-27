@@ -81,6 +81,43 @@ export function getBangladeshMonthStartMs(ms: number = Date.now()): number {
   );
 }
 
+const BN_MONTHS = [
+  'জানুয়ারি',
+  'ফেব্রুয়ারি',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টেম্বর',
+  'অক্টোবর',
+  'নভেম্বর',
+  'ডিসেম্বর',
+];
+
+export function getBangladeshMonthLabelBn(ms: number = Date.now()): string {
+  const shifted = new Date(ms + DHAKA_OFFSET_MS);
+  const monthName = BN_MONTHS[shifted.getUTCMonth()] || '';
+  const year = toBanglaDigits(shifted.getUTCFullYear());
+  return `${monthName} ${year}`;
+}
+
+export function getBangladeshWeekRangeBn(ms: number = Date.now()): string {
+  const startMs = getBangladeshWeekStartMs(ms);
+  const endMs = startMs + 6 * 86400000;
+  const s = new Date(startMs + DHAKA_OFFSET_MS);
+  const e = new Date(endMs + DHAKA_OFFSET_MS);
+  const sDay = toBanglaDigits(s.getUTCDate());
+  const eDay = toBanglaDigits(e.getUTCDate());
+  const sMonth = BN_MONTHS[s.getUTCMonth()] || '';
+  const eMonth = BN_MONTHS[e.getUTCMonth()] || '';
+  if (s.getUTCMonth() === e.getUTCMonth()) {
+    return `${sDay}–${eDay} ${sMonth}`;
+  }
+  return `${sDay} ${sMonth}–${eDay} ${eMonth}`;
+}
+
 /**
  * Formats an epoch ms into YYYY-MM-DDTHH:mm for <input type="datetime-local">
  * representing Bangladesh local time (UTC+6).

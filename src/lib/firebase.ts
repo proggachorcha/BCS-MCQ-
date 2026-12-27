@@ -676,6 +676,8 @@ export async function claimUsername(
     correctTotal: number;
     weeklyXp?: number;
     weeklyKey?: string;
+    monthlyXp?: number;
+    monthlyKey?: string;
   },
 ): Promise<string> {
   if (!user.email) {
@@ -759,6 +761,15 @@ export async function claimUsername(
               weeklyKey: stats.weeklyKey,
             }
           : {};
+      const monthlyPayload =
+        typeof stats.monthlyXp === 'number' &&
+        typeof stats.monthlyKey === 'string' &&
+        /^[0-9]{4}-[0-9]{2}$/.test(stats.monthlyKey)
+          ? {
+              monthlyXp: Math.max(0, Math.min(1000000, Math.round(stats.monthlyXp))),
+              monthlyKey: stats.monthlyKey,
+            }
+          : {};
       batch.set(lbRef, {
         uid: user.uid,
         displayName: publicName,
@@ -769,6 +780,7 @@ export async function claimUsername(
         sessionsCount: Math.max(0, Math.min(100000, Math.round(stats.sessionsCount || 0))),
         correctTotal: Math.max(0, Math.min(1000000, Math.round(stats.correctTotal || 0))),
         ...weeklyPayload,
+        ...monthlyPayload,
         updatedAt: serverTimestamp(),
       });
     }
@@ -1186,7 +1198,45 @@ export async function upsertLeaderboardEntry(
   }
 }
 
-export async function fetchLeaderboard(max = 50): Promise<LeaderboardEntry[]> {
+function mapLeaderboardDoc(id: string, data: Record<string, unknown>): LeaderboardEntry {
+  const ts = data.updatedAt as { toMillis?: () => number } | undefined;
+  const rawUsername =
+    typeof data.username === 'string' ? normalizeUsername(data.username) : '';
+  const rawAvatar =
+    typeof data.avatarUrl === 'string' &&
+    ((data.avatarUrl.startsWith('https://') && data.avatarUrl.length <= 1000) ||
+      ((data.avatarUrl.startsWith('data:image/webp;base64,') ||
+        data.avatarUrl.startsWith('data:image/jpeg;base64,')) &&
+        data.avatarUrl.length <= 55000))
+      ? data.avatarUrl
+      : undefined;
+  return {
+    uid: String(data.uid || id),
+    displayName: sanitizePublicDisplayName(String(data.displayName || ''), 'শিক্ষার্থী'),
+    username: rawUsername && !validateUsername(rawUsername) ? rawUsername : undefined,
+    avatarUrl: rawAvatar,
+    equippedFrame: typeof data.equippedFrame === 'string' ? data.equippedFrame : undefined,
+    equippedTitle: typeof data.equippedTitle === 'string' ? data.equippedTitle : undefined,
+    xp: Math.max(0, Number(data.xp) || 0),
+    streak: Math.max(0, Number(data.streak) || 0),
+    accuracy: Math.max(0, Math.min(100, Number(data.accuracy) || 0)),
+    sessionsCount: Math.max(0, Number(data.sessionsCount) || 0),
+    correctTotal: Math.max(0, Number(data.correctTotal) || 0),
+    weeklyXp: typeof data.weeklyXp === 'number' ? Math.max(0, data.weeklyXp) : undefined,
+    weeklyKey:
+      typeof data.weeklyKey === 'string' && /^[0-9]{4}-W[0-9]{2}$/.test(data.weeklyKey)
+        ? data.weeklyKey
+        : undefined,
+    monthlyXp: typeof data.monthlyXp === 'number' ? Math.max(0, data.monthlyXp) : undefined,
+    monthlyKey:
+      typeof data.monthlyKey === 'string' && /^[0-9]{4}-[0-9]{2}$/.test(data.monthlyKey)
+        ? data.monthlyKey
+        : undefined,
+    updatedAtMs: typeof ts?.toMillis === 'function' ? ts.toMillis() : undefined,
+  };
+}
+
+export async function fetchLeaderboard(max = 100): Promise<LeaderboardEntry[]> {
   const colPath = 'leaderboard';
   try {
     const q = query(
@@ -1195,47 +1245,31 @@ export async function fetchLeaderboard(max = 50): Promise<LeaderboardEntry[]> {
       limit(Math.max(1, Math.min(100, max))),
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      const ts = data.updatedAt as { toMillis?: () => number } | undefined;
-      const rawUsername =
-        typeof data.username === 'string' ? normalizeUsername(data.username) : '';
-      const rawAvatar =
-        typeof data.avatarUrl === 'string' &&
-        ((data.avatarUrl.startsWith('https://') && data.avatarUrl.length <= 1000) ||
-          ((data.avatarUrl.startsWith('data:image/webp;base64,') ||
-            data.avatarUrl.startsWith('data:image/jpeg;base64,')) &&
-            data.avatarUrl.length <= 55000))
-          ? data.avatarUrl
-          : undefined;
-      return {
-        uid: String(data.uid || d.id),
-        displayName: sanitizePublicDisplayName(String(data.displayName || ''), 'শিক্ষার্থী'),
-        username: rawUsername && !validateUsername(rawUsername) ? rawUsername : undefined,
-        avatarUrl: rawAvatar,
-        equippedFrame: typeof data.equippedFrame === 'string' ? data.equippedFrame : undefined,
-        equippedTitle: typeof data.equippedTitle === 'string' ? data.equippedTitle : undefined,
-        xp: Math.max(0, Number(data.xp) || 0),
-        streak: Math.max(0, Number(data.streak) || 0),
-        accuracy: Math.max(0, Math.min(100, Number(data.accuracy) || 0)),
-        sessionsCount: Math.max(0, Number(data.sessionsCount) || 0),
-        correctTotal: Math.max(0, Number(data.correctTotal) || 0),
-        weeklyXp: typeof data.weeklyXp === 'number' ? Math.max(0, data.weeklyXp) : undefined,
-        weeklyKey:
-          typeof data.weeklyKey === 'string' && /^[0-9]{4}-W[0-9]{2}$/.test(data.weeklyKey)
-            ? data.weeklyKey
-            : undefined,
-        monthlyXp: typeof data.monthlyXp === 'number' ? Math.max(0, data.monthlyXp) : undefined,
-        monthlyKey:
-          typeof data.monthlyKey === 'string' && /^[0-9]{4}-[0-9]{2}$/.test(data.monthlyKey)
-            ? data.monthlyKey
-            : undefined,
-        updatedAtMs: typeof ts?.toMillis === 'function' ? ts.toMillis() : undefined,
-      };
-    });
+    return snap.docs.map((d) => mapLeaderboardDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
+}
+
+export function subscribeLeaderboard(
+  max: number,
+  onData: (entries: LeaderboardEntry[]) => void,
+  onError?: () => void,
+): () => void {
+  const q = query(
+    collection(db, 'leaderboard'),
+    orderBy('xp', 'desc'),
+    limit(Math.max(1, Math.min(100, max))),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => mapLeaderboardDoc(d.id, d.data() as Record<string, unknown>)));
+    },
+    () => {
+      onError?.();
+    },
+  );
 }
 
 // ---------- User Support Tickets & Feedback (/feedback/{feedbackId}) ----------

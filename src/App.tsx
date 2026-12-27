@@ -92,6 +92,7 @@ import {
   signUpWithEmail,
   submitUserFeedback,
   subscribeAdminFeedback,
+  subscribeLeaderboard,
   testConnection,
   updateFeedbackStatusAdmin,
   updateUserAvatarUrl,
@@ -721,7 +722,7 @@ export default function App() {
     }
     setLeaderboardLoading(true);
     try {
-      const items = await fetchLeaderboard(50);
+      const items = await fetchLeaderboard(100);
       setLeaderboard(items);
     } catch {
       // Non-fatal; keep existing cached list
@@ -1678,6 +1679,8 @@ export default function App() {
         correctTotal: computed.correctTotal,
         weeklyXp: computed.weeklyXp,
         weeklyKey: computed.weeklyKey,
+        monthlyXp: computed.monthlyXp,
+        monthlyKey: computed.monthlyKey,
       },
     );
     setUserUsername(claimed);
@@ -2977,7 +2980,8 @@ export default function App() {
   );
   const userRank = useMemo(() => {
     if (!user) return null;
-    const idx = leaderboard.findIndex((e) => e.uid === user.uid);
+    const active = leaderboard.filter((e) => e.xp > 0);
+    const idx = active.findIndex((e) => e.uid === user.uid);
     return idx >= 0 ? idx + 1 : null;
   }, [leaderboard, user]);
 
@@ -3439,6 +3443,21 @@ export default function App() {
   const mobileNavItems = navItems.filter((item) => item.id !== 'up' && item.id !== 'hist');
 
   const activeTab: TabId = tab === 'up' && !isAdmin ? 'lib' : tab;
+
+  // Real-time leaderboard updates while on Rank tab
+  useEffect(() => {
+    if (activeTab !== 'rank') return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const unsub = subscribeLeaderboard(
+      100,
+      (items) => {
+        setLeaderboard(items);
+        setLeaderboardLoading(false);
+      },
+      () => setLeaderboardLoading(false),
+    );
+    return unsub;
+  }, [activeTab]);
   const adminActionableTickets = useMemo(
     () => adminFeedback.filter(isActionableAdminTicket),
     [adminFeedback],

@@ -18,7 +18,9 @@ import {
 import leaderboardBannerImg from '../assets/images/leaderboard_trophy_banner_1798386535893.jpg';
 import {
   getBangladeshMonthKey,
+  getBangladeshMonthLabelBn,
   getBangladeshWeekKey,
+  getBangladeshWeekRangeBn,
   toBanglaDigits,
 } from '../lib/bangladesh';
 import { getRankBadgeMeta } from '../lib/studyTools';
@@ -40,6 +42,25 @@ interface LeaderboardViewProps {
 
 type LeaderboardScope = 'all' | 'weekly' | 'monthly';
 
+function getEffectiveMonthlyXp(
+  entry: LeaderboardEntry,
+  currentWeekKey: string,
+  currentMonthKey: string,
+): number {
+  if (entry.monthlyKey === currentMonthKey) {
+    return entry.monthlyXp ?? 0;
+  }
+  if (
+    !entry.monthlyKey &&
+    entry.weeklyKey === currentWeekKey &&
+    (entry.weeklyXp ?? 0) > 0 &&
+    (!entry.updatedAtMs || getBangladeshMonthKey(entry.updatedAtMs) === currentMonthKey)
+  ) {
+    return entry.weeklyXp ?? 0;
+  }
+  return 0;
+}
+
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   entries,
   loading,
@@ -57,23 +78,115 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
   const currentWeekKey = useMemo(() => getBangladeshWeekKey(), []);
   const currentMonthKey = useMemo(() => getBangladeshMonthKey(), []);
+  const weekRangeBn = useMemo(() => getBangladeshWeekRangeBn(), []);
+  const monthLabelBn = useMemo(() => getBangladeshMonthLabelBn(), []);
+
+  const mergedEntries = useMemo(() => {
+    if (!currentUserId) return entries;
+    return entries.map((e) => {
+      if (e.uid !== currentUserId) return e;
+      const mergedXp = Math.max(e.xp, currentUserXp);
+      const mergedWeeklyXp = Math.max(
+        e.weeklyKey === currentWeekKey ? (e.weeklyXp ?? 0) : 0,
+        currentUserWeeklyXp,
+      );
+      const mergedMonthlyXp = Math.max(
+        getEffectiveMonthlyXp(e, currentWeekKey, currentMonthKey),
+        currentUserMonthlyXp,
+      );
+      return {
+        ...e,
+        xp: mergedXp,
+        weeklyXp: mergedWeeklyXp,
+        weeklyKey: currentWeekKey,
+        monthlyXp: mergedMonthlyXp,
+        monthlyKey: currentMonthKey,
+      };
+    });
+  }, [
+    entries,
+    currentUserId,
+    currentUserXp,
+    currentUserWeeklyXp,
+    currentUserMonthlyXp,
+    currentWeekKey,
+    currentMonthKey,
+  ]);
 
   const activeEntries = useMemo(() => {
-    if (scope === 'all') return entries;
-    if (scope === 'weekly') {
-      return entries
-        .filter((e) => e.weeklyKey === currentWeekKey && (e.weeklyXp ?? 0) > 0)
-        .sort((a, b) => (b.weeklyXp ?? 0) - (a.weeklyXp ?? 0) || b.xp - a.xp);
+    if (scope === 'all') {
+      return mergedEntries
+        .filter((e) => e.xp > 0)
+        .sort(
+          (a, b) =>
+            b.xp - a.xp || b.accuracy - a.accuracy || b.correctTotal - a.correctTotal,
+        );
     }
-    return entries
-      .filter((e) => e.monthlyKey === currentMonthKey && (e.monthlyXp ?? 0) > 0)
-      .sort((a, b) => (b.monthlyXp ?? 0) - (a.monthlyXp ?? 0) || b.xp - a.xp);
-  }, [scope, entries, currentWeekKey, currentMonthKey]);
+    if (scope === 'weekly') {
+      return mergedEntries
+        .filter((e) => e.weeklyKey === currentWeekKey && (e.weeklyXp ?? 0) > 0)
+        .sort(
+          (a, b) =>
+            (b.weeklyXp ?? 0) - (a.weeklyXp ?? 0) ||
+            b.xp - a.xp ||
+            b.accuracy - a.accuracy,
+        );
+    }
+    return mergedEntries
+      .filter((e) => getEffectiveMonthlyXp(e, currentWeekKey, currentMonthKey) > 0)
+      .sort(
+        (a, b) =>
+          getEffectiveMonthlyXp(b, currentWeekKey, currentMonthKey) -
+            getEffectiveMonthlyXp(a, currentWeekKey, currentMonthKey) ||
+          b.xp - a.xp ||
+          b.accuracy - a.accuracy,
+      );
+  }, [scope, mergedEntries, currentWeekKey, currentMonthKey]);
+
+  const scopeMeta = useMemo(() => {
+    if (scope === 'weekly') {
+      return {
+        title: `চলতি সপ্তাহ (${weekRangeBn})`,
+        subtitle: 'সাপ্তাহিক XP র‍্যাংকিং',
+        xpUnit: 'সাপ্তাহিক XP',
+        rankLabel: 'সাপ্তাহিক র‍্যাংক',
+        Icon: Calendar,
+      };
+    }
+    if (scope === 'monthly') {
+      return {
+        title: monthLabelBn,
+        subtitle: 'মাসিক XP র‍্যাংকিং',
+        xpUnit: 'মাসিক XP',
+        rankLabel: 'মাসিক র‍্যাংক',
+        Icon: BarChart3,
+      };
+    }
+    return {
+      title: 'সর্বকালীন তালিকা',
+      subtitle: 'মোট অর্জিত XP র‍্যাংকিং',
+      xpUnit: 'মোট XP',
+      rankLabel: 'সর্বকালীন র‍্যাংক',
+      Icon: Trophy,
+    };
+  }, [scope, weekRangeBn, monthLabelBn]);
 
   const getDisplayXp = (entry: LeaderboardEntry) => {
     if (scope === 'weekly') return entry.weeklyXp ?? 0;
-    if (scope === 'monthly') return entry.monthlyXp ?? 0;
+    if (scope === 'monthly') {
+      return getEffectiveMonthlyXp(entry, currentWeekKey, currentMonthKey);
+    }
     return entry.xp;
+  };
+
+  const getScopeHighlightLine = (entry: LeaderboardEntry) => {
+    if (scope === 'weekly') {
+      return `সাপ্তাহিক · ${toBanglaDigits(entry.streak)} দিন স্ট্রিক`;
+    }
+    if (scope === 'monthly') {
+      return `মাসিক · ${toBanglaDigits(entry.correctTotal)} সঠিক`;
+    }
+    return `মোট · ${toBanglaDigits(entry.accuracy)}% · ${toBanglaDigits(entry.sessionsCount)} সেশন`;
   };
 
   const myIndex = currentUserId
@@ -198,18 +311,21 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             )}
           </div>
 
-          <div className="mt-2 flex flex-col items-center gap-1.5 w-full">
+          <div className="mt-2 flex flex-col items-center gap-1 w-full">
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 sm:px-3 py-1 text-[10.5px] sm:text-xs font-extrabold tabular-nums whitespace-nowrap ${theme.xpPill}`}
             >
               <Star className="h-3 w-3 text-[#ffd95a] fill-[#ffd95a] shrink-0" />
               {toBanglaDigits(shownXp.toLocaleString('en-US'))} XP
             </span>
+            <p className="text-[9.5px] sm:text-[10.5px] font-semibold text-ink-muted truncate max-w-full tabular-nums">
+              {getScopeHighlightLine(entry)}
+            </p>
             {!isMe && onChallengePlayer && (
               <button
                 type="button"
                 onClick={() => onChallengePlayer(entry)}
-                className="inline-flex items-center gap-1 rounded-full bg-surface/85 border border-line px-2 py-0.5 text-[10px] font-bold text-ink-muted hover:text-emerald-deep hover:border-emerald-brand cursor-pointer"
+                className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-surface/85 border border-line px-2 py-0.5 text-[10px] font-bold text-ink-muted hover:text-emerald-deep hover:border-emerald-brand cursor-pointer"
                 title={`${entry.displayName}-কে চ্যালেঞ্জ করুন`}
               >
                 <Swords className="h-2.5 w-2.5 text-brass" />
@@ -283,7 +399,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       <div className="rounded-full border border-line-strong bg-surface p-1 shadow-xs grid grid-cols-3 divide-x divide-line/60">
         {(
           [
-            { id: 'all', label: 'সর্বোচ্চ স্কোর', Icon: Trophy },
+            { id: 'all', label: 'সর্বকালীন সেরা', Icon: Trophy },
             { id: 'weekly', label: 'এই সপ্তাহের সেরা', Icon: Calendar },
             { id: 'monthly', label: 'এই মাসের সেরা', Icon: BarChart3 },
           ] as const
@@ -312,6 +428,23 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </button>
           );
         })}
+      </div>
+
+      {/* Period Context Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface/90 px-3.5 py-2.5 text-xs shadow-2xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep">
+            <scopeMeta.Icon className="h-3.5 w-3.5" />
+          </span>
+          <div className="min-w-0">
+            <p className="font-extrabold text-ink truncate">{scopeMeta.title}</p>
+            <p className="text-[11px] text-ink-muted truncate">{scopeMeta.subtitle}</p>
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-ok-line bg-emerald-tint px-2.5 py-1 text-[11px] font-bold text-emerald-deep tabular-nums shrink-0">
+          <Users className="h-3 w-3" />
+          {toBanglaDigits(activeEntries.length)} জন অংশগ্রহণকারী
+        </span>
       </div>
 
       {loading && entries.length === 0 ? (
@@ -425,20 +558,25 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           )}
                           <span className="hidden sm:inline-flex items-center gap-0.5 tabular-nums">
                             <Flame className="h-3 w-3 text-amber-500" />
-                            {entry.streak}d
+                            {toBanglaDigits(entry.streak)} দিন
                           </span>
                           <span className="hidden sm:inline-flex items-center gap-0.5 tabular-nums">
                             <Target className="h-3 w-3 text-emerald-brand" />
-                            {entry.accuracy}%
+                            {toBanglaDigits(entry.accuracy)}%
                           </span>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 sm:gap-3 shrink-0 border-l border-line pl-2.5 sm:pl-3">
-                        <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold text-ink tabular-nums">
-                          <Star className="h-4 w-4 text-[#f5b920] fill-[#ffd24d] shrink-0" />
-                          {toBanglaDigits(shownXp.toLocaleString('en-US'))} XP
-                        </span>
+                        <div className="text-right">
+                          <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold text-ink tabular-nums">
+                            <Star className="h-4 w-4 text-[#f5b920] fill-[#ffd24d] shrink-0" />
+                            {toBanglaDigits(shownXp.toLocaleString('en-US'))} XP
+                          </span>
+                          <p className="text-[10px] text-ink-muted leading-none mt-0.5">
+                            {scopeMeta.xpUnit}
+                          </p>
+                        </div>
 
                         {!isMe && onChallengePlayer ? (
                           <button
@@ -470,11 +608,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-extrabold text-emerald-deep dark:text-ink truncate">
-                  আপনার বর্তমান অবস্থান
+                  আপনার অবস্থান · {scopeMeta.rankLabel}
                 </p>
                 <p className="text-[11px] text-ink-muted truncate tabular-nums">
                   {myRank
-                    ? `${toBanglaDigits(myXp.toLocaleString('en-US'))} XP${
+                    ? `${toBanglaDigits(myXp.toLocaleString('en-US'))} ${scopeMeta.xpUnit}${
                         entryAbove
                           ? ` · উপরের ধাপে যেতে আর ${toBanglaDigits(gapToAbove)} XP`
                           : ' · আপনি এখন শীর্ষে!'
