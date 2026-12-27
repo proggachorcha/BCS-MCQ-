@@ -1241,18 +1241,6 @@ export const ExamView: React.FC<ExamViewProps> = ({
                 </span>
               </button>
             )}
-            {onOpenSquadRoom && (
-              <button
-                type="button"
-                onClick={onOpenSquadRoom}
-                className="flex min-h-[40px] flex-row items-center justify-center gap-1.5 rounded-full border border-emerald-brand/35 bg-emerald-tint/70 px-3.5 py-2 text-emerald-deep transition-all hover:border-emerald-brand hover:bg-surface active:scale-[0.97] cursor-pointer"
-              >
-                <Users className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
-                <span className="truncate text-[12px] font-bold leading-tight sm:whitespace-nowrap">
-                  স্কোয়াড রুম
-                </span>
-              </button>
-            )}
             {onOpenSyllabus && (
               <button
                 type="button"

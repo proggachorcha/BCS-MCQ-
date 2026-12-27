@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Gift, Play, Sparkles, Trophy } from 'lucide-react';
-import type { Question } from '../../types';
+import type { HistoryEntry, Question } from '../../types';
 import { OPTION_LETTERS } from '../../lib/constants';
 import { getBangladeshDateKey, toBanglaDigits } from '../../lib/bangladesh';
 import { shuffleArray } from '../../lib/parser';
@@ -14,6 +14,7 @@ interface SpinRecord {
   bonusXp: number;
   completed: boolean;
   totalBonusXp: number;
+  sessionAwarded?: boolean;
 }
 
 const WHEEL_COLORS = [
@@ -46,9 +47,14 @@ function saveSpinRecord(rec: SpinRecord): void {
 export interface DailySpinGameProps {
   questions: Question[];
   onToast?: (msg: string) => void;
+  onSaveSession?: (entry: HistoryEntry) => void;
 }
 
-export const DailySpinGame: React.FC<DailySpinGameProps> = ({ questions, onToast }) => {
+export const DailySpinGame: React.FC<DailySpinGameProps> = ({
+  questions,
+  onToast,
+  onSaveSession,
+}) => {
   const todayKey = getBangladeshDateKey();
   const [record, setRecord] = useState<SpinRecord | null>(() => loadSpinRecord());
   const [spinning, setSpinning] = useState(false);
@@ -137,17 +143,68 @@ export const DailySpinGame: React.FC<DailySpinGameProps> = ({ questions, onToast
     }
   };
 
+  // Self-heal: If user completed the spin today but session was not yet credited
+  useEffect(() => {
+    if (record?.completed && !record.sessionAwarded) {
+      const updated: SpinRecord = {
+        ...record,
+        sessionAwarded: true,
+      };
+      setRecord(updated);
+      saveSpinRecord(updated);
+
+      const c = Math.max(1, Math.min(record.count, 4));
+      const entry: HistoryEntry = {
+        d: Date.now(),
+        mode: 'practice',
+        total: record.count,
+        c,
+        w: Math.max(0, record.count - c),
+        s: 0,
+        score: c,
+        neg: 0,
+        secs: record.count * 12,
+        cm: { [record.cat]: [c, record.count] },
+      };
+      onSaveSession?.(entry);
+      onToast?.(
+        `স্পিন বোনাস +${toBanglaDigits(record.bonusXp)} XP অ্যাকাউন্টে যুক্ত হয়েছে!`,
+      );
+    }
+  }, [record, onSaveSession, onToast]);
+
   const handleNext = () => {
     if (qIdx + 1 >= quizQs.length) {
       setQuizDone(true);
       if (record && !record.completed) {
+        const nextBonus = (record.totalBonusXp || 0) + record.bonusXp;
         const updated: SpinRecord = {
           ...record,
           completed: true,
-          totalBonusXp: (record.totalBonusXp || 0) + record.bonusXp,
+          totalBonusXp: nextBonus,
+          sessionAwarded: true,
         };
         setRecord(updated);
         saveSpinRecord(updated);
+
+        const earnedC = correctCount;
+        const totalQ = quizQs.length;
+        const entry: HistoryEntry = {
+          d: Date.now(),
+          mode: 'practice',
+          total: totalQ,
+          c: earnedC,
+          w: Math.max(0, totalQ - earnedC),
+          s: 0,
+          score: earnedC,
+          neg: 0,
+          secs: Math.max(15, totalQ * 12),
+          cm: { [record.cat]: [earnedC, totalQ] },
+        };
+        onSaveSession?.(entry);
+        onToast?.(
+          `সারপ্রাইজ চ্যালেঞ্জ সম্পন্ন! +${toBanglaDigits(record.bonusXp)} বোনাস XP অ্যাকাউন্টে যুক্ত হয়েছে!`,
+        );
       }
     } else {
       setQIdx((i) => i + 1);
@@ -262,8 +319,11 @@ export const DailySpinGame: React.FC<DailySpinGameProps> = ({ questions, onToast
         </div>
         <button
           type="button"
-          onClick={() => setQuizActive(false)}
-          className="btn-secondary h-9 px-5 text-xs"
+          onClick={() => {
+            setQuizActive(false);
+            setQuizDone(false);
+          }}
+          className="btn-primary h-10 px-6 text-xs sm:text-sm font-bold cursor-pointer"
         >
           চাকায় ফিরে যান
         </button>

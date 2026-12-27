@@ -674,11 +674,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         {/* Clean Quick Tools Grid */}
-        <div className={`grid w-full ${onStartBookmarkExam ? 'grid-cols-3' : 'grid-cols-2'} gap-2 sm:flex sm:flex-wrap sm:items-center`}>
+        <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
           <button
             type="button"
             onClick={onOpenMistakeNotebook}
-            className={`flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 sm:px-3.5 text-ink shadow-[var(--shadow-card)] transition-all active:scale-[0.97] cursor-pointer ${
+            className={`flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all active:scale-[0.97] cursor-pointer ${
               dueMistakeCount > 0
                 ? 'border-bad/45 bg-bad-bg/75 hover:border-bad/70 hover:bg-bad-bg/95'
                 : 'border-line bg-surface hover:border-bad/45 hover:bg-bad-bg/45'
@@ -694,26 +694,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </span>
             </span>
           </button>
-          {onStartBookmarkExam && (
-            <button
-              type="button"
-              onClick={() => onStartBookmarkExam('exam')}
-              className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3.5 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
-            >
-              <Bookmark className={`h-4 w-4 shrink-0 text-brass ${bookmarkedIds.length ? 'fill-current' : ''}`} />
-              <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-                <span className="sm:hidden">বুকমার্ক</span>
-                <span className="hidden sm:inline">বুকমার্ক পরীক্ষা</span>
-                <span className="ml-1 text-[11px] font-medium text-ink-muted tabular-nums">
-                  ({toBanglaDigits(bookmarkedIds.length)})
-                </span>
+          <button
+            type="button"
+            onClick={() => onStartBookmarkExam?.('exam')}
+            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
+          >
+            <Bookmark className={`h-4 w-4 shrink-0 text-brass ${bookmarkedIds.length ? 'fill-current' : ''}`} />
+            <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
+              <span className="sm:hidden">বুকমার্ক</span>
+              <span className="hidden sm:inline">বুকমার্ক পরীক্ষা</span>
+              <span className="ml-1 text-[11px] font-medium text-ink-muted tabular-nums">
+                ({toBanglaDigits(bookmarkedIds.length)})
               </span>
-            </button>
-          )}
+            </span>
+          </button>
           <button
             type="button"
             onClick={onOpenChallengeModal}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3.5 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
+            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
           >
             <Swords className="h-4 w-4 shrink-0 text-brass" />
             <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
@@ -721,23 +719,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <span className="hidden sm:inline">লাইভ চ্যালেঞ্জ</span>
             </span>
           </button>
-          {onOpenSquadRoom && (
-            <button
-              type="button"
-              onClick={onOpenSquadRoom}
-              className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-emerald-brand/35 bg-emerald-tint/60 px-2.5 py-2 sm:px-3.5 text-emerald-deep shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand hover:bg-emerald-tint active:scale-[0.97] cursor-pointer"
-            >
-              <Users className="h-4 w-4 shrink-0 text-emerald-brand" />
-              <span className="truncate text-[12px] font-bold leading-tight whitespace-nowrap">
-                <span className="sm:hidden">স্কোয়াড</span>
-                <span className="hidden sm:inline">স্কোয়াড রুম (৪–১০)</span>
-              </span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setMathShortcutsOpen(true)}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3.5 text-ink shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/55 active:scale-[0.97] cursor-pointer"
+            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/55 active:scale-[0.97] cursor-pointer"
           >
             <Calculator className="h-4 w-4 shrink-0 text-emerald-brand" />
             <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
@@ -748,7 +733,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <button
             type="button"
             onClick={onOpenAnimations}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3.5 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
+            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
           >
             <Film className="h-4 w-4 shrink-0 text-brass" />
             <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
@@ -759,29 +744,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <button
             type="button"
             onClick={onOpenBlog}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3.5 text-ink shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/55 active:scale-[0.97] cursor-pointer"
+            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/55 active:scale-[0.97] cursor-pointer"
           >
             <Newspaper className="h-4 w-4 shrink-0 text-emerald-brand" />
             <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-              ব্লগ
+              ব্লগ ও টিপস
             </span>
           </button>
           <button
             type="button"
             onClick={onOpenGames}
-            className={`${onStartBookmarkExam ? 'col-span-3' : 'col-span-2'} sm:col-auto group hero-surface flex min-h-[44px] sm:min-h-[42px] flex-row items-center justify-center gap-2 rounded-xl px-4 py-2 text-white transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer`}
+            className="group hero-surface flex min-h-[42px] flex-row items-center justify-center gap-2 rounded-xl px-3 py-2 text-white transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer"
           >
             <Gamepad2 className="h-4 w-4 shrink-0 text-[#f0d07a]" />
-            <span className="truncate text-[13.5px] sm:text-[12.5px] font-bold leading-tight whitespace-nowrap">
+            <span className="truncate text-[12.5px] font-bold leading-tight whitespace-nowrap">
               গেম ঘর
             </span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-[#f0d07a] transition-transform duration-150 group-hover:translate-x-0.5 sm:hidden" />
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#f0d07a] transition-transform duration-150 group-hover:translate-x-0.5 sm:hidden" />
           </button>
           {onOpenOmr && (
             <button
               type="button"
               onClick={onOpenOmr}
-              className={`${onStartBookmarkExam ? 'col-span-3' : 'col-span-2'} sm:col-auto flex min-h-[44px] sm:min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-[#cbb988] bg-[#fbf6e6] px-3.5 py-2 text-[#1d231e] shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand active:scale-[0.98] dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2] cursor-pointer`}
+              className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-[#cbb988] bg-[#fbf6e6] px-3 py-2 text-[#1d231e] shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand active:scale-[0.98] dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2] cursor-pointer"
             >
               <FileCheck2 className="h-4 w-4 shrink-0 text-emerald-brand" />
               <span className="truncate text-[12.5px] font-bold leading-tight whitespace-nowrap">

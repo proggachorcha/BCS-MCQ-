@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, Play, RotateCcw, Timer, Trophy, Zap } from 'lucide-react';
-import type { Question } from '../../types';
+import type { HistoryEntry, Question } from '../../types';
 import { OPTION_LETTERS } from '../../lib/constants';
 import { toBanglaDigits } from '../../lib/bangladesh';
 import { shuffleArray } from '../../lib/parser';
@@ -50,9 +50,14 @@ function matchesScope(q: Question, scope: SprintScope): boolean {
 export interface RapidSprintGameProps {
   questions: Question[];
   onToast?: (msg: string) => void;
+  onSaveSession?: (entry: HistoryEntry) => void;
 }
 
-export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({ questions, onToast }) => {
+export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({
+  questions,
+  onToast,
+  onSaveSession,
+}) => {
   const [scope, setScope] = useState<SprintScope>('math');
   const [phase, setPhase] = useState<'ready' | 'playing' | 'done'>('ready');
   const [deck, setDeck] = useState<Question[]>([]);
@@ -92,7 +97,7 @@ export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({ questions, onT
   useEffect(() => () => clearTimers(), [clearTimers]);
 
   const finishGame = useCallback(
-    (finalScore: number, activeScope: SprintScope) => {
+    (finalScore: number, activeScope: SprintScope, totalAttempted: number, totalCorrect: number, totalWrong: number) => {
       clearTimers();
       setPhase('done');
       const prevBest = readBestScores()[activeScope];
@@ -101,8 +106,24 @@ export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({ questions, onT
         setBestScores(readBestScores());
         onToast?.(`নতুন হাই-স্কোর! ${toBanglaDigits(finalScore)} পয়েন্ট`);
       }
+
+      if (totalAttempted > 0) {
+        const entry: HistoryEntry = {
+          d: Date.now(),
+          mode: 'practice',
+          total: totalAttempted,
+          c: totalCorrect,
+          w: totalWrong,
+          s: 0,
+          score: finalScore,
+          neg: 0,
+          secs: DURATION_SECS,
+          cm: { [`র‍্যাপিড স্প্রিন্ট (${activeScope})`]: [totalCorrect, totalAttempted] },
+        };
+        onSaveSession?.(entry);
+      }
     },
-    [clearTimers, onToast],
+    [clearTimers, onToast, onSaveSession],
   );
 
   const scoreRef = useRef(0);
@@ -134,7 +155,7 @@ export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({ questions, onT
       const remain = Math.max(0, DURATION_SECS - elapsed);
       setSecsLeft(remain);
       if (remain <= 0) {
-        finishGame(scoreRef.current, chosenScope);
+        finishGame(scoreRef.current, chosenScope, correct + wrong, correct, wrong);
       }
     }, 250);
   };
@@ -145,6 +166,8 @@ export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({ questions, onT
     if (phase !== 'playing' || !currentQ || feedback) return;
     const isOk = optIdx === currentQ.ans;
     setFeedback({ picked: optIdx, ok: isOk });
+    let nextCorrect = correct;
+    let nextWrong = wrong;
     if (isOk) {
       const nextCombo = combo + 1;
       const bonus = nextCombo >= 3 ? Math.min(3, Math.floor(nextCombo / 3)) : 0;
@@ -154,11 +177,13 @@ export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({ questions, onT
         scoreRef.current = next;
         return next;
       });
-      setCorrect((c) => c + 1);
+      nextCorrect = correct + 1;
+      setCorrect(nextCorrect);
       setCombo(nextCombo);
       setMaxCombo((m) => Math.max(m, nextCombo));
     } else {
-      setWrong((w) => w + 1);
+      nextWrong = wrong + 1;
+      setWrong(nextWrong);
       setCombo(0);
     }
 
@@ -308,7 +333,7 @@ export const RapidSprintGame: React.FC<RapidSprintGameProps> = ({ questions, onT
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => finishGame(scoreRef.current, scope)}
+              onClick={() => finishGame(scoreRef.current, scope, correct + wrong, correct, wrong)}
               className="btn-secondary h-9 px-3.5 text-xs"
             >
               এখনই শেষ করুন

@@ -99,6 +99,7 @@ export interface StudyArenaModalProps {
   bookmarkedIds: string[];
   mistakeIds: string[];
   onToast?: (msg: string) => void;
+  onSaveSession?: (entry: HistoryEntry) => void;
 }
 
 export const StudyArenaModal: React.FC<StudyArenaModalProps> = ({
@@ -110,6 +111,7 @@ export const StudyArenaModal: React.FC<StudyArenaModalProps> = ({
   bookmarkedIds,
   mistakeIds,
   onToast,
+  onSaveSession,
 }) => {
   const [mode, setMode] = useState<ArenaMode>(initialMode);
 
@@ -187,8 +189,8 @@ export const StudyArenaModal: React.FC<StudyArenaModalProps> = ({
       {/* Main Playable Stage */}
       <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
         <div className="mx-auto max-w-4xl">
-          {mode === 'spin' && <DailySpinGame questions={questions} onToast={onToast} />}
-          {mode === 'sprint' && <RapidSprintGame questions={questions} onToast={onToast} />}
+          {mode === 'spin' && <DailySpinGame questions={questions} onToast={onToast} onSaveSession={onSaveSession} />}
+          {mode === 'sprint' && <RapidSprintGame questions={questions} onToast={onToast} onSaveSession={onSaveSession} />}
           {mode === 'word' && <WordPuzzleGame />}
           {mode === 'memory' && <MemoryMatchGame />}
           {mode === 'timeline' && <TimelineSortGame />}

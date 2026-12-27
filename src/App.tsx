@@ -4928,6 +4928,38 @@ export default function App() {
         bookmarkedIds={bookmarkedIds}
         mistakeIds={mistakeIds}
         onToast={showToast}
+        onSaveSession={(entry: HistoryEntry) => {
+          const activeUser = userRef.current;
+          if (activeUser) {
+            setCloudHistory((prev) => {
+              const nextList = [entry, ...prev].slice(0, 100);
+              void syncUserLeaderboard(nextList, activeUser);
+              return nextList;
+            });
+            if (typeof navigator !== 'undefined' && !navigator.onLine) {
+              const q = enqueueOfflineSession(entry);
+              setOfflineQueueCount(q.length);
+            } else {
+              void saveCloudSession(activeUser.uid, entry)
+                .then((savedId) => {
+                  setCloudHistory((prev) =>
+                    prev.map((item) =>
+                      item.d === entry.d && !item.id ? { ...item, id: savedId } : item,
+                    ),
+                  );
+                })
+                .catch(() => {
+                  const q = enqueueOfflineSession(entry);
+                  setOfflineQueueCount(q.length);
+                });
+            }
+          } else {
+            persistDB((prev) => ({
+              ...prev,
+              history: [entry, ...prev.history].slice(0, 100),
+            }));
+          }
+        }}
       />
 
       <PersonalRevisionBookletModal
