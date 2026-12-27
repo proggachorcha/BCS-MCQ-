@@ -320,7 +320,7 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
 
   return createPortal(
     <div
-      className="animate-sheet-enter fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-canvas overflow-hidden"
+      className="fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-canvas overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="ম্যাথ শর্টকাট জোন ও ফর্মুলা কার্ড"
@@ -434,7 +434,7 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
           {isAdmin && formOpen && (
             <form
               onSubmit={(e) => void handleSave(e)}
-              className="animate-soft-enter rounded-2xl border border-emerald-brand/40 bg-emerald-tint/20 p-4 space-y-3"
+              className="rounded-2xl border border-emerald-brand/40 bg-emerald-tint/20 p-4 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-sm font-bold text-emerald-deep">
@@ -564,33 +564,8 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
 
           {/* Loading State */}
           {loading && !hasLoaded && !loadError ? (
-            <div
-              aria-busy="true"
-              aria-label="সূত্রগুলো লোড হচ্ছে"
-              className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start"
-            >
-              {Array.from({ length: 4 }).map((_, idx) => {
-                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
-                return (
-                  <div
-                    key={idx}
-                    className={`animate-card-pop ${staggerClass} rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-2 flex-1">
-                        <div className="h-4 w-20 rounded-md skeleton-shimmer" />
-                        <div className="h-5 w-3/4 rounded-md skeleton-shimmer" />
-                      </div>
-                      <div className="h-7 w-20 rounded-lg skeleton-shimmer shrink-0" />
-                    </div>
-                    <div className="h-12 w-full rounded-xl skeleton-shimmer" />
-                    <div className="space-y-2">
-                      <div className="h-3.5 w-full rounded-md skeleton-shimmer" />
-                      <div className="h-3.5 w-2/3 rounded-md skeleton-shimmer" />
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="rounded-2xl border border-line bg-surface p-10 text-center text-sm text-ink-muted">
+              সূত্রগুলো লোড হচ্ছে...
             </div>
           ) : !loadError && filtered.length === 0 ? (
             <div className="rounded-2xl border border-line bg-surface p-8 text-center space-y-3">
@@ -637,14 +612,13 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              {filtered.map((item, idx) => {
+              {filtered.map((item) => {
                 const isBookmarked = Boolean(bookmarkedIds[item.id]);
                 const isConfirmingInline = pendingDeleteId === item.id;
-                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
                 return (
                   <div
                     key={item.id}
-                    className={`animate-card-pop ${staggerClass} card-interactive rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3 shadow-xs hover:border-emerald-brand/50 hover:shadow-[var(--shadow-card-hover)]`}
+                    className="rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3 shadow-xs transition hover:border-emerald-brand/50"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
                       <div className="min-w-0 flex-1">

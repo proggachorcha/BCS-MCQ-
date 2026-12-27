@@ -585,38 +585,7 @@
 @keyframes modalEnter {
   from {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.975);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes sheetEnter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.992);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes backdropFade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes cardPopIn {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.985);
+    transform: translateY(12px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -652,39 +621,6 @@
   animation-delay: 205ms;
 }
 
-.stagger-5 {
-  animation-delay: 260ms;
-}
-
-.stagger-6 {
-  animation-delay: 315ms;
-}
-
-/* Crisp capped stagger for card grids (max 150ms so grids feel instant) */
-.card-stagger-1 {
-  animation-delay: 0ms;
-}
-
-.card-stagger-2 {
-  animation-delay: 30ms;
-}
-
-.card-stagger-3 {
-  animation-delay: 60ms;
-}
-
-.card-stagger-4 {
-  animation-delay: 90ms;
-}
-
-.card-stagger-5 {
-  animation-delay: 120ms;
-}
-
-.card-stagger-6 {
-  animation-delay: 150ms;
-}
-
 .animate-nav-pop {
   animation: navPop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
@@ -695,35 +631,6 @@
 
 .animate-modal-enter {
   animation: modalEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.animate-sheet-enter {
-  animation: sheetEnter 230ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.animate-backdrop-fade {
-  animation: backdropFade 180ms ease-out both;
-}
-
-.animate-card-pop {
-  animation: cardPopIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.card-interactive {
-  transition:
-    transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 170ms ease,
-    box-shadow 170ms ease;
-}
-
-@media (hover: hover) {
-  .card-interactive:hover {
-    transform: translate3d(0, -2px, 0);
-  }
-}
-
-.card-interactive:active {
-  transform: scale(0.985);
 }
 
 @keyframes shimmerSweep {
@@ -738,12 +645,12 @@
 .skeleton-shimmer {
   background: linear-gradient(
     90deg,
-    var(--color-surface-subtle) 18%,
-    color-mix(in srgb, var(--color-line) 72%, var(--color-surface) 28%) 50%,
-    var(--color-surface-subtle) 82%
+    var(--color-surface-subtle) 25%,
+    var(--color-line) 50%,
+    var(--color-surface-subtle) 75%
   );
-  background-size: 220% 100%;
-  animation: shimmerSweep 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  background-size: 200% 100%;
+  animation: shimmerSweep 1.35s ease-in-out infinite;
 }
 
 @keyframes confettiFall {
@@ -806,20 +713,11 @@
   .animate-nav-pop,
   .animate-nav-indicator,
   .animate-modal-enter,
-  .animate-sheet-enter,
-  .animate-backdrop-fade,
-  .animate-card-pop,
   .skeleton-shimmer,
   .confetti-piece,
   .animate-pop-correct,
   .animate-shake-wrong {
     animation: none;
-  }
-  .card-interactive,
-  .card-interactive:hover,
-  .card-interactive:active {
-    transition: none;
-    transform: none;
   }
   .confetti-layer {
     display: none;

@@ -881,7 +881,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
       {playingItem ? (
         <>
           <div
-            className={`animate-soft-enter flex items-center justify-between gap-2 shrink-0 border-b-2 border-brass bg-emerald-deep px-3.5 sm:px-5 py-3 text-white ${
+            className={`flex items-center justify-between gap-2 shrink-0 border-b-2 border-brass bg-emerald-deep px-3.5 sm:px-5 py-3 text-white ${
               isFullscreen ? 'rounded-none' : 'rounded-2xl shadow-sm'
             }`}
           >
@@ -1195,26 +1195,19 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
 
           {/* Loading Skeleton */}
           {loading && !hasLoaded && !loadError && (
-            <section
-              aria-busy="true"
-              aria-label="অ্যানিমেশন লোড হচ্ছে"
-              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5"
-            >
-              {Array.from({ length: 8 }).map((_, idx) => {
-                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
-                return (
-                  <div
-                    key={idx}
-                    className={`surface-card animate-card-pop ${staggerClass} rounded-2xl border border-line bg-surface overflow-hidden`}
-                  >
-                    <div className="aspect-[16/10] w-full skeleton-shimmer" />
-                    <div className="p-2.5 sm:p-3 space-y-2">
-                      <div className="h-3.5 w-3/4 rounded-md skeleton-shimmer" />
-                      <div className="h-3 w-1/2 rounded-md skeleton-shimmer" />
-                    </div>
+            <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="surface-card rounded-2xl border border-line bg-surface overflow-hidden animate-pulse"
+                >
+                  <div className="aspect-[16/10] w-full bg-surface-subtle" />
+                  <div className="p-2.5 sm:p-3 space-y-2">
+                    <div className="h-3.5 w-3/4 rounded bg-surface-subtle" />
+                    <div className="h-3 w-1/2 rounded bg-surface-subtle" />
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </section>
           )}
 
@@ -1297,16 +1290,15 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
           {/* Compact Standard Video & Picture Card Grid (matching Game Room 2/3/4 layout) */}
           {filteredItems.length > 0 && (
             <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-              {filteredItems.map((item, idx) => {
+              {filteredItems.map((item) => {
                 const isFav = favoriteIdSet.has(item.id);
                 const showNew = isNewAnimation(item.createdAtMs);
                 const isBusy = busyId === item.id;
-                const staggerClass = `card-stagger-${(idx % 6) + 1}`;
 
                 return (
                   <article
                     key={item.id}
-                    className={`group relative surface-card animate-card-pop ${staggerClass} card-interactive flex flex-col overflow-hidden rounded-2xl border border-line bg-surface hover:border-emerald-brand/55 hover:shadow-[var(--shadow-card-hover)]`}
+                    className="group relative surface-card flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-150 hover:border-emerald-brand/55 hover:shadow-[var(--shadow-card-hover)]"
                   >
                     {/* Favorite Star Toggle (outside launch button for valid semantics) */}
                     <button
@@ -1418,7 +1410,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
       {/* ADMIN EDITOR / PREVIEW FULL-SCREEN OVERLAY */}
       {isAdmin && editorOpen && createPortal(
         <div
-          className="animate-sheet-enter fixed inset-0 z-[80] flex h-[100dvh] w-screen flex-col bg-surface overflow-hidden"
+          className="fixed inset-0 z-[80] flex h-[100dvh] w-screen flex-col bg-surface overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-label={editingItem ? 'অ্যানিমেশন এডিট করুন' : 'নতুন অ্যানিমেশন যোগ করুন'}
