@@ -14,6 +14,7 @@ import {
   EyeOff,
   FileDown,
   GraduationCap,
+  Printer,
   RefreshCw,
   RotateCcw,
   Search,
@@ -121,6 +122,9 @@ interface LibraryViewProps {
   offlinePackCount?: number;
   offlineQueueCount?: number;
   onSaveOfflinePack?: () => void;
+  onOpenRevisionBooklet?: () => void;
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
 }
 
 const PAGE_STEP = 60;
@@ -179,6 +183,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   offlinePackCount = 0,
   offlineQueueCount = 0,
   onSaveOfflinePack,
+  onOpenRevisionBooklet,
+  focusMode = false,
+  onToggleFocusMode,
 }) => {
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -883,6 +890,32 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <FileDown className="h-4 w-4 text-emerald-brand shrink-0" />
             <span className="truncate">PDF গাইড</span>
           </button>
+          {onOpenRevisionBooklet && (
+            <button
+              type="button"
+              onClick={onOpenRevisionBooklet}
+              className="btn-secondary w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px]"
+              title="বুকমার্ক, ভুল খাতা ও ম্যাথ সূত্র নিয়ে পার্সোনাল PDF"
+            >
+              <Printer className="h-4 w-4 text-brass shrink-0" />
+              <span className="truncate">রিভিশন PDF</span>
+            </button>
+          )}
+          {onToggleFocusMode && (
+            <button
+              type="button"
+              onClick={onToggleFocusMode}
+              className={`w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px] ${
+                focusMode
+                  ? 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-ok-line bg-emerald-tint font-semibold text-emerald-deep cursor-pointer'
+                  : 'btn-secondary'
+              }`}
+              title="সাইডবার লুকিয়ে শান্ত পরিবেশে পড়ুন"
+            >
+              <BookOpen className="h-4 w-4 shrink-0" />
+              <span className="truncate">{focusMode ? 'ফোকাস চালু' : 'ফোকাস মোড'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onSyncNow}

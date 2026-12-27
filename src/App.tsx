@@ -15,9 +15,11 @@ import {
   LogOut,
   MessageSquare,
   Moon,
+  Search,
   Shield,
   ShieldCheck,
   Sun,
+  Timer,
   Trophy,
   User as UserIcon,
   X,
@@ -134,6 +136,9 @@ import { GameRoomModal } from './components/GameRoomModal';
 import { syncPostUrlParam } from './lib/blogApi';
 import { SubmitQuestionModal } from './components/SubmitQuestionModal';
 import { CertificateVerifyView } from './components/CertificateVerifyView';
+import { SmartSearchModal } from './components/SmartSearchModal';
+import { FocusPomodoroBar } from './components/FocusPomodoroBar';
+import { PersonalRevisionBookletModal } from './components/PersonalRevisionBookletModal';
 import {
   autoPublishDueContestsIfAdmin,
   fetchApprovedSubmissions,
@@ -496,6 +501,40 @@ export default function App() {
 
   const [zoom, setZoom] = useState<number>(() => readInitialZoom());
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme());
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [pomodoroOpen, setPomodoroOpen] = useState(false);
+  const [revisionBookletOpen, setRevisionBookletOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('prg_focus_mode_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('prg_focus_mode_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  // Global Ctrl+K / Cmd+K shortcut for Universal Smart Search
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -3102,10 +3141,34 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-canvas text-ink pb-24 lg:pb-10">
-      <div className="mx-auto max-w-[1360px] px-4 sm:px-6 lg:px-8 lg:py-8">
-        <div className="lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:gap-8 lg:items-start">
+    <div
+      className={`min-h-screen bg-canvas text-ink ${
+        focusMode ? 'pb-12' : 'pb-24 lg:pb-10'
+      } ${revisionBookletOpen ? 'no-print' : ''}`}
+    >
+      <FocusPomodoroBar
+        open={pomodoroOpen}
+        focusMode={focusMode}
+        onToggleFocusMode={toggleFocusMode}
+        onClose={() => setPomodoroOpen(false)}
+        onOpenSearch={() => setSearchOpen(true)}
+        onToast={showToast}
+      />
+
+      <div
+        className={`mx-auto px-4 sm:px-6 lg:px-8 ${
+          focusMode ? 'max-w-4xl lg:py-4' : 'max-w-[1360px] lg:py-8'
+        }`}
+      >
+        <div
+          className={
+            focusMode
+              ? 'block'
+              : 'lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:gap-8 lg:items-start'
+          }
+        >
           {/* Sidebar (Desktop) / Compact Top Header (Mobile & Tablet) */}
+          {!focusMode && (
           <aside className="no-print lg:sticky lg:top-8 space-y-4 pt-3 lg:pt-0">
             {/* Brand Card */}
             <header className="hero-surface relative z-30 flex items-center justify-between gap-2 lg:block rounded-3xl px-4 py-2.5 sm:px-5 sm:py-3 lg:p-6 text-white">
@@ -3122,14 +3185,51 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 pl-2 border-l border-white/15 shrink-0">
+                <div className="flex items-center gap-0.5 pl-1.5 sm:pl-2 border-l border-white/15 shrink-0">
+                  {/* Universal Smart Search (Ctrl+K) */}
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    aria-label="স্মার্ট সার্চ"
+                    title="স্মার্ট সার্চ (Ctrl+K)"
+                    className="flex h-7.5 w-7.5 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Search className="h-4 w-4" />
+                  </button>
+
+                  {/* Pomodoro Focus Timer Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setPomodoroOpen((v) => !v)}
+                    aria-label="পমোডোরো টাইমার"
+                    title="পমোডোরো টাইমার"
+                    className={`flex h-7.5 w-7.5 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                      pomodoroOpen
+                        ? 'bg-white/18 text-[#f0d07a]'
+                        : 'text-white/85 hover:bg-white/12 hover:text-white'
+                    }`}
+                  >
+                    <Timer className="h-4 w-4" />
+                  </button>
+
+                  {/* Focus Reading Mode Toggle (desktop/tablet; also available in Library & Pomodoro on mobile) */}
+                  <button
+                    type="button"
+                    onClick={toggleFocusMode}
+                    aria-label="ফোকাস রিডিং মোড"
+                    title="ফোকাস রিডিং মোড"
+                    className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="h-4 w-4" />
+                  </button>
+
                   {/* Dark Mode Quick Toggle */}
                   <button
                     type="button"
                     onClick={toggleTheme}
                     aria-label={theme === 'dark' ? 'দিনের মোড চালু করুন' : 'রাতের মোড চালু করুন'}
                     title={theme === 'dark' ? 'দিনের মোড' : 'রাতের মোড (Dark Mode)'}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    className="flex h-7.5 w-7.5 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
                     {theme === 'dark' ? (
                       <Sun className="h-4 w-4 text-[#f0d07a]" />
@@ -3368,9 +3468,10 @@ export default function App() {
               )}
             </button>
           </aside>
+          )}
 
           {/* Main Workspace */}
-          <main className="app-zoom-target mt-4 lg:mt-0 min-w-0">
+          <main className={`app-zoom-target min-w-0 ${focusMode ? 'mt-1' : 'mt-4 lg:mt-0'}`}>
             {user &&
               hasGoogleProvider(user) &&
               !hasPasswordProvider(user) &&
@@ -3548,6 +3649,9 @@ export default function App() {
                 offlinePackCount={offlinePackCount}
                 offlineQueueCount={offlineQueueCount}
                 onSaveOfflinePack={handleSaveOfflinePack}
+                onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
+                focusMode={focusMode}
+                onToggleFocusMode={toggleFocusMode}
               />
             )}
 
@@ -3799,6 +3903,9 @@ export default function App() {
                 onOpenFeedback={openFeedbackModal}
                 onOpenSyllabus={() => setSyllabusOpen(true)}
                 syllabusCoverage={syllabusCoverage}
+                history={displayedHistory}
+                onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
+                bookmarkCount={bookmarkedIds.length}
               />
             )}
 
@@ -3963,6 +4070,7 @@ export default function App() {
       </div>
 
       {/* Mobile Fixed Bottom Navigation */}
+      {!focusMode && (
       <nav
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-30 rounded-t-3xl border-t border-brass-line/70 bg-surface/97 backdrop-blur-md shadow-[0_-8px_28px_rgba(96,62,18,0.1)] dark:border-brass/25"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
@@ -4004,6 +4112,7 @@ export default function App() {
           })}
         </div>
       </nav>
+      )}
 
       {/* Modals & Notifications */}
       <LoginModal
@@ -4276,6 +4385,44 @@ export default function App() {
       <ConfirmModal
         state={confirmState}
         onClose={() => setConfirmState(null)}
+      />
+
+      <SmartSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        questions={allQuestions}
+        isAdmin={isAdmin}
+        focusMode={focusMode}
+        onNavigateTab={(tab) => goTab(tab)}
+        onSelectCategory={(cat) => {
+          setLibCat(cat);
+          setLibQ('');
+          goTab('lib');
+        }}
+        onSelectQuestion={(q) => {
+          setLibCat(q.cat);
+          setLibQ('');
+          goTab('lib');
+          setHighlightQuestionRequest({ questionId: q.id, nonce: Date.now() });
+        }}
+        onOpenGuide={() => setGuideOpen(true)}
+        onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
+        onOpenMistakeNotebook={() => setMistakeModalOpen(true)}
+        onOpenSyllabus={() => setSyllabusOpen(true)}
+        onToggleFocusMode={toggleFocusMode}
+        onTogglePomodoro={() => setPomodoroOpen((v) => !v)}
+      />
+
+      <PersonalRevisionBookletModal
+        open={revisionBookletOpen}
+        onClose={() => setRevisionBookletOpen(false)}
+        userName={sanitizePublicDisplayName(
+          user?.displayName || userUsername || 'প্রজ্ঞাচর্চা সদস্য',
+        )}
+        questions={allQuestions}
+        bookmarkedIds={bookmarkedIds}
+        mistakeIds={mistakeIds}
+        onToast={showToast}
       />
 
       <Toast message={toastMsg} />

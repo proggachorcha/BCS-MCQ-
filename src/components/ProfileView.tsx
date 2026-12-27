@@ -20,6 +20,7 @@ import {
   LogOut,
   MailWarning,
   MessageSquare,
+  Printer,
   RefreshCw,
   Shield,
   ShieldCheck,
@@ -30,8 +31,10 @@ import {
   Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import type { HistoryEntry } from '../types';
 import { GoogleIcon } from './GoogleIcon';
 import { MembershipCertificateModal } from './MembershipCertificateModal';
+import { StudyInsightsSection } from './StudyInsightsSection';
 import { toBanglaDigits } from '../lib/bangladesh';
 import {
   formatDurationCompact,
@@ -77,6 +80,9 @@ interface ProfileViewProps {
   onOpenFeedback: () => void;
   onOpenSyllabus?: () => void;
   syllabusCoverage?: { completed: number; total: number; pct: number };
+  history?: HistoryEntry[];
+  onOpenRevisionBooklet?: () => void;
+  bookmarkCount?: number;
 }
 
 const ACHIEVEMENT_ICONS: Record<AchievementItem['icon'], typeof Trophy> = {
@@ -122,6 +128,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenFeedback,
   onOpenSyllabus,
   syllabusCoverage,
+  history = [],
+  onOpenRevisionBooklet,
+  bookmarkCount = 0,
 }) => {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -742,9 +751,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       </section>
 
-      {/* Quick Shortcuts: Exam History & Mistake Notebook */}
-      {(onGoHistory || onOpenMistakeNotebook) && (
-        <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {/* Quick Shortcuts: Exam History, Mistake Notebook & Revision Booklet */}
+      {(onGoHistory || onOpenMistakeNotebook || onOpenRevisionBooklet) && (
+        <section
+          className={`grid grid-cols-1 gap-3 ${
+            [onGoHistory, onOpenMistakeNotebook, onOpenRevisionBooklet].filter(Boolean).length >= 3
+              ? 'sm:grid-cols-2 lg:grid-cols-3'
+              : 'sm:grid-cols-2'
+          }`}
+        >
           {onGoHistory && (
             <button
               type="button"
@@ -783,6 +798,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </div>
               <span className="text-xs font-bold text-emerald-brand shrink-0">খুলুন ›</span>
+            </button>
+          )}
+          {onOpenRevisionBooklet && (
+            <button
+              type="button"
+              onClick={onOpenRevisionBooklet}
+              className="surface-card surface-card-interactive flex items-center justify-between gap-3 rounded-2xl px-4.5 py-3.5 text-left active:scale-[0.985] transition-transform cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-warn-bg text-warn border border-warn-line">
+                  <Printer className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-ink truncate">পার্সোনাল রিভিশন বুকলেট</p>
+                  <p className="text-xs text-ink-muted tabular-nums">
+                    বুকমার্ক {toBanglaDigits(bookmarkCount)} · ভুল {toBanglaDigits(mistakeCount)} · PDF প্রিন্ট
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-emerald-brand shrink-0">PDF ›</span>
             </button>
           )}
         </section>
@@ -907,6 +942,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </section>
       </div>
+
+      {/* 90-day Study Heatmap & Negative Mark Radar */}
+      <StudyInsightsSection history={history} onGoExam={onGoExam} />
 
       {/* BCS Syllabus Coverage */}
       {onOpenSyllabus && (
