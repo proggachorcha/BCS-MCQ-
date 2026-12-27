@@ -882,6 +882,21 @@
           "description": "Optional short description shown in the gallery card.",
           "maxLength": 500
         },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "Optional HTTPS cover image URL for video-style gallery card preview.",
+          "maxLength": 1000
+        },
+        "emoji": {
+          "type": "string",
+          "description": "Optional emoji icon displayed on the visual stage when no custom thumbnail image is set.",
+          "maxLength": 16
+        },
+        "duration": {
+          "type": "string",
+          "description": "Optional short duration label (e.g., ২:৩০ or ৩ মিনিট) shown on the video card corner.",
+          "maxLength": 30
+        },
         "sourceType": {
           "type": "string",
           "enum": ["upload", "url"],

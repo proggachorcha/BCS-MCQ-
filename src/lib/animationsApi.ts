@@ -20,6 +20,9 @@ export interface AnimationMetaItem {
   title: string;
   topic: string;
   description: string;
+  thumbnailUrl?: string;
+  emoji?: string;
+  duration?: string;
   sourceType: AnimationSourceType;
   url: string;
   sizeKb: number;
@@ -32,6 +35,9 @@ export interface AnimationSaveInput {
   title: string;
   topic: string;
   description: string;
+  thumbnailUrl?: string;
+  emoji?: string;
+  duration?: string;
   sourceType: AnimationSourceType;
   url?: string;
   html?: string;
@@ -43,6 +49,7 @@ export const MAX_ANIMATION_HTML_CHARS = 260000;
 
 export const ANIMATION_TOPIC_SUGGESTIONS = [
   'গণিত ও পাটিগণিত',
+  'গণিত শর্টকাট',
   'বীজগণিত ও জ্যামিতি',
   'সাধারণ বিজ্ঞান',
   'ভূগোল ও পরিবেশ',
@@ -52,6 +59,79 @@ export const ANIMATION_TOPIC_SUGGESTIONS = [
   'আন্তর্জাতিক বিষয়াবলি',
   'মানসিক দক্ষতা ও আইসিটি',
 ];
+
+export const ANIMATION_EMOJI_PRESETS = [
+  '🎬', '🧮', '✖️', '📐', '📊', '🔢',
+  '🔬', '⚛️', '🧪', '🧬', '🌍', '🗺️',
+  '💻', '🤖', '📚', '✍️', '📖', '🇧🇩',
+  '🏛️', '🧠', '💡', '⚡', '🎯', '⏱️',
+];
+
+const NEW_ANIMATION_DAYS = 14;
+const FAVORITES_KEY = 'proggachorcha_fav_animations_v1';
+
+export function isNewAnimation(createdAtMs?: number): boolean {
+  if (!createdAtMs) return false;
+  return Date.now() - createdAtMs <= NEW_ANIMATION_DAYS * 24 * 60 * 60 * 1000;
+}
+
+export function loadFavoriteAnimationIds(): string[] {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFavoriteAnimationIds(ids: string[]): void {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // ignore
+  }
+}
+
+export function toggleFavoriteAnimationId(
+  currentIds: string[],
+  id: string,
+): { next: string[]; isFav: boolean } {
+  const exists = currentIds.includes(id);
+  const next = exists ? currentIds.filter((x) => x !== id) : [...currentIds, id];
+  saveFavoriteAnimationIds(next);
+  return { next, isFav: !exists };
+}
+
+export function getSmartAnimationEmoji(title: string, topic: string, customEmoji?: string): string {
+  const cleaned = (customEmoji || '').trim();
+  if (cleaned) return cleaned;
+  const hay = `${title} ${topic}`.toLowerCase();
+  if (/গুণ|ভাগ|যোগ|বিয়োগ|মাল্টি|multiply/.test(hay)) return '✖️';
+  if (/শর্টকাট|ট্রিক|সূত্র/.test(hay)) return '⚡';
+  if (/জ্যামিতি|ত্রিভুজ|কোণ|বৃত্ত|geometry/.test(hay)) return '📐';
+  if (/পরিসংখ্যান|গ্রাফ|শতকরা|সুদ|লাভ|ক্ষতি|অনুপাত/.test(hay)) return '📊';
+  if (/গণিত|পাটিগণিত|বীজগণিত|সংখ্যা|math/.test(hay)) return '🧮';
+  if (/রসায়ন|অ্যাসিড|পর্যায়|মৌল|chemistry/.test(hay)) return '🧪';
+  if (/পদার্থ|আলো|শক্তি|গতি|পরমাণু|physics/.test(hay)) return '⚛️';
+  if (/জীব|কোষ|ডিএনএ|প্রাণী|উদ্ভিদ|রক্ত|মানবদেহ|biology/.test(hay)) return '🧬';
+  if (/বিজ্ঞান|science/.test(hay)) return '🔬';
+  if (/ভূগোল|মানচিত্র|নদী|পৃথিবী|বায়ু|জলবায়ু|পরিবেশ|geo/.test(hay)) return '🌍';
+  if (/আইসিটি|কম্পিউটার|নেটওয়ার্ক|ইন্টারনেট|ডেটা|প্রোগ্রাম|ict/.test(hay)) return '💻';
+  if (/বাংলাদেশ|সংবিধান|মুক্তিযুদ্ধ|ইতিহাস/.test(hay)) return '🇧🇩';
+  if (/আন্তর্জাতিক|জাতিসংঘ|যুদ্ধ|রাজনীতি/.test(hay)) return '🗺️';
+  if (/বাংলা|ব্যাকরণ|সাহিত্য|সন্ধি|সমাস|কারক/.test(hay)) return '📖';
+  if (/ইংরেজি|english|grammar|tense|voice/.test(hay)) return '✍️';
+  if (/মানসিক|বুদ্ধি|ধাঁধা|দক্ষতা/.test(hay)) return '🧠';
+  return '🎬';
+}
+
+export function isValidThumbnailUrl(url: string): boolean {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return true;
+  return isValidAnimationHttpsUrl(trimmed);
+}
 
 const META_COLLECTION = 'animations';
 const PAYLOAD_COLLECTION = 'animationPayloads';
@@ -208,11 +288,17 @@ function mapDocToMeta(id: string, data: Record<string, unknown>): AnimationMetaI
     : 0;
   const createdTs = data.createdAt as { toMillis?: () => number } | undefined;
   const updatedTs = data.updatedAt as { toMillis?: () => number } | undefined;
+  const thumbnailUrl = typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl.trim() : '';
+  const emoji = typeof data.emoji === 'string' ? data.emoji.trim() : '';
+  const duration = typeof data.duration === 'string' ? data.duration.trim() : '';
   return {
     id,
     title,
     topic,
     description: typeof data.description === 'string' ? data.description : '',
+    thumbnailUrl,
+    emoji,
+    duration,
     sourceType,
     url,
     sizeKb,
@@ -269,6 +355,9 @@ function validateAndPrepare(
   title: string;
   topic: string;
   description: string;
+  thumbnailUrl: string;
+  emoji: string;
+  duration: string;
   sourceType: AnimationSourceType;
   url: string;
   html: string | null;
@@ -277,17 +366,23 @@ function validateAndPrepare(
   const title = String(input.title || '').trim().slice(0, 160);
   const topic = String(input.topic || '').trim().slice(0, 100);
   const description = String(input.description || '').trim().slice(0, 500);
+  const thumbnailUrl = String(input.thumbnailUrl || '').trim().slice(0, 1000);
+  const emoji = String(input.emoji || '').trim().slice(0, 16);
+  const duration = String(input.duration || '').trim().slice(0, 30);
   const sourceType: AnimationSourceType = input.sourceType === 'url' ? 'url' : 'upload';
 
   if (!title) throw new Error('শিরোনাম লিখুন।');
   if (!topic) throw new Error('টপিক বা বিষয় লিখুন।');
+  if (thumbnailUrl && !isValidAnimationHttpsUrl(thumbnailUrl)) {
+    throw new Error('কভার ছবির লিংকটি অবশ্যই সঠিক https:// লিংক হতে হবে।');
+  }
 
   if (sourceType === 'url') {
     const normalizedUrl = normalizeAnimationUrl(input.url || '');
     if (!isValidAnimationHttpsUrl(normalizedUrl)) {
       throw new Error('সঠিক https:// লিংক অথবা GitHub Pages ফাইলের নাম দিন।');
     }
-    return { title, topic, description, sourceType, url: normalizedUrl, html: null, sizeKb: 0 };
+    return { title, topic, description, thumbnailUrl, emoji, duration, sourceType, url: normalizedUrl, html: null, sizeKb: 0 };
   }
 
   const rawHtml = String(input.html || '');
@@ -295,7 +390,7 @@ function validateAndPrepare(
     if (requireHtmlWhenUpload) {
       throw new Error('একটি .html ফাইল আপলোড করুন অথবা HTML কোড পেস্ট করুন।');
     }
-    return { title, topic, description, sourceType, url: '', html: null, sizeKb: 0 };
+    return { title, topic, description, thumbnailUrl, emoji, duration, sourceType, url: '', html: null, sizeKb: 0 };
   }
 
   const compacted = compactAnimationHtml(rawHtml);
@@ -310,6 +405,9 @@ function validateAndPrepare(
     title,
     topic,
     description,
+    thumbnailUrl,
+    emoji,
+    duration,
     sourceType,
     url: '',
     html: compacted,
@@ -328,6 +426,9 @@ export async function createAnimation(input: AnimationSaveInput): Promise<Animat
       title: prepared.title,
       topic: prepared.topic,
       description: prepared.description,
+      thumbnailUrl: prepared.thumbnailUrl,
+      emoji: prepared.emoji,
+      duration: prepared.duration,
       sourceType: prepared.sourceType,
       url: prepared.url,
       sizeKb: prepared.sizeKb,
@@ -353,6 +454,9 @@ export async function createAnimation(input: AnimationSaveInput): Promise<Animat
       title: prepared.title,
       topic: prepared.topic,
       description: prepared.description,
+      thumbnailUrl: prepared.thumbnailUrl,
+      emoji: prepared.emoji,
+      duration: prepared.duration,
       sourceType: prepared.sourceType,
       url: prepared.url,
       sizeKb: prepared.sizeKb,
@@ -387,6 +491,9 @@ export async function updateAnimation(
       title: prepared.title,
       topic: prepared.topic,
       description: prepared.description,
+      thumbnailUrl: prepared.thumbnailUrl,
+      emoji: prepared.emoji,
+      duration: prepared.duration,
       sourceType: prepared.sourceType,
       url: prepared.url,
       sizeKb: finalSizeKb,
@@ -417,6 +524,9 @@ export async function updateAnimation(
       title: prepared.title,
       topic: prepared.topic,
       description: prepared.description,
+      thumbnailUrl: prepared.thumbnailUrl,
+      emoji: prepared.emoji,
+      duration: prepared.duration,
       sourceType: prepared.sourceType,
       url: prepared.url,
       sizeKb: finalSizeKb,

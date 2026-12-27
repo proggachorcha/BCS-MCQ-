@@ -156,10 +156,13 @@ service cloud.firestore {
 
     function isValidAnimationMeta(data) {
       return data.keys().hasAll(['title', 'topic', 'description', 'sourceType', 'url', 'sizeKb', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'topic', 'description', 'sourceType', 'url', 'sizeKb', 'viewCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'topic', 'description', 'thumbnailUrl', 'emoji', 'duration', 'sourceType', 'url', 'sizeKb', 'viewCount', 'createdAt', 'updatedAt'])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 100
         && data.description is string && data.description.size() <= 500
+        && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1000 && (data.thumbnailUrl == '' || data.thumbnailUrl.matches('^https://.*'))))
+        && (!('emoji' in data) || (data.emoji is string && data.emoji.size() <= 16))
+        && (!('duration' in data) || (data.duration is string && data.duration.size() <= 30))
         && data.sourceType is string && (data.sourceType in ['upload', 'url'])
         && data.url is string && data.url.size() <= 1000
         && (
@@ -879,7 +882,7 @@ service cloud.firestore {
             isAdmin()
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topic', 'description', 'sourceType', 'url', 'sizeKb', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topic', 'description', 'thumbnailUrl', 'emoji', 'duration', 'sourceType', 'url', 'sizeKb', 'updatedAt'])
           )
           || (
             isSignedIn()
