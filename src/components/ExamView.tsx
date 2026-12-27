@@ -12,6 +12,7 @@ import {
   ClipboardCheck,
   Clock,
   Download,
+  FileCheck2,
   Flag,
   ImageDown,
   Loader2,
@@ -22,6 +23,7 @@ import {
   Share2,
   Swords,
   Timer,
+  Users,
   X,
   XCircle,
   ChevronDown,
@@ -92,6 +94,8 @@ interface ExamViewProps {
   onOpenSyllabus?: () => void;
   readyCompletions?: Record<string, ReadyTestCompletion>;
   onStartReadyModelTest?: (set: ReadyModelTestSet, mode: 'practice' | 'exam') => void;
+  onOpenOmr?: () => void;
+  onOpenSquadRoom?: () => void;
 }
 
 type ReviewFilter = 'all' | 'wrong' | 'skipped' | 'correct';
@@ -130,6 +134,8 @@ export const ExamView: React.FC<ExamViewProps> = ({
   onOpenSyllabus,
   readyCompletions = {},
   onStartReadyModelTest,
+  onOpenOmr,
+  onOpenSquadRoom,
 }) => {
   const [readyShuffleSeed, setReadyShuffleSeed] = useState<number>(() =>
     loadReadyTestShuffleSeed(),
@@ -1235,6 +1241,18 @@ export const ExamView: React.FC<ExamViewProps> = ({
                 </span>
               </button>
             )}
+            {onOpenSquadRoom && (
+              <button
+                type="button"
+                onClick={onOpenSquadRoom}
+                className="flex min-h-[40px] flex-row items-center justify-center gap-1.5 rounded-full border border-emerald-brand/35 bg-emerald-tint/70 px-3.5 py-2 text-emerald-deep transition-all hover:border-emerald-brand hover:bg-surface active:scale-[0.97] cursor-pointer"
+              >
+                <Users className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
+                <span className="truncate text-[12px] font-bold leading-tight sm:whitespace-nowrap">
+                  স্কোয়াড রুম
+                </span>
+              </button>
+            )}
             {onOpenSyllabus && (
               <button
                 type="button"
@@ -1272,6 +1290,70 @@ export const ExamView: React.FC<ExamViewProps> = ({
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               মক শুরু করুন
+            </button>
+          </div>
+        )}
+
+        {/* Kahoot-style Squad Quiz Room Card (4-10 players) */}
+        {onOpenSquadRoom && questions.length >= 5 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-2xl border-2 border-emerald-brand/30 bg-gradient-to-br from-emerald-tint/75 via-surface to-surface p-4 sm:p-5 text-ink shadow-xs">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#ffd95a]">
+                <Users className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[14.5px] sm:text-[15.5px] font-extrabold leading-snug text-emerald-deep dark:text-ink">
+                    স্কোয়াড / গ্রুপ কুইজ রুম (৪–১০ জন)
+                  </span>
+                  <span className="rounded-md bg-brass-tint border border-brass-line px-2 py-0.5 text-[10.5px] font-bold text-warn">
+                    ৪-ডিজিট লাইভ কোড
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-ink-muted leading-snug">
+                  বন্ধু, ব্যাচ বা হোস্টেলের সবাইকে ৪ সংখ্যার রুম কোড দিয়ে একসাথে ফাস্ট-ফিঙ্গার লাইভ ম্যাচ খেলুন ও পোডিয়াম কার্ড শেয়ার করুন
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSquadRoom}
+              className="btn-primary w-full sm:w-auto min-h-[42px] px-5 text-xs sm:text-[13px] font-bold shrink-0"
+            >
+              <Users className="h-4 w-4" />
+              স্কোয়াড রুম খুলুন
+            </button>
+          </div>
+        )}
+
+        {/* Full-Page Official BCS OMR Practice Mode */}
+        {onOpenOmr && questions.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-2xl border-2 border-[#cbb988] bg-[#fbf6e6] p-4 sm:p-5 text-[#1d231e] shadow-xs dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2]">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#16271f] text-[#f7f2e3] dark:bg-[#38c18c] dark:text-[#0c1a13]">
+                <FileCheck2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[14.5px] sm:text-[15.5px] font-extrabold leading-snug">
+                    অফিশিয়াল BCS OMR শিট প্র্যাকটিস মোড
+                  </span>
+                  <span className="rounded-md bg-[#16271f]/10 px-2 py-0.5 text-[10.5px] font-bold dark:bg-[#38c18c]/20">
+                    ফুল-পেজ ভিউ
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs opacity-80 leading-snug">
+                  প্রশ্নপত্র ও OMR বৃত্ত পাশাপাশি দেখে আসল বলপেন লক ও সেট কোডসহ অনুশীলন করুন
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenOmr}
+              className="inline-flex w-full sm:w-auto min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#16271f] px-5 text-xs sm:text-[13px] font-bold text-[#fbf6e6] transition hover:brightness-110 dark:bg-[#38c18c] dark:text-[#0c1a13] shrink-0 cursor-pointer"
+            >
+              <FileCheck2 className="h-4 w-4" />
+              OMR মোড খুলুন
             </button>
           </div>
         )}

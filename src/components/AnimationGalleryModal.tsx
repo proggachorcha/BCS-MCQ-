@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { toBanglaDigits } from '../lib/bangladesh';
+import { useBackHandler } from '../lib/backNavigation';
 import {
   ANIMATION_EMOJI_PRESETS,
   ANIMATION_TOPIC_SUGGESTIONS,
@@ -397,6 +398,16 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
 
   // Admin editor modal state
   const [editorOpen, setEditorOpen] = useState(false);
+
+  useBackHandler(
+    Boolean(playingItem),
+    () => {
+      setPlayingItem(null);
+      setPlayingHtml('');
+    },
+    'anim-player',
+  );
+  useBackHandler(editorOpen, () => setEditorOpen(false), 'anim-editor');
   const [editorTab, setEditorTab] = useState<EditorTab>('form');
   const [editingItem, setEditingItem] = useState<AnimationMetaItem | null>(null);
   const [sourceType, setSourceType] = useState<AnimationSourceType>('url');

@@ -85,9 +85,24 @@ service cloud.firestore {
         && s.subjectTotals is map && s.subjectTotals.size() <= 30;
     }
 
+    function isValidAvatarUrl(url) {
+      return url is string && (
+        url == ''
+        || (url.size() <= 1000 && url.matches('^https://.*'))
+        || (url.size() <= 55000 && (
+          url.matches('^data:image/webp;base64,.*')
+          || url.matches('^data:image/jpeg;base64,.*')
+        ))
+      );
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'username', 'archivedStats', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'username', 'archivedStats', 'avatarUrl',
+          'spentXp', 'unlockedFrames', 'unlockedTitles', 'equippedFrame', 'equippedTitle',
+          'createdAt', 'updatedAt'
+        ])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.uid.matches('^[a-zA-Z0-9_\\-]+$') && data.uid == userId
         && data.displayName is string && data.displayName.size() <= 120
@@ -95,6 +110,18 @@ service cloud.firestore {
         && data.email == request.auth.token.email
         && (!('username' in data) || isValidUsername(data.username))
         && (!('archivedStats' in data) || isValidArchivedStats(data.archivedStats))
+        && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
+        && (!('spentXp' in data) || (data.spentXp is number && data.spentXp >= 0 && data.spentXp <= 10000000))
+        && (!('unlockedFrames' in data) || (
+          data.unlockedFrames is list && data.unlockedFrames.size() <= 25
+          && (data.unlockedFrames.size() == 0 || (data.unlockedFrames[0] is string && data.unlockedFrames[0].size() <= 40))
+        ))
+        && (!('unlockedTitles' in data) || (
+          data.unlockedTitles is list && data.unlockedTitles.size() <= 25
+          && (data.unlockedTitles.size() == 0 || (data.unlockedTitles[0] is string && data.unlockedTitles[0].size() <= 40))
+        ))
+        && (!('equippedFrame' in data) || (data.equippedFrame is string && data.equippedFrame.size() <= 40))
+        && (!('equippedTitle' in data) || (data.equippedTitle is string && data.equippedTitle.size() <= 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -267,11 +294,18 @@ service cloud.firestore {
 
     function isValidLeaderboardEntry(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'xp', 'streak', 'accuracy', 'sessionsCount', 'correctTotal', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'username', 'xp', 'streak', 'accuracy', 'sessionsCount', 'correctTotal', 'weeklyXp', 'weeklyKey', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'username', 'avatarUrl', 'equippedFrame', 'equippedTitle',
+          'xp', 'streak', 'accuracy', 'sessionsCount', 'correctTotal',
+          'weeklyXp', 'weeklyKey', 'monthlyXp', 'monthlyKey', 'updatedAt'
+        ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
         && !data.displayName.matches('.*@.*')
         && (!('username' in data) || isValidUsername(data.username))
+        && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
+        && (!('equippedFrame' in data) || (data.equippedFrame is string && data.equippedFrame.size() <= 40))
+        && (!('equippedTitle' in data) || (data.equippedTitle is string && data.equippedTitle.size() <= 40))
         && data.xp is number && data.xp >= 0 && data.xp <= 10000000
         && data.streak is number && data.streak >= 0 && data.streak <= 3650
         && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
@@ -279,6 +313,8 @@ service cloud.firestore {
         && data.correctTotal is number && data.correctTotal >= 0 && data.correctTotal <= 1000000
         && (!('weeklyXp' in data) || (data.weeklyXp is number && data.weeklyXp >= 0 && data.weeklyXp <= 10000000))
         && (!('weeklyKey' in data) || (data.weeklyKey is string && data.weeklyKey.size() == 8 && data.weeklyKey.matches('^[0-9]{4}-W[0-9]{2}$')))
+        && (!('monthlyXp' in data) || (data.monthlyXp is number && data.monthlyXp >= 0 && data.monthlyXp <= 10000000))
+        && (!('monthlyKey' in data) || (data.monthlyKey is string && data.monthlyKey.size() == 7 && data.monthlyKey.matches('^[0-9]{4}-[0-9]{2}$')))
         && data.updatedAt is timestamp;
     }
 
@@ -712,6 +748,83 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSquadCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[0-9]{4}$');
+    }
+
+    function isValidSquadCodeEntry(data, code) {
+      return data.keys().hasAll(['code', 'roomId', 'creatorUid', 'createdAt'])
+        && data.keys().hasOnly(['code', 'roomId', 'creatorUid', 'createdAt'])
+        && data.code is string && data.code == code && isValidSquadCode(data.code)
+        && data.roomId is string && isValidId(data.roomId)
+        && data.creatorUid is string && isValidId(data.creatorUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSquadRoom(data) {
+      return data.keys().hasAll([
+          'code', 'label', 'subjectCat', 'questionIds', 'questionCount',
+          'secsPerQuestion', 'maxPlayers', 'creatorUid', 'creatorName',
+          'participantUids', 'status', 'currentQIdx', 'questionStartedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'label', 'subjectCat', 'questionIds', 'questionCount',
+          'secsPerQuestion', 'maxPlayers', 'creatorUid', 'creatorName', 'creatorUsername',
+          'participantUids', 'status', 'currentQIdx', 'questionStartedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidSquadCode(data.code)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+        && data.subjectCat is string && data.subjectCat.size() >= 1 && data.subjectCat.size() <= 120
+        && data.questionIds is list && data.questionIds.size() >= 5 && data.questionIds.size() <= 20
+        && data.questionIds[0] is string && data.questionIds[0].size() >= 1 && data.questionIds[0].size() <= 64
+        && data.questionCount is number && data.questionCount == data.questionIds.size()
+        && data.secsPerQuestion is number && data.secsPerQuestion >= 10 && data.secsPerQuestion <= 30
+        && data.maxPlayers is number && data.maxPlayers >= 4 && data.maxPlayers <= 10
+        && data.creatorUid is string && isValidId(data.creatorUid)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60
+        && !data.creatorName.matches('.*@.*')
+        && (!('creatorUsername' in data) || isValidUsername(data.creatorUsername))
+        && data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= data.maxPlayers
+        && data.participantUids[0] is string && isValidId(data.participantUids[0])
+        && data.participantUids[0] == data.creatorUid
+        && data.status is string && (data.status in ['lobby', 'question', 'reveal', 'finished'])
+        && data.currentQIdx is number && data.currentQIdx >= 0 && data.currentQIdx < data.questionCount
+        && data.questionStartedAtMs is number && data.questionStartedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSquadPlayer(data, playerUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'score', 'correctCount', 'streak',
+          'lastAnsweredQIdx', 'lastPickedOpt', 'lastResponseMs', 'lastAwardedPts',
+          'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'username', 'avatarUrl', 'equippedFrame', 'equippedTitle',
+          'score', 'correctCount', 'streak', 'lastAnsweredQIdx', 'lastPickedOpt',
+          'lastResponseMs', 'lastAwardedPts', 'joinedAt', 'updatedAt'
+        ])
+        && data.uid is string && isValidId(data.uid) && data.uid == playerUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && !data.displayName.matches('.*@.*')
+        && (!('username' in data) || isValidUsername(data.username))
+        && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
+        && (!('equippedFrame' in data) || (data.equippedFrame is string && data.equippedFrame.size() <= 40))
+        && (!('equippedTitle' in data) || (data.equippedTitle is string && data.equippedTitle.size() <= 40))
+        && data.score is number && data.score >= 0 && data.score <= 100000
+        && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 20
+        && data.streak is number && data.streak >= 0 && data.streak <= 20
+        && data.lastAnsweredQIdx is number && data.lastAnsweredQIdx >= -1 && data.lastAnsweredQIdx <= 19
+        && data.lastPickedOpt is number && data.lastPickedOpt >= -1 && data.lastPickedOpt <= 5
+        && data.lastResponseMs is number && data.lastResponseMs >= 0 && data.lastResponseMs <= 60000
+        && data.lastAwardedPts is number && data.lastAwardedPts >= 0 && data.lastAwardedPts <= 1500
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidAiAssistantConfig(data) {
       return data.keys().hasAll(['enabled', 'scriptUrl', 'model', 'quotaBlockedUntil', 'updatedBy', 'updatedAt'])
         && data.keys().hasOnly(['enabled', 'scriptUrl', 'model', 'quotaBlockedUntil', 'updatedBy', 'updatedAt'])
@@ -813,7 +926,11 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'username', 'archivedStats', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'username', 'archivedStats', 'avatarUrl',
+          'spentXp', 'unlockedFrames', 'unlockedTitles', 'equippedFrame', 'equippedTitle',
+          'updatedAt'
+        ]);
       allow delete: if false;
 
       // ---------- /users/{userId}/sessions/{sessionId} (Strictly Private Per-User History) ----------
@@ -1948,6 +2065,155 @@ service cloud.firestore {
         );
       allow delete: if isValidId(roomId)
         && (isAdmin() || (isSignedIn() && existing().creatorUid == request.auth.uid));
+    }
+
+    // ---------- /squadCodes/{code} (4-Digit Squad Quiz Room Lookup, Zero Scraping) ----------
+    match /squadCodes/{code} {
+      allow get: if isValidSquadCode(code) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidSquadCode(code)
+        && isSignedIn()
+        && isValidSquadCodeEntry(incoming(), code)
+        && incoming().creatorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/squadRooms/$(incoming().roomId));
+      allow update: if false;
+      allow delete: if isValidSquadCode(code)
+        && (isAdmin() || (isSignedIn() && existing().creatorUid == request.auth.uid));
+    }
+
+    // ---------- /squadRooms/{roomId} (4-10 Player Live Kahoot-Style Squad Quiz Rooms) ----------
+    match /squadRooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+      allow create: if isValidId(roomId)
+        && isSignedIn()
+        && isValidSquadRoom(incoming())
+        && incoming().creatorUid == request.auth.uid
+        && incoming().participantUids.size() == 1
+        && incoming().participantUids[0] == request.auth.uid
+        && incoming().status == 'lobby'
+        && incoming().currentQIdx == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(roomId)
+        && isSignedIn()
+        && isValidSquadRoom(incoming())
+        && incoming().code == existing().code
+        && incoming().label == existing().label
+        && incoming().subjectCat == existing().subjectCat
+        && incoming().questionIds == existing().questionIds
+        && incoming().questionCount == existing().questionCount
+        && incoming().secsPerQuestion == existing().secsPerQuestion
+        && incoming().maxPlayers == existing().maxPlayers
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().creatorName == existing().creatorName
+        && ((!('creatorUsername' in existing()) && !('creatorUsername' in incoming())) || (('creatorUsername' in existing()) && incoming().creatorUsername == existing().creatorUsername))
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            // Action 1: Join lobby while capacity remains (max 10)
+            existing().status == 'lobby'
+            && !(request.auth.uid in existing().participantUids)
+            && existing().participantUids.size() < existing().maxPlayers
+            && incoming().participantUids.size() == existing().participantUids.size() + 1
+            && request.auth.uid in incoming().participantUids
+            && incoming().participantUids.hasAll(existing().participantUids)
+            && incoming().status == 'lobby'
+            && incoming().currentQIdx == existing().currentQIdx
+            && incoming().questionStartedAtMs == existing().questionStartedAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt'])
+          )
+          || (
+            // Action 2: Non-creator leaves lobby before start
+            existing().status == 'lobby'
+            && request.auth.uid in existing().participantUids
+            && request.auth.uid != existing().creatorUid
+            && !(request.auth.uid in incoming().participantUids)
+            && incoming().participantUids.size() == existing().participantUids.size() - 1
+            && existing().participantUids.hasAll(incoming().participantUids)
+            && incoming().status == 'lobby'
+            && incoming().currentQIdx == existing().currentQIdx
+            && incoming().questionStartedAtMs == existing().questionStartedAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt'])
+          )
+          || (
+            // Action 3: Host controls match phase transitions
+            request.auth.uid == existing().creatorUid
+            && existing().status != 'finished'
+            && incoming().participantUids == existing().participantUids
+            && (incoming().status in ['question', 'reveal', 'finished'])
+            && incoming().currentQIdx >= existing().currentQIdx
+            && incoming().currentQIdx < existing().questionCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentQIdx', 'questionStartedAtMs', 'updatedAt'])
+          )
+          || (
+            // Action 4: Participant fallback if host stalls > 20s during an active round
+            request.auth.uid in existing().participantUids
+            && (existing().status in ['question', 'reveal'])
+            && request.time > existing().updatedAt + duration.value(20, 's')
+            && incoming().participantUids == existing().participantUids
+            && (incoming().status in ['question', 'reveal', 'finished'])
+            && incoming().currentQIdx >= existing().currentQIdx
+            && incoming().currentQIdx < existing().questionCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentQIdx', 'questionStartedAtMs', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(roomId)
+        && (isAdmin() || (isSignedIn() && existing().creatorUid == request.auth.uid));
+
+      // Per-player live fast-finger scorecard inside a Squad Quiz Room
+      match /players/{playerUid} {
+        allow get, list: if isValidId(roomId)
+          && isValidId(playerUid)
+          && isSignedIn()
+          && (
+            isAdmin()
+            || request.auth.uid in get(/databases/$(database)/documents/squadRooms/$(roomId)).data.participantUids
+          );
+        allow create: if isValidId(roomId)
+          && isValidId(playerUid)
+          && isOwner(playerUid)
+          && isValidSquadPlayer(incoming(), playerUid)
+          && incoming().score == 0
+          && incoming().correctCount == 0
+          && incoming().streak == 0
+          && incoming().lastAnsweredQIdx == -1
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && request.auth.uid in get(/databases/$(database)/documents/squadRooms/$(roomId)).data.participantUids;
+        allow update: if isValidId(roomId)
+          && isValidId(playerUid)
+          && isOwner(playerUid)
+          && isValidSquadPlayer(incoming(), playerUid)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && request.auth.uid in get(/databases/$(database)/documents/squadRooms/$(roomId)).data.participantUids
+          && incoming().score >= existing().score
+          && incoming().score <= existing().score + 1500
+          && incoming().correctCount >= existing().correctCount
+          && incoming().correctCount <= existing().correctCount + 1
+          && incoming().lastAnsweredQIdx >= existing().lastAnsweredQIdx
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'username', 'avatarUrl', 'equippedFrame', 'equippedTitle',
+            'score', 'correctCount', 'streak', 'lastAnsweredQIdx', 'lastPickedOpt',
+            'lastResponseMs', 'lastAwardedPts', 'updatedAt'
+          ]);
+        allow delete: if isValidId(roomId)
+          && isValidId(playerUid)
+          && (
+            isAdmin()
+            || isOwner(playerUid)
+            || (
+              isSignedIn()
+              && get(/databases/$(database)/documents/squadRooms/$(roomId)).data.creatorUid == request.auth.uid
+              && get(/databases/$(database)/documents/squadRooms/$(roomId)).data.status == 'lobby'
+            )
+          );
+      }
     }
   }
 }

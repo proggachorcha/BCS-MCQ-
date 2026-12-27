@@ -5,6 +5,7 @@ import {
   Calculator,
   ChevronRight,
   ClipboardCheck,
+  FileCheck2,
   FileDown,
   FileText,
   Film,
@@ -13,9 +14,11 @@ import {
   GraduationCap,
   Newspaper,
   Search,
+  ShoppingBag,
   Sparkles,
   Timer,
   Trophy,
+  Users,
   X,
 } from 'lucide-react';
 import type { Question } from '../types';
@@ -24,6 +27,7 @@ import { fetchMathShortcuts, type MathFormulaItem } from '../lib/mathShortcutsAp
 import { fetchBlogPosts, type BlogPostMeta } from '../lib/blogApi';
 import { fetchGamesList, type GameMetaItem } from '../lib/gamesApi';
 import { fetchAnimationsList, type AnimationMetaItem } from '../lib/animationsApi';
+import type { ArenaMode } from './StudyArenaModal';
 
 type SearchFilterTab = 'all' | 'question' | 'subject' | 'math' | 'extra';
 
@@ -52,6 +56,9 @@ interface SmartSearchModalProps {
   onOpenSyllabus: () => void;
   onToggleFocusMode: () => void;
   onTogglePomodoro: () => void;
+  onOpenArena?: (mode: ArenaMode) => void;
+  onOpenOmr?: () => void;
+  onOpenSquadRoom?: () => void;
 }
 
 // Lightweight module-level cache so repeated Ctrl+K opens cost zero extra Firestore reads
@@ -79,6 +86,9 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
   onOpenSyllabus,
   onToggleFocusMode,
   onTogglePomodoro,
+  onOpenArena,
+  onOpenOmr,
+  onOpenSquadRoom,
 }) => {
   const [query, setQuery] = useState('');
   const [filterTab, setFilterTab] = useState<SearchFilterTab>('all');
@@ -239,6 +249,50 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
           onNavigateTab('exam');
         },
       },
+      ...(onOpenOmr
+        ? [
+            {
+              id: 'act-omr',
+              kind: 'action' as const,
+              title: 'BCS OMR শিট প্র্যাকটিস মোড (ফুল-পেজ)',
+              subtitle: 'আসল OMR বৃত্ত ভরাট, সেট কোড ও বলপেন লকসহ পরীক্ষা',
+              badge: 'OMR',
+              icon: <FileCheck2 className="h-4 w-4 text-emerald-brand" />,
+              onSelect: () => {
+                onClose();
+                onOpenOmr();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenSquadRoom
+        ? [
+            {
+              id: 'act-squad',
+              kind: 'action' as const,
+              title: 'স্কোয়াড / গ্রুপ কুইজ রুম (৪–১০ জন)',
+              subtitle: '৪-ডিজিটের রুম কোড দিয়ে বন্ধুদের সাথে লাইভ ফাস্ট-ফিঙ্গার ম্যাচ',
+              badge: 'স্কোয়াড',
+              icon: <Users className="h-4 w-4 text-emerald-brand" />,
+              onSelect: () => {
+                onClose();
+                onOpenSquadRoom();
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'act-xp-shop',
+        kind: 'action',
+        title: 'XP রিওয়ার্ডস শপ (ফ্রেম ও টাইটেল)',
+        subtitle: 'অর্জিত XP দিয়ে প্রোফাইল ফ্রেম ও বিশেষ টাইটেল আনলক করুন',
+        badge: 'শপ',
+        icon: <ShoppingBag className="h-4 w-4 text-brass" />,
+        onSelect: () => {
+          onClose();
+          onNavigateTab('profile');
+        },
+      },
       {
         id: 'act-contest',
         kind: 'action',
@@ -287,14 +341,40 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
           onNavigateTab('blog');
         },
       },
+      ...(onOpenArena
+        ? ([
+            { id: 'act-spin', title: 'ডেইলি স্পিন ও সারপ্রাইজ চ্যালেঞ্জ', subtitle: 'দিনে ১ বার চাকা ঘুরিয়ে কুইজ ও বোনাস XP', mode: 'spin' },
+            { id: 'act-sprint', title: 'র‍্যাপিড স্প্রিন্ট (৬০ সেকেন্ড)', subtitle: 'ম্যাথ ও ইংরেজির দ্রুত কুইজ চ্যালেঞ্জ', mode: 'sprint' },
+            { id: 'act-word', title: 'হ্যাংম্যান ও শূন্যস্থান পূরণ কুইজ', subtitle: 'বাংলা সাহিত্য ও ইংরেজি ভোকাবুলারি ধাঁধা', mode: 'word' },
+            { id: 'act-memory', title: 'মেমোরি ম্যাচ কার্ড', subtitle: 'সাল-ঘটনা ও লেখক-রচনার জোড়া মেলানো', mode: 'memory' },
+            { id: 'act-timeline', title: 'টাইমলাইন সাজানো (Chronological Sort)', subtitle: 'ঐতিহাসিক ঘটনা সাল অনুযায়ী সাজান', mode: 'timeline' },
+            { id: 'act-tf', title: 'সত্য/মিথ্যা বজ্রপাত (Lightning True/False)', subtitle: '৫ সেকেন্ডে সত্য বা মিথ্যা ট্যাপ করে স্ট্রিক বানান', mode: 'tf' },
+            { id: 'act-ghost', title: 'নিজের সাথে ডুয়েল (Ghost Mode)', subtitle: 'আগের পরীক্ষার রেকর্ডের সাথে লাইভ রেস', mode: 'ghost' },
+            { id: 'act-swipe', title: 'ভুল-সঠিক সোয়াইপ রিভিশন', subtitle: 'বুকমার্ক ও ভুল খাতা ডানে-বামে সোয়াইপ করুন', mode: 'swipe' },
+          ] as { id: string; title: string; subtitle: string; mode: ArenaMode }[]).map((item) => ({
+            id: item.id,
+            kind: 'action' as const,
+            title: item.title,
+            subtitle: item.subtitle,
+            badge: 'মিনি-গেম',
+            icon: <Sparkles className="h-4 w-4 text-brass" />,
+            onSelect: () => {
+              onClose();
+              onOpenArena(item.mode);
+            },
+          }))
+        : []),
     ],
     [
       focusMode,
       onClose,
       onNavigateTab,
+      onOpenArena,
       onOpenGuide,
       onOpenMistakeNotebook,
+      onOpenOmr,
       onOpenRevisionBooklet,
+      onOpenSquadRoom,
       onOpenSyllabus,
       onToggleFocusMode,
       onTogglePomodoro,

@@ -32,6 +32,35 @@
           "type": "object",
           "description": "Compact lifetime snapshot folded from cleared history sessions so rank, XP, session count, and streaks survive storage cleanup."
         },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional compressed profile picture data URL (WebP/JPEG <= 50KB) or HTTPS photo URL.",
+          "maxLength": 55000
+        },
+        "spentXp": {
+          "type": "number",
+          "description": "Total XP spent in the Rewards Shop (tracked separately from leaderboard merit XP)."
+        },
+        "unlockedFrames": {
+          "type": "array",
+          "description": "IDs of profile avatar frames unlocked by the user.",
+          "items": { "type": "string" }
+        },
+        "unlockedTitles": {
+          "type": "array",
+          "description": "IDs of special profile titles unlocked by the user.",
+          "items": { "type": "string" }
+        },
+        "equippedFrame": {
+          "type": "string",
+          "description": "Currently equipped profile frame ID.",
+          "maxLength": 40
+        },
+        "equippedTitle": {
+          "type": "string",
+          "description": "Currently equipped special title ID.",
+          "maxLength": 40
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -231,6 +260,31 @@
           "description": "ISO week key (YYYY-Www) in Bangladesh Time (Asia/Dhaka) matching weeklyXp.",
           "maxLength": 8,
           "pattern": "^[0-9]{4}-W[0-9]{2}$"
+        },
+        "monthlyXp": {
+          "type": "number",
+          "description": "Experience points earned in the active Bangladesh calendar month."
+        },
+        "monthlyKey": {
+          "type": "string",
+          "description": "Calendar month key (YYYY-MM) in Bangladesh Time (Asia/Dhaka) matching monthlyXp.",
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional compressed public profile avatar URL or data URL (WebP/JPEG <= 50KB).",
+          "maxLength": 55000
+        },
+        "equippedFrame": {
+          "type": "string",
+          "description": "Equipped XP Shop avatar frame ID shown on Leaderboard.",
+          "maxLength": 40
+        },
+        "equippedTitle": {
+          "type": "string",
+          "description": "Equipped XP Shop special title ID shown on Leaderboard.",
+          "maxLength": 40
         },
         "updatedAt": {
           "type": "string",
@@ -1201,6 +1255,74 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SquadCodeEntry": {
+      "title": "SquadCodeEntry",
+      "description": "Exact-code lookup entry mapping a 4-digit Squad Quiz Room code to its room ID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "creatorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "roomId", "creatorUid", "createdAt"]
+    },
+    "SquadRoom": {
+      "title": "SquadRoom",
+      "description": "Real-time Kahoot-style Squad Quiz Room for 4 to 10 players with a 4-digit code.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "label": { "type": "string", "maxLength": 60 },
+        "subjectCat": { "type": "string", "maxLength": 120 },
+        "questionIds": { "type": "array", "items": { "type": "string" } },
+        "questionCount": { "type": "number" },
+        "secsPerQuestion": { "type": "number" },
+        "maxPlayers": { "type": "number" },
+        "creatorUid": { "type": "string", "maxLength": 128 },
+        "creatorName": { "type": "string", "maxLength": 60 },
+        "creatorUsername": { "type": "string", "maxLength": 24 },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["lobby", "question", "reveal", "finished"] },
+        "currentQIdx": { "type": "number" },
+        "questionStartedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code", "label", "subjectCat", "questionIds", "questionCount",
+        "secsPerQuestion", "maxPlayers", "creatorUid", "creatorName",
+        "participantUids", "status", "currentQIdx", "questionStartedAtMs",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "SquadPlayer": {
+      "title": "SquadPlayer",
+      "description": "Live fast-finger player state and score inside a Squad Quiz Room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 60 },
+        "username": { "type": "string", "maxLength": 24 },
+        "avatarUrl": { "type": "string", "maxLength": 55000 },
+        "equippedFrame": { "type": "string", "maxLength": 40 },
+        "equippedTitle": { "type": "string", "maxLength": 40 },
+        "score": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "streak": { "type": "number" },
+        "lastAnsweredQIdx": { "type": "number" },
+        "lastPickedOpt": { "type": "number" },
+        "lastResponseMs": { "type": "number" },
+        "lastAwardedPts": { "type": "number" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "displayName", "score", "correctCount", "streak",
+        "lastAnsweredQIdx", "lastPickedOpt", "lastResponseMs", "lastAwardedPts",
+        "joinedAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1359,6 +1481,18 @@
     "/ludoRooms/{roomId}": {
       "schema": { "$ref": "#/entities/LudoRoom" },
       "description": "Real-time multiplayer Pragga Ludo rooms for 2 to 4 signed-in members."
+    },
+    "/squadCodes/{code}": {
+      "schema": { "$ref": "#/entities/SquadCodeEntry" },
+      "description": "Exact-code 4-digit lookup documents for Squad Quiz Rooms (get-only, zero list scraping)."
+    },
+    "/squadRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/SquadRoom" },
+      "description": "Real-time Kahoot-style Squad Quiz Rooms for 4 to 10 signed-in players."
+    },
+    "/squadRooms/{roomId}/players/{playerUid}": {
+      "schema": { "$ref": "#/entities/SquadPlayer" },
+      "description": "Live fast-finger scores and answer states per player inside a Squad Quiz Room."
     }
   }
 }

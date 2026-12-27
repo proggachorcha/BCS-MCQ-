@@ -3,6 +3,7 @@ import {
   AtSign,
   Award,
   BookOpenCheck,
+  Camera,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -12,6 +13,7 @@ import {
   EyeOff,
   Flag,
   Flame,
+  Gamepad2,
   History,
   KeyRound,
   Loader2,
@@ -24,8 +26,10 @@ import {
   RefreshCw,
   Shield,
   ShieldCheck,
+  ShoppingBag,
   Star,
   Target,
+  Trash2,
   Trophy,
   X,
   Zap,
@@ -35,6 +39,13 @@ import type { HistoryEntry } from '../types';
 import { GoogleIcon } from './GoogleIcon';
 import { MembershipCertificateModal } from './MembershipCertificateModal';
 import { StudyInsightsSection } from './StudyInsightsSection';
+import { StreakFreezeBadgesCard } from './StreakFreezeBadgesCard';
+import { FramedAvatar, TitleBadge } from './FramedAvatar';
+import { XpShopModal } from './XpShopModal';
+import type { ArenaMode } from './StudyArenaModal';
+import { compressProfilePhoto, isSafeAvatarUrl } from '../lib/avatarPresets';
+import { useBackHandler } from '../lib/backNavigation';
+import { getDefaultRewardsState, getShopFrameMeta, type UserRewardsState } from '../lib/xpShop';
 import { toBanglaDigits } from '../lib/bangladesh';
 import {
   formatDurationCompact,
@@ -83,6 +94,12 @@ interface ProfileViewProps {
   history?: HistoryEntry[];
   onOpenRevisionBooklet?: () => void;
   bookmarkCount?: number;
+  onOpenArena?: (mode?: ArenaMode) => void;
+  avatarUrl?: string;
+  onUpdateAvatarUrl?: (nextAvatarUrl: string) => Promise<void>;
+  rewardsState?: UserRewardsState;
+  onUpdateRewardsState?: (next: UserRewardsState) => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
 const ACHIEVEMENT_ICONS: Record<AchievementItem['icon'], typeof Trophy> = {
@@ -131,7 +148,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   history = [],
   onOpenRevisionBooklet,
   bookmarkCount = 0,
+  onOpenArena,
+  avatarUrl,
+  onUpdateAvatarUrl,
+  rewardsState,
+  onUpdateRewardsState,
+  onToast,
 }) => {
+  const effectiveRewards = rewardsState || getDefaultRewardsState();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -155,8 +181,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [showPw, setShowPw] = useState(false);
   const [pwBusy, setPwBusy] = useState(false);
   const [certOpen, setCertOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
   const [showAllSubjects, setShowAllSubjects] = useState(false);
   const securitySectionRef = useRef<HTMLElement | null>(null);
+
+  useBackHandler(shopOpen, () => setShopOpen(false), 'profile-xp-shop');
+  useBackHandler(certOpen, () => setCertOpen(false), 'profile-cert');
 
   const hasGoogle = Boolean(user?.providerData.some((p) => p.providerId === 'google.com'));
   const hasPassword = Boolean(user?.providerData.some((p) => p.providerId === 'password'));
@@ -348,24 +378,88 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Hero Profile Banner */}
       <section className="hero-surface rounded-3xl p-6 sm:p-7 text-white">
         <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-          {/* Avatar */}
+          {/* Avatar with Profile Pic Upload */}
           <div className="relative shrink-0 self-start">
-            {user?.photoURL && !avatarFailed ? (
-              <img
-                src={user.photoURL}
-                alt={displayName}
-                referrerPolicy="no-referrer"
-                onError={onAvatarError}
-                className="h-20 w-20 rounded-2xl border-2 border-[#f0d07a]/70 object-cover shadow-[0_8px_20px_rgba(0,0,0,0.28)]"
-              />
-            ) : (
-              <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-brass text-[#11221c] text-2xl font-bold border-2 border-[#fff3c9]/60 shadow-[0_8px_20px_rgba(0,0,0,0.24)]">
-                {initials}
-              </div>
-            )}
-            <span className="absolute -bottom-2 -right-2 inline-flex h-7 min-w-7 items-center justify-center rounded-lg bg-emerald-deep border border-[#f0d07a]/70 px-1.5 text-[11px] font-bold text-[#f0d07a] tabular-nums shadow">
+            {(() => {
+              const effectiveAvatar = isSafeAvatarUrl(avatarUrl)
+                ? avatarUrl
+                : user?.photoURL && !avatarFailed
+                  ? user.photoURL
+                  : '';
+              return (
+                <FramedAvatar
+                  uid={user?.uid}
+                  displayName={displayName}
+                  avatarUrl={effectiveAvatar}
+                  frameId={effectiveRewards.equippedFrame}
+                  sizeClass="h-20 w-20"
+                  textClass="text-2xl"
+                  badgeSizeClass="h-6 w-6 text-[11px]"
+                  showFrameBadge
+                />
+              );
+            })()}
+            <span className="absolute -bottom-1 -right-1 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-emerald-deep border border-[#f0d07a]/80 px-1.5 text-[10.5px] font-bold text-[#f0d07a] tabular-nums shadow">
               L{stats.level}
             </span>
+
+            {user && onUpdateAvatarUrl && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setAvatarBusy(true);
+                    compressProfilePhoto(file)
+                      .then((dataUrl) => onUpdateAvatarUrl(dataUrl))
+                      .then(() => onToast?.('প্রোফাইল ছবি আপডেট হয়েছে!'))
+                      .catch((err) =>
+                        onToast?.(
+                          err instanceof Error ? err.message : 'ছবি আপলোড করা যায়নি।',
+                        ),
+                      )
+                      .finally(() => setAvatarBusy(false));
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="প্রোফাইল ছবি পরিবর্তন করুন"
+                  aria-label="প্রোফাইল ছবি পরিবর্তন করুন"
+                  className="absolute -bottom-1 -left-1 flex h-7 w-7 items-center justify-center rounded-full border border-[#f0d07a]/80 bg-surface text-emerald-deep shadow hover:bg-brass hover:text-[#11221c] transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  {avatarBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {isSafeAvatarUrl(avatarUrl) && (
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={() => {
+                      setAvatarBusy(true);
+                      onUpdateAvatarUrl('')
+                        .then(() => onToast?.('কাস্টম প্রোফাইল ছবি মুছে ফেলা হয়েছে।'))
+                        .catch(() => onToast?.('ছবি মোছা যায়নি।'))
+                        .finally(() => setAvatarBusy(false));
+                    }}
+                    title="ছবি সরান"
+                    aria-label="ছবি সরান"
+                    className="absolute -top-1 -left-1 flex h-6 w-6 items-center justify-center rounded-full border border-white/40 bg-bad text-white shadow hover:brightness-110 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </>
+            )}
           </div>
 
           {/* Identity & Level XP Bar */}
@@ -407,10 +501,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <h2 className="text-xl sm:text-2xl font-bold text-white leading-tight truncate">
                   {displayName}
                 </h2>
+                <TitleBadge titleId={effectiveRewards.equippedTitle} />
                 {user && (
                   <button
                     type="button"
@@ -667,7 +762,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             type="button"
             onClick={() => setCertOpen(true)}
-            className="btn-brass h-10 rounded-full px-5 text-xs shrink-0 self-start sm:self-center"
+            className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
           >
             <Download className="h-3.5 w-3.5" />
             ডাউনলোড
@@ -676,7 +771,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             type="button"
             onClick={onOpenLogin}
-            className="btn-secondary h-10 rounded-full px-5 text-xs shrink-0 self-start sm:self-center"
+            className="btn-secondary h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
           >
             <LogIn className="h-3.5 w-3.5" />
             লগইন করুন
@@ -751,11 +846,42 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       </section>
 
+      {onUpdateRewardsState && (
+        <section className="rounded-3xl border border-brass-line/85 bg-gradient-to-br from-brass-tint/70 via-surface to-surface px-5 py-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-xs dark:from-brass/14 dark:via-surface dark:to-surface dark:border-brass/30">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-[#f0d07a] shadow-sm">
+              <ShoppingBag className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[15.5px] font-bold text-emerald-deep dark:text-ink">
+                  XP রিওয়ার্ডস শপ
+                </h3>
+                <span className="rounded-lg bg-brass-tint border border-brass-line px-2 py-0.5 text-[11px] font-extrabold text-warn tabular-nums">
+                  {toBanglaDigits(Math.max(0, stats.xp - effectiveRewards.spentXp).toLocaleString('en-US'))} XP বাকি
+                </span>
+              </div>
+              <p className="text-xs text-ink-muted truncate mt-0.5">
+                প্রোফাইল ফ্রেম ও বিশেষ টাইটেল · সক্রিয়: {getShopFrameMeta(effectiveRewards.equippedFrame).name}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShopOpen(true)}
+            className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
+          >
+            <ShoppingBag className="h-3.5 w-3.5" />
+            শপ খুলুন
+          </button>
+        </section>
+      )}
+
       {/* Quick Shortcuts: Exam History, Mistake Notebook & Revision Booklet */}
-      {(onGoHistory || onOpenMistakeNotebook || onOpenRevisionBooklet) && (
+      {(onGoHistory || onOpenMistakeNotebook || onOpenRevisionBooklet || onOpenArena) && (
         <section
           className={`grid grid-cols-1 gap-3 ${
-            [onGoHistory, onOpenMistakeNotebook, onOpenRevisionBooklet].filter(Boolean).length >= 3
+            [onGoHistory, onOpenMistakeNotebook, onOpenRevisionBooklet, onOpenArena].filter(Boolean).length === 3
               ? 'sm:grid-cols-2 lg:grid-cols-3'
               : 'sm:grid-cols-2'
           }`}
@@ -818,6 +944,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </div>
               <span className="text-xs font-bold text-emerald-brand shrink-0">PDF ›</span>
+            </button>
+          )}
+          {onOpenArena && (
+            <button
+              type="button"
+              onClick={() => onOpenArena('spin')}
+              className="surface-card surface-card-interactive flex items-center justify-between gap-3 rounded-2xl px-4.5 py-3.5 text-left active:scale-[0.985] transition-transform cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep border border-ok-line">
+                  <Gamepad2 className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-ink truncate">মজার অনুশীলন ও মিনি-গেম</p>
+                  <p className="text-xs text-ink-muted truncate">
+                    স্পিন · স্প্রিন্ট · হ্যাংম্যান · মেমোরি · ডুয়েল · সোয়াইপ
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-emerald-brand shrink-0">খেলুন ›</span>
             </button>
           )}
         </section>
@@ -945,6 +1091,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       {/* 90-day Study Heatmap & Negative Mark Radar */}
       <StudyInsightsSection history={history} onGoExam={onGoExam} />
+
+      {/* Daily Secret Badges & Streak Freeze */}
+      <StreakFreezeBadgesCard
+        streak={stats.streak}
+        bestStreak={stats.bestStreak}
+        sessionsCount={stats.sessionsCount}
+        onToast={onToast}
+      />
 
       {/* BCS Syllabus Coverage */}
       {onOpenSyllabus && (
@@ -1241,6 +1395,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           user={user}
           username={username}
           onClose={() => setCertOpen(false)}
+        />
+      )}
+
+      {onUpdateRewardsState && (
+        <XpShopModal
+          open={shopOpen}
+          onClose={() => setShopOpen(false)}
+          totalEarnedXp={stats.xp}
+          rewardsState={effectiveRewards}
+          displayName={displayName}
+          uid={user?.uid}
+          avatarUrl={
+            isSafeAvatarUrl(avatarUrl)
+              ? avatarUrl
+              : user?.photoURL && !avatarFailed
+                ? user.photoURL
+                : ''
+          }
+          onSaveRewards={onUpdateRewardsState}
+          onToast={onToast}
         />
       )}
     </>

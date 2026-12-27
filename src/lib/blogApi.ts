@@ -12,6 +12,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { replaceUrlPreservingState } from './backNavigation';
 
 export type BlogPostStatus = 'draft' | 'published';
 
@@ -162,7 +163,7 @@ export function syncPostUrlParam(slugOrId: string | null): void {
     } else {
       url.searchParams.delete('post');
     }
-    window.history.replaceState({}, '', url.toString());
+    replaceUrlPreservingState(url.toString());
   } catch {
     // ignore history errors
   }

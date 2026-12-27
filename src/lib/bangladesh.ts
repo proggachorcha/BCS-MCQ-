@@ -61,6 +61,27 @@ export function getBangladeshWeekStartMs(ms: number = Date.now()): number {
 }
 
 /**
+ * Returns the calendar month key (YYYY-MM) in Bangladesh Time (Asia/Dhaka, UTC+6).
+ */
+export function getBangladeshMonthKey(ms: number = Date.now()): string {
+  const shifted = new Date(ms + DHAKA_OFFSET_MS);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+/**
+ * Returns the epoch ms for the 1st day 00:00:00 Bangladesh Time of the month containing `ms`.
+ */
+export function getBangladeshMonthStartMs(ms: number = Date.now()): number {
+  const shifted = new Date(ms + DHAKA_OFFSET_MS);
+  return (
+    Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), 1, 0, 0, 0, 0) -
+    DHAKA_OFFSET_MS
+  );
+}
+
+/**
  * Formats an epoch ms into YYYY-MM-DDTHH:mm for <input type="datetime-local">
  * representing Bangladesh local time (UTC+6).
  */

@@ -1,4 +1,5 @@
 import {
+  BN_OPTION_LABELS,
   ensureAppFontsLoaded,
   formatDhakaDate,
   formatScoreBn,
@@ -8,12 +9,15 @@ import {
 } from './bangladesh';
 import { sanitizePublicDisplayName } from './gamification';
 import { formatDuration } from './parser';
-import type { ActiveSession } from '../types';
+import { drawProggachorchaSeal } from './printAssets';
+import type { ActiveSession, Question } from '../types';
 
 export interface ExamResultCardOptions {
   session: ActiveSession;
   learnerName: string;
   challengeTitle?: string;
+  setCode?: string;
+  subtitle?: string;
 }
 
 export interface RenderedExamResultCard {
@@ -94,6 +98,8 @@ export async function renderExamResultCardBlob({
   session,
   learnerName,
   challengeTitle,
+  setCode,
+  subtitle,
 }: ExamResultCardOptions): Promise<Blob> {
   await ensureAppFontsLoaded(true);
 
@@ -211,23 +217,30 @@ export async function renderExamResultCardBlob({
   ctx.font = '700 44px "Noto Serif Bengali", "Hind Siliguri", "Noto Sans Bengali", sans-serif';
   ctx.fillText(fitText(ctx, safeName, contentW - 210), padX + 34, headerY + 104);
 
-  const modeLabel = challengeTitle
-    ? `প্রজ্ঞাচর্চা · ${challengeTitle}`
-    : session.exam
-      ? 'বিসিএস প্রিলিমিনারি মডেল টেস্ট'
-      : 'অধ্যায়ভিত্তিক অনুশীলন সেশন';
+  const modeLabel = subtitle
+    ? subtitle
+    : challengeTitle
+      ? `প্রজ্ঞাচর্চা · ${challengeTitle}`
+      : setCode
+        ? `BCS OMR প্রিলিমিনারি পরীক্ষা · সেট ${setCode}`
+        : session.exam
+          ? 'বিসিএস প্রিলিমিনারি মডেল টেস্ট'
+          : 'অধ্যায়ভিত্তিক অনুশীলন সেশন';
   ctx.fillStyle = 'rgba(247, 232, 187, 0.94)';
   ctx.font = '600 21px "Hind Siliguri", "Noto Sans Bengali", sans-serif';
   ctx.fillText(fitText(ctx, modeLabel, contentW - 210), padX + 34, headerY + 152);
 
   ctx.fillStyle = 'rgba(255,255,255,0.78)';
   ctx.font = '500 16px "Hind Siliguri", "Noto Sans Bengali", sans-serif';
-  const metaText = `${formatDhakaDate(Date.now())}${
+  const metaParts = [formatDhakaDate(Date.now())];
+  if (setCode) metaParts.push(`সেট কোড: ${setCode}`);
+  metaParts.push(
     session.exam && session.neg > 0
-      ? `  •  প্রতি ভুলে ${toBanglaDigits(session.neg)} নেগেটিভ`
-      : '  •  কোনো নেগেটিভ মার্ক নেই'
-  }`;
-  ctx.fillText(metaText, padX + 34, headerY + 188);
+      ? `প্রতি ভুলে ${toBanglaDigits(session.neg)} নেগেটিভ`
+      : 'কোনো নেগেটিভ মার্ক নেই',
+  );
+  const metaText = metaParts.join('  •  ');
+  ctx.fillText(fitText(ctx, metaText, contentW - 210), padX + 34, headerY + 188);
 
   // 4. Hero Score Showcase Card with Accuracy Gauge
   const heroY = headerY + headerH + 26;
@@ -393,9 +406,9 @@ export async function renderExamResultCardBlob({
   ctx.textAlign = 'left';
 
   // 6. Subject Breakdown Card (Fills Remaining Square Space Gracefully up to Footer)
-  const subY = kpiY + kpiH + 24;
-  const footerTop = H - 84;
-  const subH = footerTop - subY - 22;
+  const subY = kpiY + kpiH + 22;
+  const footerTop = H - 126;
+  const subH = footerTop - subY - 18;
 
   ctx.fillStyle = '#ffffff';
   drawRoundedRect(ctx, padX, subY, contentW, subH, 24);
@@ -482,7 +495,7 @@ export async function renderExamResultCardBlob({
     ctx.textAlign = 'left';
   }
 
-  // 7. Clean Editorial Footer Band
+  // 7. Clean Editorial Footer Band with Official Seal & Credit
   ctx.strokeStyle = '#dfd4ba';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -490,14 +503,37 @@ export async function renderExamResultCardBlob({
   ctx.lineTo(W - padX, footerTop);
   ctx.stroke();
 
+  // Left: Brand & Public URL Credit
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#064e3b';
-  ctx.font = '700 18px "Noto Serif Bengali", "Hind Siliguri", sans-serif';
-  ctx.fillText('প্রজ্ঞাচর্চা · বিসিএস ও প্রিলিমিনারি প্রস্তুতি', padX, footerTop + 28);
+  ctx.font = '700 19px "Noto Serif Bengali", "Hind Siliguri", sans-serif';
+  ctx.fillText('প্রজ্ঞাচর্চা · বিসিএস ও প্রিলিমিনারি প্রস্তুতি', padX, footerTop + 30);
 
-  ctx.textAlign = 'right';
   ctx.fillStyle = '#6b7280';
-  ctx.font = '600 15px "IBM Plex Mono", "Plus Jakarta Sans", monospace';
-  ctx.fillText(PUBLIC_SITE_URL.replace(/^https?:\/\//, '').replace(/\/$/, ''), W - padX, footerTop + 28);
+  ctx.font = '600 14px "IBM Plex Mono", "Plus Jakarta Sans", monospace';
+  ctx.fillText(PUBLIC_SITE_URL.replace(/^https?:\/\//, '').replace(/\/$/, ''), padX, footerTop + 56);
+
+  // Center-Right: Official Seal
+  drawProggachorchaSeal(ctx, W - padX - 285, footerTop + 42, 34, '#064e3b');
+
+  // Far Right: Signature & Credit ("Nafi")
+  const sigX = W - padX - 110;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '400 44px "Great Vibes", "Brush Script MT", cursive';
+  ctx.fillText('Nafi', sigX, footerTop + 26);
+
+  ctx.strokeStyle = '#cfa242';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(sigX - 96, footerTop + 44);
+  ctx.lineTo(sigX + 96, footerTop + 44);
+  ctx.stroke();
+
+  ctx.fillStyle = '#064e3b';
+  ctx.font = '700 13.5px "Noto Sans Bengali", "Hind Siliguri", sans-serif';
+  ctx.fillText('প্রধান সমন্বয়ক · প্রজ্ঞাচর্চা', sigX, footerTop + 62);
   ctx.textAlign = 'left';
 
   return new Promise<Blob>((resolve, reject) => {
@@ -562,4 +598,335 @@ export async function shareOrDownloadExamResultCard(
   const { blob, filename, previewUrl } = await renderExamResultCardAsset(options);
   URL.revokeObjectURL(previewUrl);
   return shareExamResultCardBlob(blob, filename, options.session);
+}
+
+export interface OmrPracticeSheetOptions {
+  questions: Question[];
+  picks: number[];
+  candidateName: string;
+  setCode: string;
+  negMark: number;
+  elapsedSecs: number;
+  score: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+}
+
+export async function renderOmrPracticeSheetAsset(
+  opts: OmrPracticeSheetOptions,
+): Promise<RenderedExamResultCard> {
+  await ensureAppFontsLoaded(true);
+
+  const safeName = sanitizePublicDisplayName(opts.candidateName, 'পরীক্ষার্থী');
+  const totalQ = opts.questions.length;
+  const numCols = totalQ <= 30 ? 2 : totalQ <= 60 ? 3 : 4;
+  const perCol = Math.max(1, Math.ceil(totalQ / numCols));
+
+  const W = 1654;
+  const rowH = numCols === 4 ? 26 : numCols === 3 ? 44 : 56;
+  const gridH = perCol * rowH + 20;
+  const H = Math.max(1850, 740 + gridH + 340);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('OMR ক্যানভাস তৈরি করা যায়নি।');
+
+  const M = '#b91c4c';
+  const M_TINT = 'rgba(185, 28, 76, 0.055)';
+  const PEN = '#111827';
+  const GREEN = '#16a34a';
+  const RED = '#dc2626';
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  // Side timing tracks
+  ctx.fillStyle = '#18181b';
+  for (let ty = 64; ty <= H - 72; ty += 56) {
+    ctx.fillRect(32, ty, 24, 11);
+    ctx.fillRect(W - 56, ty, 24, 11);
+  }
+
+  // Outer crimson double frame
+  const frameX = 74;
+  const frameY = 34;
+  const frameW = W - frameX * 2;
+  const frameH = H - frameY * 2;
+  ctx.strokeStyle = M;
+  ctx.lineWidth = 2.6;
+  ctx.strokeRect(frameX, frameY, frameW, frameH);
+  ctx.strokeStyle = 'rgba(185, 28, 76, 0.25)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(frameX + 6, frameY + 6, frameW - 12, frameH - 12);
+
+  const innerX = 104;
+  const innerW = W - innerX * 2;
+
+  // Header
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = M;
+  ctx.font = '800 54px "Noto Sans Bengali", sans-serif';
+  ctx.fillText('প্রজ্ঞাচর্চা', W / 2, 112);
+
+  ctx.fillStyle = '#475569';
+  ctx.font = '700 24px "Noto Sans Bengali", "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('BCS প্রিলিমিনারি · স্ক্যানকৃত OMR উত্তরপত্র', W / 2, 154);
+
+  ctx.strokeStyle = M;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(innerX, 178);
+  ctx.lineTo(innerX + innerW, 178);
+  ctx.stroke();
+
+  // Top metadata boxes (Left: Candidate Details, Right: Set Code + Score)
+  const topY = 202;
+  const metaH = 190;
+  const rightBoxW = 370;
+  const leftBoxW = innerW - rightBoxW - 24;
+
+  ctx.fillStyle = M_TINT;
+  ctx.fillRect(innerX, topY, leftBoxW, metaH);
+  ctx.strokeStyle = M;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(innerX, topY, leftBoxW, metaH);
+
+  const infoRows: Array<[string, string]> = [
+    ['পরীক্ষার্থীর নাম:', safeName],
+    ['পরীক্ষার ধরন:', `BCS OMR প্র্যাকটিস (${toBanglaDigits(totalQ)}টি প্রশ্ন)`],
+    ['তারিখ:', `${formatDhakaDate(Date.now())}   |   সময়: ${formatDuration(opts.elapsedSecs)}`],
+    [
+      'নম্বর বিন্যাস:',
+      `প্রতি প্রশ্ন +১  |  নেগেটিভ -${formatScoreBn(opts.negMark)}  |  সেট কোড: ${opts.setCode}`,
+    ],
+  ];
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  infoRows.forEach(([label, val], idx) => {
+    const ry = topY + 32 + idx * 42;
+    ctx.fillStyle = M;
+    ctx.font = '700 21px "Noto Sans Bengali", sans-serif';
+    ctx.fillText(label, innerX + 22, ry);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 21px "Noto Sans Bengali", "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(fitText(ctx, val, leftBoxW - 220), innerX + 200, ry);
+  });
+
+  // Right Box: Set Code + Score Snapshot
+  const rx = innerX + leftBoxW + 24;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(rx, topY, rightBoxW, metaH);
+  ctx.strokeStyle = M;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(rx, topY, rightBoxW, metaH);
+
+  ctx.fillStyle = M;
+  ctx.fillRect(rx, topY, rightBoxW, 42);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.font = '700 20px "Noto Sans Bengali", sans-serif';
+  ctx.fillText(`সেট কোড: ${opts.setCode} · মূল্যায়ন`, rx + rightBoxW / 2, topY + 22);
+
+  ctx.fillStyle = '#064e3b';
+  ctx.font = '800 44px "Plus Jakarta Sans", "Noto Sans Bengali", sans-serif';
+  ctx.fillText(
+    `${formatScoreBn(opts.score)} / ${toBanglaDigits(totalQ)}`,
+    rx + rightBoxW / 2,
+    topY + 102,
+  );
+  ctx.fillStyle = '#475569';
+  ctx.font = '600 19px "Noto Sans Bengali", sans-serif';
+  ctx.fillText(
+    `সঠিক ${toBanglaDigits(opts.correct)}  ·  ভুল ${toBanglaDigits(opts.wrong)}  ·  বাদ ${toBanglaDigits(opts.skipped)}`,
+    rx + rightBoxW / 2,
+    topY + 156,
+  );
+
+  // Answer Grid Banner
+  const gridBannerY = topY + metaH + 26;
+  const bannerH = 46;
+  ctx.fillStyle = M;
+  ctx.fillRect(innerX, gridBannerY, innerW, bannerH);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.font = '700 22px "Noto Sans Bengali", sans-serif';
+  ctx.fillText(
+    `বহুনির্বাচনী উত্তর বৃত্ত (কালো গোল: আপনার উত্তর · সবুজ রিং: সঠিক উত্তর)`,
+    innerX + innerW / 2,
+    gridBannerY + bannerH / 2 + 1,
+  );
+
+  const gridY = gridBannerY + bannerH;
+  const colW = innerW / numCols;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(innerX, gridY, innerW, gridH);
+  for (let r = 0; r < perCol; r++) {
+    if (r % 2 === 1) {
+      ctx.fillStyle = M_TINT;
+      ctx.fillRect(innerX + 1, gridY + 10 + r * rowH, innerW - 2, rowH);
+    }
+  }
+  ctx.strokeStyle = M;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(innerX, gridY, innerW, gridH);
+
+  ctx.strokeStyle = 'rgba(185, 28, 76, 0.45)';
+  ctx.lineWidth = 1.5;
+  for (let c = 1; c < numCols; c++) {
+    const lx = innerX + c * colW;
+    ctx.beginPath();
+    ctx.moveTo(lx, gridY);
+    ctx.lineTo(lx, gridY + gridH);
+    ctx.stroke();
+  }
+
+  const bubbleR = numCols === 4 ? 10 : numCols === 3 ? 16 : 21;
+  const numOffsetX = numCols === 4 ? 46 : numCols === 3 ? 62 : 84;
+  const bubbleStartOff = numCols === 4 ? 86 : numCols === 3 ? 116 : 168;
+  const bubbleStep = numCols === 4 ? 54 : numCols === 3 ? 78 : 118;
+  const numFont = numCols === 4 ? 15 : numCols === 3 ? 20 : 22;
+  const optFont = numCols === 4 ? 12 : numCols === 3 ? 16 : 19;
+
+  for (let col = 0; col < numCols; col++) {
+    const cx0 = innerX + col * colW;
+    for (let r = 0; r < perCol; r++) {
+      const idx = col * perCol + r;
+      if (idx >= totalQ) break;
+      const q = opts.questions[idx];
+      const picked = opts.picks[idx] ?? -1;
+      const midY = gridY + 10 + r * rowH + rowH / 2;
+
+      ctx.fillStyle = M;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${numFont}px "Noto Sans Bengali", sans-serif`;
+      ctx.fillText(`${toBanglaDigits(idx + 1)}.`, cx0 + numOffsetX, midY + 1);
+
+      for (let o = 0; o < 4; o++) {
+        const bx = cx0 + bubbleStartOff + o * bubbleStep;
+        const isPicked = picked === o;
+        const isCorrect = q.ans === o;
+
+        if (isCorrect) {
+          ctx.beginPath();
+          ctx.arc(bx, midY, bubbleR + (numCols === 4 ? 3 : 5), 0, Math.PI * 2);
+          ctx.strokeStyle = GREEN;
+          ctx.lineWidth = numCols === 4 ? 3.2 : 4.8;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(bx, midY, bubbleR, 0, Math.PI * 2);
+        if (isPicked) {
+          ctx.fillStyle = PEN;
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+        } else {
+          ctx.strokeStyle = M;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = M;
+        }
+
+        ctx.textAlign = 'center';
+        ctx.font = `700 ${optFont}px "Noto Sans Bengali", sans-serif`;
+        ctx.fillText(BN_OPTION_LABELS[o], bx, midY + 1);
+      }
+
+      if (picked >= 0) {
+        const markX = cx0 + colW - (numCols === 4 ? 24 : numCols === 3 ? 36 : 58);
+        const s = numCols === 4 ? 6 : 9;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = numCols === 4 ? 2.8 : 4.2;
+        if (picked === q.ans) {
+          ctx.strokeStyle = GREEN;
+          ctx.beginPath();
+          ctx.moveTo(markX - s, midY);
+          ctx.lineTo(markX - s * 0.2, midY + s * 0.8);
+          ctx.lineTo(markX + s, midY - s * 0.8);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = RED;
+          ctx.beginPath();
+          ctx.moveTo(markX - s * 0.75, midY - s * 0.75);
+          ctx.lineTo(markX + s * 0.75, midY + s * 0.75);
+          ctx.moveTo(markX + s * 0.75, midY - s * 0.75);
+          ctx.lineTo(markX - s * 0.75, midY + s * 0.75);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  // Bottom Seal, Verification Note & Coordinator Signature ("Nafi")
+  const footMidY = gridY + gridH + 165;
+
+  ctx.fillStyle = M_TINT;
+  ctx.fillRect(innerX, footMidY - 68, 500, 136);
+  ctx.strokeStyle = M;
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(innerX, footMidY - 68, 500, 136);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = M;
+  ctx.font = '700 22px "Noto Sans Bengali", sans-serif';
+  ctx.fillText('ডিজিটাল অনুশীলন প্রত্যয়ন', innerX + 22, footMidY - 26);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '600 19px "Noto Sans Bengali", "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(
+    `স্কোর: ${formatScoreBn(opts.score)}/${toBanglaDigits(totalQ)}  ·  সেট: ${opts.setCode}`,
+    innerX + 22,
+    footMidY + 12,
+  );
+  ctx.fillStyle = '#334155';
+  ctx.font = '500 18px "Noto Sans Bengali", sans-serif';
+  ctx.fillText('প্রজ্ঞাচর্চা · প্রিলিমিনারি OMR প্র্যাকটিস সিস্টেম', innerX + 22, footMidY + 46);
+
+  drawProggachorchaSeal(ctx, W / 2, footMidY, 76, '#065f46');
+
+  const sigCenterX = innerX + innerW - 210;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '400 88px "Great Vibes", "Brush Script MT", cursive';
+  ctx.fillText('Nafi', sigCenterX, footMidY - 6);
+
+  ctx.strokeStyle = M;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(sigCenterX - 180, footMidY + 14);
+  ctx.lineTo(sigCenterX + 180, footMidY + 14);
+  ctx.stroke();
+
+  ctx.fillStyle = M;
+  ctx.font = '700 21px "Noto Sans Bengali", sans-serif';
+  ctx.fillText('প্রধান সমন্বয়ক, প্রজ্ঞাচর্চা', sigCenterX, footMidY + 45);
+  ctx.fillStyle = '#475569';
+  ctx.font = '500 17px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(
+    PUBLIC_SITE_URL.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    sigCenterX,
+    footMidY + 72,
+  );
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => {
+        if (b) resolve(b);
+        else reject(new Error('OMR শিট তৈরি করা যায়নি।'));
+      },
+      'image/png',
+      1,
+    );
+  });
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename = `Proggachorcha-OMR-Set-${opts.setCode}-${stamp}.png`;
+  const previewUrl = URL.createObjectURL(blob);
+  return { blob, previewUrl, filename };
 }

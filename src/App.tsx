@@ -81,6 +81,7 @@ import {
   saveAdminConfig,
   saveArchivedStats,
   saveCloudSession,
+  saveUserRewardsState,
   searchFeedbackByTicketIdAdmin,
   sendPasswordReset,
   sendTicketReply,
@@ -93,6 +94,7 @@ import {
   subscribeAdminFeedback,
   testConnection,
   updateFeedbackStatusAdmin,
+  updateUserAvatarUrl,
   updateUserDisplayName,
   upsertLeaderboardEntry,
   upsertUserProfile,
@@ -139,6 +141,8 @@ import { CertificateVerifyView } from './components/CertificateVerifyView';
 import { SmartSearchModal } from './components/SmartSearchModal';
 import { FocusPomodoroBar } from './components/FocusPomodoroBar';
 import { PersonalRevisionBookletModal } from './components/PersonalRevisionBookletModal';
+import { StudyArenaModal, type ArenaMode } from './components/StudyArenaModal';
+import { OmrExamModal } from './components/OmrExamModal';
 import {
   autoPublishDueContestsIfAdmin,
   fetchApprovedSubmissions,
@@ -150,6 +154,23 @@ import { ResetPasswordModal } from './components/ResetPasswordModal';
 import { MistakeNotebookModal } from './components/MistakeNotebookModal';
 import { ChallengeModal } from './components/ChallengeModal';
 import { LiveScorecardModal } from './components/LiveScorecardModal';
+import { SquadQuizModal } from './components/SquadQuizModal';
+import {
+  armRootGuard,
+  exitAppFromCurrentDepth,
+  initRootBackManager,
+  pauseGuardRearmForExitWindow,
+  pushTabHistoryStep,
+  replaceUrlPreservingState,
+  useBackHandler,
+} from './lib/backNavigation';
+import {
+  getDefaultRewardsState,
+  loadLocalRewardsState,
+  saveLocalRewardsState,
+  type UserRewardsState,
+} from './lib/xpShop';
+import { normalizeSquadCode } from './lib/squadQuizApi';
 import {
   fetchChallengeRoom,
   joinChallengeRoom,
@@ -334,6 +355,9 @@ export default function App() {
   const [userUsername, setUserUsername] = useState<string>('');
   const userUsernameRef = useRef(userUsername);
   userUsernameRef.current = userUsername;
+  const [userAvatarUrl, setUserAvatarUrl] = useState<string>('');
+  const userAvatarUrlRef = useRef(userAvatarUrl);
+  userAvatarUrlRef.current = userAvatarUrl;
   const [appPasswordDismissed, setAppPasswordDismissed] = useState(false);
   const [autoOpenPasswordForm, setAutoOpenPasswordForm] = useState(false);
   const [, setAuthVersion] = useState(0);
@@ -365,6 +389,29 @@ export default function App() {
   const [dailyQuestionGoal, setDailyQuestionGoal] = useState<number>(() => loadDailyQuestionGoal());
   const [todayQuestionCount, setTodayQuestionCount] = useState<number>(() => loadTodayQuestionCount());
   const [mistakeModalOpen, setMistakeModalOpen] = useState(false);
+  const [omrOpen, setOmrOpen] = useState(false);
+  const [initialSquadCode, setInitialSquadCode] = useState<string | null>(() => {
+    try {
+      const raw = new URL(window.location.href).searchParams.get('squad');
+      const clean = raw ? normalizeSquadCode(raw) : '';
+      return clean.length === 4 ? clean : null;
+    } catch {
+      return null;
+    }
+  });
+  const [squadOpen, setSquadOpen] = useState(() => {
+    try {
+      const raw = new URL(window.location.href).searchParams.get('squad');
+      return Boolean(raw && normalizeSquadCode(raw).length === 4);
+    } catch {
+      return false;
+    }
+  });
+  const [userRewards, setUserRewards] = useState<UserRewardsState>(() =>
+    loadLocalRewardsState(null),
+  );
+  const userRewardsRef = useRef<UserRewardsState>(userRewards);
+  userRewardsRef.current = userRewards;
   const [challengeModalOpen, setChallengeModalOpen] = useState(false);
   const [challengeTargetOpponent, setChallengeTargetOpponent] = useState<{
     uid: string;
@@ -419,6 +466,12 @@ export default function App() {
     }
   });
   const isAdmin = isOwnerAdmin(user);
+  const isAdminRef = useRef(isAdmin);
+  isAdminRef.current = isAdmin;
+  const tabRef = useRef<TabId>(tab);
+  tabRef.current = tab;
+  const tabHistoryRef = useRef<TabId[]>([]);
+  const lastRootBackAtRef = useRef<number>(0);
   const userRef = useRef<User | null>(null);
   userRef.current = user;
 
@@ -438,6 +491,8 @@ export default function App() {
   const flushingRef = useRef<Promise<boolean> | null>(null);
 
   const [libCat, setLibCat] = useState('');
+  const libCatRef = useRef(libCat);
+  libCatRef.current = libCat;
   const [libQ, setLibQ] = useState('');
 
   const [setup, setSetup] = useState<ExamSetup>({
@@ -504,6 +559,12 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [pomodoroOpen, setPomodoroOpen] = useState(false);
   const [revisionBookletOpen, setRevisionBookletOpen] = useState(false);
+  const [arenaOpen, setArenaOpen] = useState(false);
+  const [arenaMode, setArenaMode] = useState<ArenaMode>('spin');
+  const openArena = useCallback((mode: ArenaMode = 'spin') => {
+    setArenaMode(mode);
+    setArenaOpen(true);
+  }, []);
   const [focusMode, setFocusMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('prg_focus_mode_v1') === '1';
@@ -693,13 +754,37 @@ export default function App() {
             correctTotal: computed.correctTotal,
             weeklyXp: computed.weeklyXp,
             weeklyKey: computed.weeklyKey,
+            monthlyXp: computed.monthlyXp,
+            monthlyKey: computed.monthlyKey,
           },
           overrideName,
           overrideUsername ?? (userUsernameRef.current || undefined),
+          userAvatarUrlRef.current || undefined,
+          {
+            equippedFrame: userRewardsRef.current.equippedFrame,
+            equippedTitle: userRewardsRef.current.equippedTitle,
+          },
         );
         await refreshLeaderboard();
       } catch {
         // Non-fatal; leaderboard sync will retry on next session
+      }
+    },
+    [refreshLeaderboard],
+  );
+
+  const handleUpdateRewardsState = useCallback(
+    async (nextState: UserRewardsState) => {
+      const active = userRef.current;
+      setUserRewards(nextState);
+      userRewardsRef.current = nextState;
+      saveLocalRewardsState(nextState, active?.uid ?? null);
+      if (active) {
+        const saved = await saveUserRewardsState(active, nextState);
+        setUserRewards(saved);
+        userRewardsRef.current = saved;
+        saveLocalRewardsState(saved, active.uid);
+        void refreshLeaderboard();
       }
     },
     [refreshLeaderboard],
@@ -1029,6 +1114,11 @@ export default function App() {
       if (!nextUser) {
         clearSheetsAccessToken();
         setUserUsername('');
+        setUserAvatarUrl('');
+        userAvatarUrlRef.current = '';
+        const guestRewards = loadLocalRewardsState(null);
+        setUserRewards(guestRewards);
+        userRewardsRef.current = guestRewards;
         setAppPasswordDismissed(false);
         setAutoOpenPasswordForm(false);
         setSheetsMeta(null);
@@ -1078,6 +1168,13 @@ export default function App() {
         if (userRef.current?.uid === nextUser.uid) {
           setUserUsername(resolvedUsername);
           userUsernameRef.current = resolvedUsername;
+          const loadedAvatar = privateData?.avatarUrl || '';
+          setUserAvatarUrl(loadedAvatar);
+          userAvatarUrlRef.current = loadedAvatar;
+          const loadedRewards = privateData?.rewards || getDefaultRewardsState();
+          setUserRewards(loadedRewards);
+          userRewardsRef.current = loadedRewards;
+          saveLocalRewardsState(loadedRewards, nextUser.uid);
           setCloudArchivedStats(loadedArchived);
           cloudArchivedStatsRef.current = loadedArchived;
           setCloudHistory(sessions);
@@ -1354,11 +1451,7 @@ export default function App() {
   // Clear #admin URL hash if accessed by anyone who is not the verified owner
   useEffect(() => {
     if (authReady && !isAdmin && window.location.hash === '#admin') {
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname + window.location.search,
-      );
+      replaceUrlPreservingState(window.location.pathname + window.location.search);
       setTab((prev) => (prev === 'up' ? 'lib' : prev));
     }
   }, [authReady, isAdmin]);
@@ -1669,11 +1762,7 @@ export default function App() {
       setAdminFeedback([]);
       setTab('lib');
       if (window.location.hash === '#admin') {
-        window.history.replaceState(
-          null,
-          '',
-          window.location.pathname + window.location.search,
-        );
+        replaceUrlPreservingState(window.location.pathname + window.location.search);
       }
       showToast('লগআউট হয়েছে');
     } catch {
@@ -2024,6 +2113,108 @@ export default function App() {
     [persistDB, showToast, syncUserLeaderboard],
   );
 
+  const handleRecordOmrResult = useCallback(
+    ({
+      qs,
+      picks,
+      neg,
+      secs,
+    }: {
+      qs: Question[];
+      picks: number[];
+      neg: number;
+      secs: number;
+    }) => {
+      if (!qs.length) return;
+      let c = 0;
+      let w = 0;
+      let s = 0;
+      const cm: Record<string, [number, number]> = {};
+      const wrongIds: string[] = [];
+      const correctIds: string[] = [];
+
+      qs.forEach((q, idx) => {
+        const p = picks[idx] ?? -1;
+        cm[q.cat] = cm[q.cat] || [0, 0];
+        cm[q.cat][1]++;
+        if (p < 0) {
+          s++;
+        } else if (p === q.ans) {
+          c++;
+          cm[q.cat][0]++;
+          correctIds.push(q.id);
+        } else {
+          w++;
+          wrongIds.push(q.id);
+        }
+      });
+
+      const prevMistakeSet = new Set(mistakeIdsRef.current);
+      if (wrongIds.length > 0 || correctIds.some((id) => prevMistakeSet.has(id))) {
+        const srsRes = applyMistakeSrsSession(
+          mistakeIdsRef.current,
+          mistakeSrsRef.current,
+          wrongIds,
+          correctIds,
+        );
+        mistakeIdsRef.current = srsRes.nextIds;
+        mistakeSrsRef.current = srsRes.nextSrs;
+        setMistakeIds(srsRes.nextIds);
+        setMistakeSrs(srsRes.nextSrs);
+      }
+
+      if (c + w > 0) {
+        setTodayQuestionCount(addTodayQuestionCount(c + w));
+      }
+
+      const score = c - w * neg;
+      const entry: HistoryEntry = {
+        d: Date.now(),
+        mode: 'exam',
+        total: qs.length,
+        c,
+        w,
+        s,
+        score,
+        neg,
+        secs,
+        cm,
+      };
+      const activeUser = userRef.current;
+      if (activeUser) {
+        setCloudHistory((prev) => {
+          const nextList = [entry, ...prev].slice(0, 100);
+          void syncUserLeaderboard(nextList, activeUser);
+          return nextList;
+        });
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          const q = enqueueOfflineSession(entry);
+          setOfflineQueueCount(q.length);
+        } else {
+          void saveCloudSession(activeUser.uid, entry)
+            .then((savedId) => {
+              setCloudHistory((prev) =>
+                prev.map((item) =>
+                  item.d === entry.d && !item.id ? { ...item, id: savedId } : item,
+                ),
+              );
+            })
+            .catch(() => {
+              const q = enqueueOfflineSession(entry);
+              setOfflineQueueCount(q.length);
+            });
+        }
+      } else {
+        persistDB((prev) => ({
+          ...prev,
+          history: [entry, ...prev.history].slice(0, 100),
+        }));
+      }
+      showToast(`OMR উত্তরপত্র মূল্যায়িত হয়েছে! স্কোর: ${formatScoreBn(score)}`);
+    },
+    [persistDB, showToast, syncUserLeaderboard],
+  );
+
   // Live exam countdown timer
   useEffect(() => {
     if (!session || !session.live || !session.exam) return;
@@ -2211,6 +2402,7 @@ export default function App() {
   // ---------- Tab Switch with Unsaved Guard ----------
   const goTab = (next: TabId) => {
     const safeNext: TabId = next === 'up' && !isAdmin ? 'lib' : next;
+    const prevTab = tabRef.current;
 
     if (session?.live && safeNext !== 'exam') {
       setConfirmState({
@@ -2219,6 +2411,12 @@ export default function App() {
         destructive: true,
         onConfirm: () => {
           setSession(null);
+          if (prevTab !== safeNext && prevTab !== 'blog' && prevTab !== 'anim' && prevTab !== 'games') {
+            if (tabHistoryRef.current[tabHistoryRef.current.length - 1] !== prevTab) {
+              tabHistoryRef.current = [...tabHistoryRef.current.slice(-24), prevTab];
+            }
+            pushTabHistoryStep(safeNext);
+          }
           setTab(safeNext);
           if (safeNext === 'rank' || safeNext === 'profile') {
             void refreshLeaderboard();
@@ -2232,10 +2430,29 @@ export default function App() {
       syncPostUrlParam(null);
     }
     setMistakeModalOpen(false);
-    setTab(safeNext);
+    if (prevTab !== safeNext) {
+      if (prevTab !== 'blog' && prevTab !== 'anim' && prevTab !== 'games') {
+        if (tabHistoryRef.current[tabHistoryRef.current.length - 1] !== prevTab) {
+          tabHistoryRef.current = [...tabHistoryRef.current.slice(-24), prevTab];
+        }
+        pushTabHistoryStep(safeNext);
+      }
+      setTab(safeNext);
+    }
     if (safeNext === 'rank' || safeNext === 'profile') {
       void refreshLeaderboard();
     }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const closeTabOverlay = () => {
+    syncPostUrlParam(null);
+    const popped = tabHistoryRef.current.pop();
+    const target: TabId =
+      popped && !(popped === 'up' && !isAdminRef.current) && popped !== 'blog' && popped !== 'anim' && popped !== 'games'
+        ? popped
+        : 'lib';
+    setTab(target);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -2990,11 +3207,128 @@ export default function App() {
       const url = new URL(window.location.href);
       url.searchParams.delete('challenge');
       url.searchParams.delete('room');
-      window.history.replaceState(null, '', url.pathname + url.search);
+      replaceUrlPreservingState(url.pathname + url.search);
     } catch {
       // ignore
     }
   }, []);
+
+  // ---------- Hardware / Browser Back Button Navigation ----------
+  useEffect(() => {
+    return initRootBackManager(() => {
+      const curTab = tabRef.current;
+      const curSession = sessionRef.current;
+
+      if (curTab === 'exam' && curSession?.live) {
+        armRootGuard();
+        setConfirmState({
+          message: 'চলমান পরীক্ষা থেকে বের হলে অগ্রগতি হারাবে। বের হবেন?',
+          confirmLabel: 'বের হবো',
+          destructive: true,
+          onConfirm: () => {
+            activeExamRoomIdRef.current = null;
+            setSession(null);
+          },
+        });
+        return;
+      }
+
+      if (curTab === 'exam' && curSession) {
+        armRootGuard();
+        activeExamRoomIdRef.current = null;
+        setSession(null);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      if (tabHistoryRef.current.length > 0) {
+        const prev = tabHistoryRef.current.pop()!;
+        const safePrev: TabId = prev === 'up' && !isAdminRef.current ? 'lib' : prev;
+        if (safePrev !== 'blog') {
+          syncPostUrlParam(null);
+        }
+        setMistakeModalOpen(false);
+        setTab(safePrev);
+        armRootGuard();
+        if (safePrev === 'rank' || safePrev === 'profile') {
+          void refreshLeaderboard();
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      if (curTab === 'lib' && libCatRef.current !== '') {
+        armRootGuard();
+        setLibCat('');
+        setLibQ('');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      if (curTab !== 'lib') {
+        syncPostUrlParam(null);
+        setMistakeModalOpen(false);
+        setTab('lib');
+        armRootGuard();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastRootBackAtRef.current < 2600) {
+        exitAppFromCurrentDepth();
+        return;
+      }
+      lastRootBackAtRef.current = now;
+      pauseGuardRearmForExitWindow(2600);
+      showToast('অ্যাপ থেকে বের হতে আবার ব্যাক বাটন চাপুন');
+    });
+  }, [refreshLeaderboard, showToast]);
+
+  useBackHandler(squadOpen, () => setSquadOpen(false), 'app-squad-room');
+  useBackHandler(omrOpen, () => setOmrOpen(false), 'app-omr-exam');
+  useBackHandler(arenaOpen, () => setArenaOpen(false), 'app-study-arena');
+  useBackHandler(searchOpen, () => setSearchOpen(false), 'app-smart-search');
+  useBackHandler(revisionBookletOpen, () => setRevisionBookletOpen(false), 'app-revision-booklet');
+  useBackHandler(syllabusOpen, () => setSyllabusOpen(false), 'app-syllabus');
+  useBackHandler(guideOpen, () => setGuideOpen(false), 'app-guide');
+  useBackHandler(feedbackOpen, () => setFeedbackOpen(false), 'app-feedback');
+  useBackHandler(
+    challengeModalOpen,
+    () => {
+      setChallengeModalOpen(false);
+      setChallengeTargetOpponent(null);
+    },
+    'app-challenge-modal',
+  );
+  useBackHandler(
+    scorecardModal.open,
+    () => setScorecardModal({ open: false, roomId: null, room: null, fromList: false }),
+    'app-scorecard-modal',
+  );
+  useBackHandler(mistakeModalOpen, () => setMistakeModalOpen(false), 'app-mistake-notebook');
+  useBackHandler(loginModalOpen, () => setLoginModalOpen(false), 'app-login');
+  useBackHandler(isAdmin && adminNotifOpen, () => setAdminNotifOpen(false), 'app-admin-notifs');
+  useBackHandler(submitQuestionOpen, () => setSubmitQuestionOpen(false), 'app-submit-question');
+  useBackHandler(Boolean(reportTarget), () => setReportTarget(null), 'app-report-mistake');
+  useBackHandler(
+    Boolean(resetOobCode),
+    () => {
+      setResetOobCode(null);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('mode');
+        url.searchParams.delete('oobCode');
+        url.searchParams.delete('apiKey');
+        url.searchParams.delete('lang');
+        replaceUrlPreservingState(url.pathname + url.search + url.hash);
+      } catch {
+        // ignore
+      }
+    },
+    'app-reset-password',
+  );
+  useBackHandler(Boolean(confirmState), () => setConfirmState(null), 'app-confirm-modal');
 
   const openScorecard = useCallback(
     (roomId: string, room?: LiveChallenge | null, fromList = false) => {
@@ -3131,7 +3465,7 @@ export default function App() {
           try {
             const url = new URL(window.location.href);
             url.searchParams.delete('verify');
-            window.history.replaceState(null, '', url.pathname + url.search);
+            replaceUrlPreservingState(url.pathname + url.search);
           } catch {
             // ignore
           }
@@ -3652,6 +3986,10 @@ export default function App() {
                 onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
                 focusMode={focusMode}
                 onToggleFocusMode={toggleFocusMode}
+                syllabusCoverage={syllabusCoverage}
+                onOpenArena={openArena}
+                onOpenOmr={() => setOmrOpen(true)}
+                onOpenSquadRoom={() => setSquadOpen(true)}
               />
             )}
 
@@ -3667,7 +4005,7 @@ export default function App() {
                   try {
                     const url = new URL(window.location.href);
                     url.searchParams.delete('contest');
-                    window.history.replaceState(null, '', url.pathname + url.search);
+                    replaceUrlPreservingState(url.pathname + url.search);
                   } catch {
                     // ignore
                   }
@@ -3681,7 +4019,7 @@ export default function App() {
             {activeTab === 'blog' && (
               <BlogModal
                 open
-                onClose={() => goTab('lib')}
+                onClose={closeTabOverlay}
                 onToast={showToast}
                 isAdmin={isAdmin}
                 currentUserId={user?.uid}
@@ -3693,7 +4031,7 @@ export default function App() {
             {activeTab === 'anim' && (
               <AnimationGalleryModal
                 open
-                onClose={() => goTab('lib')}
+                onClose={closeTabOverlay}
                 onToast={showToast}
                 isAdmin={isAdmin}
               />
@@ -3702,7 +4040,7 @@ export default function App() {
             {activeTab === 'games' && (
               <GameRoomModal
                 open
-                onClose={() => goTab('lib')}
+                onClose={closeTabOverlay}
                 onToast={showToast}
                 isAdmin={isAdmin}
               />
@@ -3777,6 +4115,8 @@ export default function App() {
                 onOpenSyllabus={() => setSyllabusOpen(true)}
                 readyCompletions={readyCompletions}
                 onStartReadyModelTest={handleStartReadyModelTest}
+                onOpenOmr={() => setOmrOpen(true)}
+                onOpenSquadRoom={() => setSquadOpen(true)}
               />
             )}
 
@@ -3847,6 +4187,7 @@ export default function App() {
                 currentUserId={user?.uid}
                 currentUserXp={userStats.xp}
                 currentUserWeeklyXp={userStats.weeklyXp}
+                currentUserMonthlyXp={userStats.monthlyXp}
                 isSignedIn={Boolean(user)}
                 onRefresh={() => void refreshLeaderboard()}
                 onOpenLogin={() => openLoginModal('login')}
@@ -3906,6 +4247,19 @@ export default function App() {
                 history={displayedHistory}
                 onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
                 bookmarkCount={bookmarkedIds.length}
+                onOpenArena={openArena}
+                avatarUrl={userAvatarUrl}
+                onUpdateAvatarUrl={async (nextUrl) => {
+                  if (!user) return;
+                  await updateUserAvatarUrl(user, nextUrl);
+                  setUserAvatarUrl(nextUrl);
+                  userAvatarUrlRef.current = nextUrl;
+                  setAvatarFailed(false);
+                  void refreshLeaderboard();
+                }}
+                rewardsState={userRewards}
+                onUpdateRewardsState={handleUpdateRewardsState}
+                onToast={showToast}
               />
             )}
 
@@ -4196,7 +4550,7 @@ export default function App() {
             url.searchParams.delete('oobCode');
             url.searchParams.delete('apiKey');
             url.searchParams.delete('lang');
-            window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+            replaceUrlPreservingState(url.pathname + url.search + url.hash);
           } catch {
             // ignore
           }
@@ -4411,6 +4765,43 @@ export default function App() {
         onOpenSyllabus={() => setSyllabusOpen(true)}
         onToggleFocusMode={toggleFocusMode}
         onTogglePomodoro={() => setPomodoroOpen((v) => !v)}
+        onOpenArena={openArena}
+        onOpenOmr={() => setOmrOpen(true)}
+        onOpenSquadRoom={() => setSquadOpen(true)}
+      />
+
+      <SquadQuizModal
+        open={squadOpen}
+        onClose={() => setSquadOpen(false)}
+        questions={allQuestions}
+        user={user}
+        username={userUsername || undefined}
+        avatarUrl={userAvatarUrl || undefined}
+        rewardsState={userRewards}
+        initialJoinCode={initialSquadCode}
+        onClearInitialCode={() => {
+          setInitialSquadCode(null);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('squad');
+            replaceUrlPreservingState(url.pathname + url.search);
+          } catch {
+            // ignore
+          }
+        }}
+        onRequireLogin={() => openLoginModal('login')}
+        onToast={showToast}
+      />
+
+      <StudyArenaModal
+        open={arenaOpen}
+        initialMode={arenaMode}
+        onClose={() => setArenaOpen(false)}
+        questions={allQuestions}
+        history={displayedHistory}
+        bookmarkedIds={bookmarkedIds}
+        mistakeIds={mistakeIds}
+        onToast={showToast}
       />
 
       <PersonalRevisionBookletModal
@@ -4422,6 +4813,21 @@ export default function App() {
         questions={allQuestions}
         bookmarkedIds={bookmarkedIds}
         mistakeIds={mistakeIds}
+        onToast={showToast}
+      />
+
+      <OmrExamModal
+        open={omrOpen}
+        onClose={() => setOmrOpen(false)}
+        questions={allQuestions}
+        candidateName={sanitizePublicDisplayName(
+          user?.displayName || userUsername || 'প্রজ্ঞাচর্চা পরীক্ষার্থী',
+        )}
+        bookmarkedIds={bookmarkedIds}
+        onToggleBookmark={(id) => {
+          setBookmarkedIds((prev) => toggleBookmarkId(prev, id));
+        }}
+        onRecordExamResult={handleRecordOmrResult}
         onToast={showToast}
       />
 

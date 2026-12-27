@@ -1,5 +1,10 @@
 import type { ArchivedStats, HistoryEntry } from '../types';
-import { getBangladeshWeekKey, getBangladeshWeekStartMs } from './bangladesh';
+import {
+  getBangladeshMonthKey,
+  getBangladeshMonthStartMs,
+  getBangladeshWeekKey,
+  getBangladeshWeekStartMs,
+} from './bangladesh';
 
 export interface DayActivity {
   key: string;
@@ -27,6 +32,8 @@ export interface UserStats {
   xp: number;
   weeklyXp: number;
   weeklyKey: string;
+  monthlyXp: number;
+  monthlyKey: string;
   level: number;
   levelTitle: string;
   levelMinXp: number;
@@ -284,9 +291,14 @@ export function computeUserStats(
   const nowMs = Date.now();
   const weeklyKey = getBangladeshWeekKey(nowMs);
   const weekStartMs = getBangladeshWeekStartMs(nowMs);
+  const monthlyKey = getBangladeshMonthKey(nowMs);
+  const monthStartMs = getBangladeshMonthStartMs(nowMs);
   let weekCorrect = 0;
   let weekSessions = 0;
   let weekExams = 0;
+  let monthCorrect = 0;
+  let monthSessions = 0;
+  let monthExams = 0;
 
   history.forEach((entry) => {
     const c = Math.max(0, Math.round(entry.c || 0));
@@ -306,6 +318,11 @@ export function computeUserStats(
       weekCorrect += c;
       weekSessions++;
       if (entry.mode === 'exam') weekExams++;
+    }
+    if (entry.d && entry.d >= monthStartMs) {
+      monthCorrect += c;
+      monthSessions++;
+      if (entry.mode === 'exam') monthExams++;
     }
 
     if (entry.d) {
@@ -337,6 +354,10 @@ export function computeUserStats(
   const weeklyXp = Math.min(
     1000000,
     weekCorrect * 10 + weekSessions * 25 + weekExams * 15,
+  );
+  const monthlyXp = Math.min(
+    1000000,
+    monthCorrect * 10 + monthSessions * 25 + monthExams * 15,
   );
 
   // Compute level & progress bar
@@ -496,6 +517,8 @@ export function computeUserStats(
     xp,
     weeklyXp,
     weeklyKey,
+    monthlyXp,
+    monthlyKey,
     level,
     levelTitle: currentStep.title,
     levelMinXp,

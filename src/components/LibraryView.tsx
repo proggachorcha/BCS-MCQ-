@@ -12,6 +12,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileCheck2,
   FileDown,
   GraduationCap,
   Printer,
@@ -34,7 +35,11 @@ import {
   Calculator,
   Film,
   Gamepad2,
+  Gift,
+  Grid2x2,
   Newspaper,
+  SpellCheck,
+  Users,
 } from 'lucide-react';
 import heroBooksCapImg from '../assets/images/hero_books_cap.png';
 import { OPTION_LETTERS } from '../lib/constants';
@@ -58,9 +63,11 @@ import {
 } from '../lib/studyTools';
 import { ContestCountdownBanner } from './ContestCountdownBanner';
 import { DailyChallengeCard } from './DailyChallengeCard';
+import { ExamCountdownCard } from './ExamCountdownCard';
 import { FlashcardModal } from './FlashcardModal';
 import { MathShortcutModal } from './MathShortcutModal';
 import { MathText } from './MathText';
+import type { ArenaMode } from './StudyArenaModal';
 import type {
   ConfirmModalState,
   Question,
@@ -125,6 +132,10 @@ interface LibraryViewProps {
   onOpenRevisionBooklet?: () => void;
   focusMode?: boolean;
   onToggleFocusMode?: () => void;
+  syllabusCoverage?: { completed: number; total: number; pct: number };
+  onOpenArena?: (mode: ArenaMode) => void;
+  onOpenOmr?: () => void;
+  onOpenSquadRoom?: () => void;
 }
 
 const PAGE_STEP = 60;
@@ -186,6 +197,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenRevisionBooklet,
   focusMode = false,
   onToggleFocusMode,
+  syllabusCoverage,
+  onOpenArena,
+  onOpenOmr,
+  onOpenSquadRoom,
 }) => {
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -706,6 +721,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <span className="hidden sm:inline">লাইভ চ্যালেঞ্জ</span>
             </span>
           </button>
+          {onOpenSquadRoom && (
+            <button
+              type="button"
+              onClick={onOpenSquadRoom}
+              className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-emerald-brand/35 bg-emerald-tint/60 px-2.5 py-2 sm:px-3.5 text-emerald-deep shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand hover:bg-emerald-tint active:scale-[0.97] cursor-pointer"
+            >
+              <Users className="h-4 w-4 shrink-0 text-emerald-brand" />
+              <span className="truncate text-[12px] font-bold leading-tight whitespace-nowrap">
+                <span className="sm:hidden">স্কোয়াড</span>
+                <span className="hidden sm:inline">স্কোয়াড রুম (৪–১০)</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setMathShortcutsOpen(true)}
@@ -749,6 +777,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </span>
             <ArrowRight className="h-4 w-4 shrink-0 text-[#f0d07a] transition-transform duration-150 group-hover:translate-x-0.5 sm:hidden" />
           </button>
+          {onOpenOmr && (
+            <button
+              type="button"
+              onClick={onOpenOmr}
+              className={`${onStartBookmarkExam ? 'col-span-3' : 'col-span-2'} sm:col-auto flex min-h-[44px] sm:min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-[#cbb988] bg-[#fbf6e6] px-3.5 py-2 text-[#1d231e] shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand active:scale-[0.98] dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2] cursor-pointer`}
+            >
+              <FileCheck2 className="h-4 w-4 shrink-0 text-emerald-brand" />
+              <span className="truncate text-[12.5px] font-bold leading-tight whitespace-nowrap">
+                OMR পরীক্ষা
+              </span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -829,6 +869,68 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         bookmarkedIds={bookmarkedIds}
         onToggleBookmark={onToggleBookmark}
       />
+
+      {/* Exam Countdown & Study Dashboard */}
+      <ExamCountdownCard
+        totalQuestions={questions.length}
+        attemptedTotal={userStats.attemptedTotal}
+        todayQuestionCount={todayQuestionCount}
+        syllabusCoverage={syllabusCoverage}
+        onOpenSyllabus={onOpenSyllabus}
+        onStartPractice={() => onQuickStart('practice')}
+      />
+
+      {/* Interactive Study Arena Launcher (6 fun mini-games & revision modes) */}
+      {onOpenArena && (
+        <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm sm:text-[15px] font-bold text-ink">
+                মজার অনুশীলন ও মিনি-গেম জোন
+              </h3>
+              <p className="text-[11.5px] text-ink-muted">
+                বোরিং না লেগেই খেলতে খেলতে বিসিএস প্রস্তুতি ঝালিয়ে নিন
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenArena('spin')}
+              className="text-xs font-bold text-emerald-brand hover:underline shrink-0 cursor-pointer"
+            >
+              সব দেখুন ›
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {(
+              [
+                { id: 'spin', label: 'ডেইলি স্পিন', sub: 'বোনাস XP', Icon: Gift, tone: 'text-warn bg-warn-bg border-warn-line' },
+                { id: 'sprint', label: 'র‍্যাপিড স্প্রিন্ট', sub: '৬০ সে. চ্যালেঞ্জ', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+                { id: 'word', label: 'শব্দ ধাঁধা', sub: 'হ্যাংম্যান/শূন্যস্থান', Icon: SpellCheck, tone: 'text-emerald-brand bg-emerald-tint/60 border-ok-line' },
+                { id: 'memory', label: 'মেমোরি ম্যাচ', sub: 'সাল ও লেখক', Icon: Grid2x2, tone: 'text-brass bg-brass-tint/50 border-brass-line' },
+                { id: 'timeline', label: 'টাইমলাইন সাজানো', sub: 'ইতিহাস ক্রম', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+                { id: 'tf', label: 'সত্য/মিথ্যা বজ্রপাত', sub: '৫ সেকেন্ডে উত্তর', Icon: Swords, tone: 'text-warn bg-warn-bg border-warn-line' },
+                { id: 'ghost', label: 'Ghost ডুয়েল', sub: 'নিজের সাথে রেস', Icon: Swords, tone: 'text-bad bg-bad-bg border-bad/25' },
+                { id: 'swipe', label: 'সোয়াইপ রিভিশন', sub: 'ডানে-বামে কার্ড', Icon: Layers, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+              ] as const
+            ).map(({ id, label, sub, Icon, tone }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onOpenArena(id)}
+                className="flex flex-col items-start gap-2 rounded-xl border border-line bg-canvas/65 p-3 text-left transition-colors hover:border-emerald-brand/60 hover:bg-emerald-tint/25 cursor-pointer"
+              >
+                <span className={`flex h-8 w-8 items-center justify-center rounded-lg border ${tone}`}>
+                  <Icon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-ink truncate">{label}</p>
+                  <p className="text-[10.5px] text-ink-soft truncate">{sub}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Sync Bar & Quick Actions */}
       <div className="surface-card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl p-4 text-sm overflow-hidden">

@@ -4,6 +4,9 @@ export interface LeaderboardEntry {
   uid: string;
   displayName: string;
   username?: string;
+  avatarUrl?: string;
+  equippedFrame?: string;
+  equippedTitle?: string;
   xp: number;
   streak: number;
   accuracy: number;
@@ -11,6 +14,8 @@ export interface LeaderboardEntry {
   correctTotal: number;
   weeklyXp?: number;
   weeklyKey?: string;
+  monthlyXp?: number;
+  monthlyKey?: string;
   updatedAtMs?: number;
 }
 

@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { toBanglaDigits } from '../lib/bangladesh';
+import { useBackHandler } from '../lib/backNavigation';
 import {
   BLOG_CATEGORIES,
   buildBlogShareUrl,
@@ -234,6 +235,18 @@ export const BlogModal: React.FC<BlogModalProps> = ({
 
   // Facebook-style Admin Composer / Editor state
   const [composerExpanded, setComposerExpanded] = useState(false);
+
+  useBackHandler(
+    Boolean(readingPost),
+    () => {
+      setReadingPost(null);
+      syncPostUrlParam(null);
+    },
+    'blog-reader',
+  );
+  useBackHandler(composerExpanded, () => setComposerExpanded(false), 'blog-composer');
+  useBackHandler(Boolean(sharePost), () => setSharePost(null), 'blog-share');
+  useBackHandler(Boolean(pendingDeleteId), () => setPendingDeleteId(null), 'blog-delete-confirm');
   const [editingPost, setEditingPost] = useState<BlogPostMeta | null>(null);
   const [composerTab, setComposerTab] = useState<'write' | 'preview'>('write');
   const [showMoreOptions, setShowMoreOptions] = useState(false);

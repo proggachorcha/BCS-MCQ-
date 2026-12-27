@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { toBanglaDigits } from '../lib/bangladesh';
+import { useBackHandler } from '../lib/backNavigation';
 import { compactAnimationHtml, getKb, getUtf8Bytes, isValidAnimationHttpsUrl } from '../lib/animationsApi';
 import {
   GAMES_PAGE_SIZE,
@@ -124,6 +125,16 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
 
   // Admin editor / preview modal state
   const [editorOpen, setEditorOpen] = useState(false);
+
+  useBackHandler(
+    Boolean(playingGame),
+    () => {
+      setPlayingGame(null);
+      setPlayingHtml('');
+    },
+    'game-player',
+  );
+  useBackHandler(editorOpen, () => setEditorOpen(false), 'game-editor');
   const [editorTab, setEditorTab] = useState<EditorTab>('form');
   const [editingGame, setEditingGame] = useState<GameMetaItem | null>(null);
   const [sourceType, setSourceType] = useState<GameSourceType>('url');
@@ -144,6 +155,7 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
   // Inline card action states
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  useBackHandler(Boolean(pendingDeleteId), () => setPendingDeleteId(null), 'game-delete-confirm');
   const [editorDeleteConfirming, setEditorDeleteConfirming] = useState(false);
   const [githubStatus, setGithubStatus] = useState<GithubGamesStatus | null>(null);
   const [githubUploadFileName, setGithubUploadFileName] = useState('');

@@ -60,6 +60,10 @@ import type {
   Question,
   TicketReply,
 } from '../types';
+import {
+  sanitizeRewardsState,
+  type UserRewardsState,
+} from './xpShop';
 
 export const OWNER_ADMIN_EMAIL = 'nafitheqa@gmail.com';
 
@@ -493,7 +497,12 @@ export async function upsertUserProfile(
 
 export async function fetchUserPrivateData(
   userId: string,
-): Promise<{ username?: string; archivedStats?: ArchivedStats } | null> {
+): Promise<{
+  username?: string;
+  archivedStats?: ArchivedStats;
+  avatarUrl?: string;
+  rewards: UserRewardsState;
+} | null> {
   const path = `users/${userId}`;
   try {
     const snap = await getDoc(doc(db, 'users', userId));
@@ -504,12 +513,106 @@ export async function fetchUserPrivateData(
       data.archivedStats && typeof data.archivedStats === 'object'
         ? sanitizeArchivedStats(data.archivedStats as Partial<ArchivedStats>)
         : undefined;
+    const avatarUrl =
+      typeof data.avatarUrl === 'string' &&
+      (data.avatarUrl === '' ||
+        (data.avatarUrl.startsWith('https://') && data.avatarUrl.length <= 1000) ||
+        ((data.avatarUrl.startsWith('data:image/webp;base64,') ||
+          data.avatarUrl.startsWith('data:image/jpeg;base64,')) &&
+          data.avatarUrl.length <= 55000))
+        ? data.avatarUrl
+        : undefined;
+    const rewards = sanitizeRewardsState({
+      spentXp: typeof data.spentXp === 'number' ? data.spentXp : 0,
+      unlockedFrames: Array.isArray(data.unlockedFrames)
+        ? (data.unlockedFrames as string[])
+        : undefined,
+      unlockedTitles: Array.isArray(data.unlockedTitles)
+        ? (data.unlockedTitles as string[])
+        : undefined,
+      equippedFrame: typeof data.equippedFrame === 'string' ? data.equippedFrame : undefined,
+      equippedTitle: typeof data.equippedTitle === 'string' ? data.equippedTitle : undefined,
+    });
     return {
       username: raw && !validateUsername(raw) ? raw : undefined,
       archivedStats,
+      avatarUrl,
+      rewards,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserRewardsState(
+  user: User,
+  nextState: UserRewardsState,
+): Promise<UserRewardsState> {
+  const clean = sanitizeRewardsState(nextState);
+  const userPath = `users/${user.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      spentXp: clean.spentXp,
+      unlockedFrames: clean.unlockedFrames,
+      unlockedTitles: clean.unlockedTitles,
+      equippedFrame: clean.equippedFrame,
+      equippedTitle: clean.equippedTitle,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+  try {
+    const lbRef = doc(db, 'leaderboard', user.uid);
+    const lbSnap = await getDoc(lbRef);
+    if (lbSnap.exists()) {
+      await updateDoc(lbRef, {
+        equippedFrame: clean.equippedFrame,
+        equippedTitle: clean.equippedTitle,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal if leaderboard doc doesn't exist yet
+  }
+  return clean;
+}
+
+export async function updateUserAvatarUrl(
+  user: User,
+  avatarUrl: string,
+): Promise<void> {
+  const safeUrl = (avatarUrl || '').trim();
+  const isValid =
+    safeUrl === '' ||
+    (safeUrl.startsWith('https://') && safeUrl.length <= 1000) ||
+    ((safeUrl.startsWith('data:image/webp;base64,') ||
+      safeUrl.startsWith('data:image/jpeg;base64,')) &&
+      safeUrl.length <= 55000);
+  if (!isValid) {
+    throw new Error('ছবির ফরম্যাট বা সাইজ সঠিক নয়।');
+  }
+  const userPath = `users/${user.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      avatarUrl: safeUrl,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+  // Best-effort sync to public leaderboard doc if it already exists
+  try {
+    const lbRef = doc(db, 'leaderboard', user.uid);
+    const lbSnap = await getDoc(lbRef);
+    if (lbSnap.exists()) {
+      await updateDoc(lbRef, {
+        avatarUrl: safeUrl,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal: leaderboard doc may not exist before first completed session
   }
 }
 
@@ -972,9 +1075,13 @@ export async function upsertLeaderboardEntry(
     correctTotal: number;
     weeklyXp?: number;
     weeklyKey?: string;
+    monthlyXp?: number;
+    monthlyKey?: string;
   },
   overrideName?: string,
   overrideUsername?: string,
+  overrideAvatarUrl?: string,
+  overrideRewards?: { equippedFrame?: string; equippedTitle?: string },
 ): Promise<void> {
   const path = `leaderboard/${user.uid}`;
   const lbRef = doc(db, 'leaderboard', user.uid);
@@ -987,17 +1094,43 @@ export async function upsertLeaderboardEntry(
     overrideUsername && !validateUsername(overrideUsername)
       ? normalizeUsername(overrideUsername)
       : '';
+  let resolvedAvatarUrl =
+    typeof overrideAvatarUrl === 'string' ? overrideAvatarUrl : undefined;
+  let resolvedFrame =
+    typeof overrideRewards?.equippedFrame === 'string' ? overrideRewards.equippedFrame : undefined;
+  let resolvedTitle =
+    typeof overrideRewards?.equippedTitle === 'string' ? overrideRewards.equippedTitle : undefined;
 
-  if (!resolvedUsername) {
+  if (
+    !resolvedUsername ||
+    resolvedAvatarUrl === undefined ||
+    resolvedFrame === undefined ||
+    resolvedTitle === undefined
+  ) {
     try {
       const existing = await getDoc(lbRef);
-      const prev = existing.exists() ? existing.data()?.username : '';
-      if (typeof prev === 'string' && !validateUsername(prev)) {
-        resolvedUsername = normalizeUsername(prev);
+      if (existing.exists()) {
+        const d = existing.data();
+        if (!resolvedUsername && typeof d?.username === 'string' && !validateUsername(d.username)) {
+          resolvedUsername = normalizeUsername(d.username);
+        }
+        if (resolvedAvatarUrl === undefined && typeof d?.avatarUrl === 'string') {
+          resolvedAvatarUrl = d.avatarUrl;
+        }
+        if (resolvedFrame === undefined && typeof d?.equippedFrame === 'string') {
+          resolvedFrame = d.equippedFrame;
+        }
+        if (resolvedTitle === undefined && typeof d?.equippedTitle === 'string') {
+          resolvedTitle = d.equippedTitle;
+        }
       }
     } catch {
       // Non-fatal
     }
+  }
+
+  if (resolvedAvatarUrl === undefined && user.photoURL && user.photoURL.startsWith('https://') && user.photoURL.length <= 1000) {
+    resolvedAvatarUrl = user.photoURL;
   }
 
   const payload: Record<string, unknown> = {
@@ -1018,8 +1151,32 @@ export async function upsertLeaderboardEntry(
     payload.weeklyXp = Math.max(0, Math.min(1000000, Math.round(stats.weeklyXp)));
     payload.weeklyKey = stats.weeklyKey;
   }
+  if (
+    typeof stats.monthlyXp === 'number' &&
+    typeof stats.monthlyKey === 'string' &&
+    /^[0-9]{4}-[0-9]{2}$/.test(stats.monthlyKey)
+  ) {
+    payload.monthlyXp = Math.max(0, Math.min(1000000, Math.round(stats.monthlyXp)));
+    payload.monthlyKey = stats.monthlyKey;
+  }
   if (resolvedUsername) {
     payload.username = resolvedUsername;
+  }
+  if (
+    typeof resolvedAvatarUrl === 'string' &&
+    (resolvedAvatarUrl === '' ||
+      (resolvedAvatarUrl.startsWith('https://') && resolvedAvatarUrl.length <= 1000) ||
+      ((resolvedAvatarUrl.startsWith('data:image/webp;base64,') ||
+        resolvedAvatarUrl.startsWith('data:image/jpeg;base64,')) &&
+        resolvedAvatarUrl.length <= 55000))
+  ) {
+    payload.avatarUrl = resolvedAvatarUrl;
+  }
+  if (typeof resolvedFrame === 'string' && resolvedFrame.length <= 40) {
+    payload.equippedFrame = resolvedFrame;
+  }
+  if (typeof resolvedTitle === 'string' && resolvedTitle.length <= 40) {
+    payload.equippedTitle = resolvedTitle;
   }
 
   try {
@@ -1043,10 +1200,21 @@ export async function fetchLeaderboard(max = 50): Promise<LeaderboardEntry[]> {
       const ts = data.updatedAt as { toMillis?: () => number } | undefined;
       const rawUsername =
         typeof data.username === 'string' ? normalizeUsername(data.username) : '';
+      const rawAvatar =
+        typeof data.avatarUrl === 'string' &&
+        ((data.avatarUrl.startsWith('https://') && data.avatarUrl.length <= 1000) ||
+          ((data.avatarUrl.startsWith('data:image/webp;base64,') ||
+            data.avatarUrl.startsWith('data:image/jpeg;base64,')) &&
+            data.avatarUrl.length <= 55000))
+          ? data.avatarUrl
+          : undefined;
       return {
         uid: String(data.uid || d.id),
         displayName: sanitizePublicDisplayName(String(data.displayName || ''), 'শিক্ষার্থী'),
         username: rawUsername && !validateUsername(rawUsername) ? rawUsername : undefined,
+        avatarUrl: rawAvatar,
+        equippedFrame: typeof data.equippedFrame === 'string' ? data.equippedFrame : undefined,
+        equippedTitle: typeof data.equippedTitle === 'string' ? data.equippedTitle : undefined,
         xp: Math.max(0, Number(data.xp) || 0),
         streak: Math.max(0, Number(data.streak) || 0),
         accuracy: Math.max(0, Math.min(100, Number(data.accuracy) || 0)),
@@ -1056,6 +1224,11 @@ export async function fetchLeaderboard(max = 50): Promise<LeaderboardEntry[]> {
         weeklyKey:
           typeof data.weeklyKey === 'string' && /^[0-9]{4}-W[0-9]{2}$/.test(data.weeklyKey)
             ? data.weeklyKey
+            : undefined,
+        monthlyXp: typeof data.monthlyXp === 'number' ? Math.max(0, data.monthlyXp) : undefined,
+        monthlyKey:
+          typeof data.monthlyKey === 'string' && /^[0-9]{4}-[0-9]{2}$/.test(data.monthlyKey)
+            ? data.monthlyKey
             : undefined,
         updatedAtMs: typeof ts?.toMillis === 'function' ? ts.toMillis() : undefined,
       };

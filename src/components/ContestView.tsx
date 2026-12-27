@@ -69,6 +69,7 @@ import { QuestionPaperModal } from './QuestionPaperModal';
 import { ContestPosterModal } from './ContestPosterModal';
 import { RegistrationFormModal } from './RegistrationFormModal';
 import { SocialShareModal, type SocialSharePayload } from './SocialShareModal';
+import { useBackHandler } from '../lib/backNavigation';
 
 interface ContestViewProps {
   user: User | null;
@@ -168,6 +169,33 @@ export const ContestView: React.FC<ContestViewProps> = ({
   // Contest Detail modal (holds all secondary contest actions inside)
   const [detailContest, setDetailContest] = useState<Contest | null>(null);
   const [activeMiniGame, setActiveMiniGame] = useState<'blitz' | 'ludo' | null>(null);
+
+  useBackHandler(mode === 'admin', () => setMode('list'), 'contest-admin');
+  useBackHandler(Boolean(detailContest), () => setDetailContest(null), 'contest-detail');
+  useBackHandler(Boolean(regTarget), () => setRegTarget(null), 'contest-register');
+  useBackHandler(Boolean(liveContest), () => setLiveContest(null), 'contest-live');
+  useBackHandler(Boolean(resultContest), () => setResultContest(null), 'contest-results');
+  useBackHandler(Boolean(omrContest), () => setOmrContest(null), 'contest-omr');
+  useBackHandler(
+    Boolean(certContest && certEntry),
+    () => {
+      setCertContest(null);
+      setCertEntry(null);
+    },
+    'contest-cert',
+  );
+  useBackHandler(
+    Boolean(paperContest),
+    () => {
+      setPaperContest(null);
+      setPaperItems([]);
+    },
+    'contest-paper',
+  );
+  useBackHandler(Boolean(posterState), () => setPosterState(null), 'contest-poster');
+  useBackHandler(Boolean(regFormState), () => setRegFormState(null), 'contest-regform');
+  useBackHandler(Boolean(shareModalPayload), () => setShareModalPayload(null), 'contest-share');
+  useBackHandler(Boolean(activeMiniGame), () => setActiveMiniGame(null), 'contest-minigame');
 
   const loadAll = async () => {
     setLoading(true);
@@ -510,7 +538,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveMiniGame('blitz')}
-            className="btn-primary !min-h-0 h-9 shrink-0 rounded-full px-4 text-xs font-bold whitespace-nowrap cursor-pointer"
+            className="btn-primary !min-h-0 h-9 shrink-0 rounded-xl px-4 text-xs font-bold whitespace-nowrap cursor-pointer"
           >
             খেলুন
             <ChevronRight className="h-3.5 w-3.5" />
@@ -537,7 +565,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
               unlockLudoAudio();
               setActiveMiniGame('ludo');
             }}
-            className="btn-brass !min-h-0 h-9 shrink-0 rounded-full px-4 text-xs font-bold whitespace-nowrap cursor-pointer"
+            className="btn-brass !min-h-0 h-9 shrink-0 rounded-xl px-4 text-xs font-bold whitespace-nowrap cursor-pointer"
           >
             খেলুন
             <ChevronRight className="h-3.5 w-3.5" />
