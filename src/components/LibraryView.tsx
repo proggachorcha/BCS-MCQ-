@@ -437,126 +437,110 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   return (
     <div className="animate-soft-enter space-y-5">
       {/* Primary Editorial Hero Banner */}
-      <section className="relative overflow-hidden rounded-[22px] sm:rounded-[28px] border border-[#d6eadc] bg-[#fafbf9] px-3.5 py-4 min-[420px]:px-4 min-[420px]:py-5 sm:px-7 sm:py-6 md:px-8 md:py-7 shadow-[0_10px_28px_-12px_rgba(5,76,47,0.14)] dark:border-[#234737] dark:bg-[#102019] dark:shadow-[0_12px_30px_-14px_rgba(0,0,0,0.45)]">
-        {/* Right-side Layered Emerald Organic Waves Backdrop */}
+      <section className="relative overflow-hidden rounded-[22px] sm:rounded-[30px] border border-[#d6ebd9] bg-[#fcfdfa] p-3.5 min-[400px]:p-4 sm:p-6 md:p-7 shadow-[0_10px_28px_-12px_rgba(5,76,47,0.12)] dark:border-[#214332] dark:bg-[#0f1f18] dark:shadow-[0_12px_30px_-14px_rgba(0,0,0,0.5)]">
+        {/* Full-bleed Layered Emerald Organic Waves Backdrop (zero vertical cutoff) */}
         <svg
           aria-hidden="true"
-          viewBox="0 0 460 320"
-          preserveAspectRatio="xMaxYMid slice"
-          className="pointer-events-none absolute inset-y-0 right-0 h-full w-[136px] min-[400px]:w-[164px] min-[460px]:w-[210px] sm:w-[320px] md:w-[385px] lg:w-[440px]"
+          viewBox="0 0 1000 360"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full select-none"
         >
           <defs>
             <linearGradient id="prgHeroMintSweep" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#bce8c6" />
-              <stop offset="55%" stopColor="#86caa1" />
-              <stop offset="100%" stopColor="#4c9d73" />
+              <stop offset="0%" stopColor="#c2ebce" />
+              <stop offset="60%" stopColor="#95d7ad" />
+              <stop offset="100%" stopColor="#6bc18e" />
             </linearGradient>
-            <linearGradient id="prgHeroSageCurve" x1="15%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#9cd7b0" />
-              <stop offset="60%" stopColor="#58ac80" />
-              <stop offset="100%" stopColor="#2c7b55" />
+            <linearGradient id="prgHeroMidWave" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#65c18a" />
+              <stop offset="60%" stopColor="#389e65" />
+              <stop offset="100%" stopColor="#1a7d49" />
             </linearGradient>
             <linearGradient id="prgHeroDeepWave" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#065836" />
-              <stop offset="65%" stopColor="#04472c" />
-              <stop offset="100%" stopColor="#08643e" />
+              <stop offset="0%" stopColor="#075936" />
+              <stop offset="60%" stopColor="#04462a" />
+              <stop offset="100%" stopColor="#06643e" />
             </linearGradient>
-            <linearGradient id="prgHeroDeepRibbon" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#a7e1b4" />
-              <stop offset="100%" stopColor="#6dc08d" />
+            <linearGradient id="prgHeroDeepestWave" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#043c24" />
+              <stop offset="100%" stopColor="#022818" />
             </linearGradient>
           </defs>
 
-          {/* Soft light mint sweeping outer arc */}
+          {/* Top-right sage curve sweeping from top border to right border */}
           <path
-            d="M172,0 L460,0 L460,320 L0,320 C75,286 122,250 185,222 C110,185 112,86 172,0 Z"
+            d="M 640,0 C 700,55 790,115 895,110 C 945,108 980,75 1000,45 L 1000,0 Z"
             fill="url(#prgHeroMintSweep)"
-            className="opacity-70 dark:opacity-30"
+            className="opacity-75 dark:opacity-25"
           />
 
-          {/* Secondary sage emerald arc */}
+          {/* Bottom-right outer soft green ribbon */}
           <path
-            d="M236,0 L460,0 L460,320 L80,320 C165,280 235,260 325,210 C395,172 420,90 410,0 Z"
-            fill="url(#prgHeroSageCurve)"
-            className="opacity-85 dark:opacity-38"
+            d="M 580,360 C 680,305 785,285 885,245 C 945,220 985,180 1000,135 L 1000,360 Z"
+            fill="url(#prgHeroMidWave)"
+            className="opacity-80 dark:opacity-35"
           />
 
-          {/* Soft pale-mint circle framing the illustration */}
-          <circle
-            cx="296"
-            cy="150"
-            r="128"
-            fill="#e9f6ee"
-            className="dark:fill-[#1b3a2d]"
-          />
-
-          {/* Bottom-left to bottom-right light mint ribbon */}
+          {/* Bottom-right deep emerald wave */}
           <path
-            d="M42,320 C138,266 232,268 312,248 C388,230 432,196 460,164 L460,320 Z"
-            fill="url(#prgHeroDeepRibbon)"
-            className="opacity-90 dark:opacity-45"
-          />
-
-          {/* Deep emerald sweeping corner wave */}
-          <path
-            d="M116,320 C196,268 278,278 348,252 C408,230 442,202 460,182 L460,320 Z"
+            d="M 675,360 C 760,318 845,302 920,265 C 965,242 988,208 1000,175 L 1000,360 Z"
             fill="url(#prgHeroDeepWave)"
             className="dark:opacity-90"
           />
 
-          {/* Subtle glossy emerald contour highlight */}
+          {/* Bottom-right corner deepest contour */}
           <path
-            d="M208,320 C268,282 325,268 382,250 C422,238 446,222 460,206 L460,320 Z"
-            fill="#0a6b43"
-            fillOpacity="0.35"
+            d="M 775,360 C 845,332 910,315 955,282 C 985,260 995,232 1000,210 L 1000,360 Z"
+            fill="url(#prgHeroDeepestWave)"
+            className="dark:opacity-95"
           />
         </svg>
 
-        <div className="relative z-10 flex items-center justify-between gap-2 min-[400px]:gap-3 sm:gap-5">
+        <div className="relative z-10 flex items-center justify-between gap-3 min-[400px]:gap-4 sm:gap-6 md:gap-8">
           {/* Left Content Column */}
-          <div className="min-w-0 flex-1 space-y-2.5 sm:space-y-3">
+          <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
             {/* Kicker with extending thin hairline */}
-            <div className="flex items-center gap-2 sm:gap-2.5">
+            <div className="flex items-center gap-1.5 sm:gap-2.5">
               <GraduationCap
-                className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#055a36] dark:text-[#6fdba8]"
+                className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5 shrink-0 text-[#055a36] dark:text-[#6fdba8]"
                 aria-hidden="true"
               />
-              <span className="truncate text-[11px] min-[400px]:text-[11.5px] sm:text-[13.5px] font-bold tracking-tight text-[#055a36] dark:text-[#9de8c5]">
+              <span className="truncate text-[11px] min-[390px]:text-[12px] sm:text-[13.5px] font-bold tracking-tight text-[#055a36] dark:text-[#9de8c5]">
                 প্রজ্ঞাচর্চা · বিসিএস ও প্রিলিমিনারি প্রস্তুতি
               </span>
               <span
                 aria-hidden="true"
-                className="hidden sm:block h-[1.5px] flex-1 max-w-[120px] rounded-full bg-[#0a633d]/22 dark:bg-[#6fdba8]/25"
+                className="hidden sm:block h-[1.5px] flex-1 max-w-[120px] rounded-full bg-[#0a633d]/20 dark:bg-[#6fdba8]/25"
               />
             </div>
 
             {/* Soft Mint Stats Capsule Bar */}
-            <div className="inline-flex max-w-full flex-wrap items-center gap-x-2 min-[400px]:gap-x-2.5 sm:gap-x-3.5 gap-y-1 rounded-full border border-[#cce9d6] bg-[#e2f5e9]/95 px-2.5 py-1 sm:px-4 sm:py-1.5 text-[10.5px] min-[400px]:text-[11.5px] sm:text-[13px] font-bold text-[#20332b] shadow-[0_2px_10px_-2px_rgba(6,92,55,0.1)] backdrop-blur-[2px] tabular-nums dark:border-[#2a5441] dark:bg-[#193629]/92 dark:text-[#e3f4ec]">
+            <div className="inline-flex max-w-full flex-wrap items-center gap-x-2 min-[400px]:gap-x-2.5 sm:gap-x-3.5 gap-y-1 rounded-full border border-[#cce9d6] bg-[#e4f6eb]/95 px-2.5 py-1 sm:px-4 sm:py-1.5 text-[10px] min-[400px]:text-[11.5px] sm:text-[13px] font-bold text-[#20332b] shadow-[0_2px_8px_-2px_rgba(6,92,55,0.08)] backdrop-blur-[2px] tabular-nums dark:border-[#2a5441] dark:bg-[#193629]/92 dark:text-[#e3f4ec]">
               <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
                 <BookOpen
-                  className="h-3 w-3 sm:h-4 sm:w-4 text-[#07663e] dark:text-[#6fdba8] shrink-0"
+                  className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#07663e] dark:text-[#6fdba8] shrink-0"
                   aria-hidden="true"
                 />
                 {toBanglaDigits(questions.length)} প্রশ্ন
               </span>
               <span
-                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/32 dark:bg-[#6fdba8]/30"
+                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/28 dark:bg-[#6fdba8]/30"
                 aria-hidden="true"
               />
               <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
                 <Layers
-                  className="h-3 w-3 sm:h-4 sm:w-4 text-[#07663e] dark:text-[#6fdba8] shrink-0"
+                  className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#07663e] dark:text-[#6fdba8] shrink-0"
                   aria-hidden="true"
                 />
                 {toBanglaDigits(catNames.length)} বিষয়
               </span>
               <span
-                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/32 dark:bg-[#6fdba8]/30"
+                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/28 dark:bg-[#6fdba8]/30"
                 aria-hidden="true"
               />
               <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
                 <Clock
-                  className="h-3 w-3 sm:h-4 sm:w-4 text-[#07663e] dark:text-[#6fdba8] shrink-0"
+                  className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#07663e] dark:text-[#6fdba8] shrink-0"
                   aria-hidden="true"
                 />
                 {toBanglaDigits(sessionCount)} সেশন
@@ -565,42 +549,50 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
             {/* Bold Emerald Headline + Two-Tone Progress Underline */}
             <div>
-              <h2 className="whitespace-nowrap text-[clamp(16px,4.55vw,34px)] font-extrabold leading-[1.18] tracking-tight text-[#045b36] dark:text-[#eefaf4]">
+              <h2 className="text-[17px] min-[360px]:text-[18.5px] min-[400px]:text-[21px] min-[480px]:text-[23px] sm:text-[27px] md:text-[31px] lg:text-[34px] font-extrabold leading-[1.2] tracking-tight text-[#045b36] dark:text-[#eefaf4]">
                 আজকের প্রস্তুতি শুরু করুন
               </h2>
               <div
                 aria-hidden="true"
-                className="mt-1.5 h-[4px] w-[82%] max-w-[240px] sm:max-w-[330px] overflow-hidden rounded-full bg-gradient-to-r from-[#0a7346]/25 via-[#0a7346]/12 to-transparent dark:from-[#49c590]/30 dark:via-[#49c590]/12"
+                className="mt-1.5 h-[3.5px] sm:h-[4px] w-[80%] max-w-[220px] sm:max-w-[320px] overflow-hidden rounded-full bg-gradient-to-r from-[#0a7346]/25 via-[#0a7346]/12 to-transparent dark:from-[#49c590]/30 dark:via-[#49c590]/12"
               >
                 <span className="block h-full w-[52%] rounded-full bg-[#077145] dark:bg-[#3cc088]" />
               </div>
-              <p className="mt-2 max-w-[235px] min-[400px]:max-w-[290px] sm:max-w-lg text-[11px] min-[400px]:text-[12px] sm:text-[15px] font-medium leading-relaxed text-[#323f3b] dark:text-[#c7d9d0]">
+              <p className="mt-2 max-w-xl text-[11px] min-[380px]:text-[12px] sm:text-[14px] md:text-[15px] font-medium leading-relaxed text-[#323f3b] dark:text-[#c7d9d0]">
                 বিষয়ভিত্তিক ব্যাখ্যাসহ অনুশীলন কিংবা সময়নিয়ন্ত্রিত মডেল টেস্ট বেছে নিন
               </p>
             </div>
           </div>
 
-          {/* Right Illustration floating cleanly inside the pale-mint wave circle */}
-          <div className="shrink-0 flex items-center justify-center self-center pr-0 min-[420px]:pr-1 sm:pr-3 md:pr-5">
+          {/* Right Illustration Column with coupled circular aura */}
+          <div className="shrink-0 flex items-center justify-center self-center pl-1 sm:pl-2">
             {!heroImgFailed ? (
-              <div className="relative h-[70px] w-[88px] min-[400px]:h-[84px] min-[400px]:w-[106px] min-[460px]:h-[104px] min-[460px]:w-[134px] sm:h-[154px] sm:w-[202px] md:h-[176px] md:w-[232px] select-none flex items-center justify-center">
-                {/* Soft elliptical ground shadow matching the reference */}
+              <div className="relative flex items-center justify-center w-[90px] min-[360px]:w-[100px] min-[400px]:w-[116px] min-[480px]:w-[136px] sm:w-[172px] md:w-[204px] lg:w-[226px] aspect-[483/327] select-none">
+                {/* Soft Circular Mint Aura Spotlight - scaled to cleanly frame books, cap, and leaves */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-[-14%] sm:inset-[-18%] rounded-full bg-gradient-to-br from-[#ebf8f0] via-[#daf2e3] to-[#c7ecd4] dark:from-[#1b3a2d]/90 dark:via-[#142e23]/90 dark:to-[#0f241c]/90 shadow-[0_4px_24px_-4px_rgba(6,90,54,0.14),inset_0_1px_4px_rgba(255,255,255,0.85)] border border-[#d2edd9]/80 dark:border-[#2a5542]"
+                />
+
+                {/* Soft ground shadow under books */}
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute bottom-[6%] left-[12%] right-[12%] h-[18%] rounded-[100%] bg-[#0e6a41]/14 blur-[2px] dark:bg-black/35"
+                  className="pointer-events-none absolute -bottom-[4%] left-[10%] right-[10%] h-[16%] rounded-[100%] bg-[#084b2e]/16 blur-[3px] dark:bg-black/40"
                 />
+
+                {/* Books & Cap Graphic */}
                 <img
                   src={heroBooksCapImg}
                   alt="বিসিএস প্রস্তুতির বই ও গ্র্যাজুয়েশন ক্যাপ"
                   referrerPolicy="no-referrer"
                   onError={() => setHeroImgFailed(true)}
-                  className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(4,62,38,0.14)] select-none"
+                  className="relative z-10 w-full h-full object-contain drop-shadow-[0_6px_14px_rgba(4,62,38,0.12)] select-none pointer-events-none"
                 />
               </div>
             ) : (
               <div
                 aria-hidden="true"
-                className="flex h-16 w-16 sm:h-28 sm:w-28 items-center justify-center rounded-full border border-[#cce9d6] bg-[#e9f6ee] text-[#055a36]"
+                className="flex h-16 w-16 sm:h-24 sm:w-24 items-center justify-center rounded-full border border-[#cce9d6] bg-[#e9f6ee] text-[#055a36] shadow-sm dark:border-[#28503d] dark:bg-[#163628] dark:text-[#6fdba8]"
               >
                 <GraduationCap className="h-8 w-8 sm:h-12 sm:w-12" />
               </div>
