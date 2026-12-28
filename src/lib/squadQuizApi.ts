@@ -465,9 +465,12 @@ export async function submitSquadAnswer(params: {
     nextStreak,
   });
 
+  const nextScore = Math.min(1000000, (Number(player.score) || 0) + pts);
+  const nextCorrect = (Number(player.correctCount) || 0) + (isCorrect ? 1 : 0);
+
   await updateDoc(doc(db, 'squadRooms', room.id, 'players', player.uid), {
-    score: Math.min(100000, player.score + pts),
-    correctCount: Math.min(20, player.correctCount + (isCorrect ? 1 : 0)),
+    score: nextScore,
+    correctCount: nextCorrect,
     streak: nextStreak,
     lastAnsweredQIdx: qIdx,
     lastPickedOpt: pickedOpt,
