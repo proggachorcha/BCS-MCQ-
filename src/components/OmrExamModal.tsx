@@ -107,6 +107,7 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
   const [flagged, setFlagged] = useState<boolean[]>([]);
   const [activeIdx, setActiveIdx] = useState<number>(0);
   const [mobilePane, setMobilePane] = useState<MobilePane>('booklet');
+  const [omrFilter, setOmrFilter] = useState<'all' | 'unanswered' | 'flagged'>('all');
   const [startMs, setStartMs] = useState<number>(0);
   const [totalSecs, setTotalSecs] = useState<number>(0);
   const [timeLeft, setTimeLeft] = useState<number>(0);
@@ -253,6 +254,7 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
     setFlagged(prepared.map(() => false));
     setActiveIdx(0);
     setMobilePane('booklet');
+    setOmrFilter('all');
     setStartMs(Date.now());
     setTotalSecs(secs);
     setTimeLeft(secs);
@@ -889,22 +891,41 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
 
             {/* Inline Confirmation Bars (never window.confirm) */}
             {confirmFinishPrompt && (
-              <div className="mx-auto mt-2.5 flex max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-brass-line bg-brass-tint/75 px-3.5 py-2 text-xs">
-                <span className="font-bold text-ink">
-                  এখনও {toBanglaDigits(examQs.length - answeredCount)}টি বৃত্ত খালি আছে। উত্তরপত্র জমা দেবেন?
-                </span>
-                <div className="flex items-center gap-2">
+              <div className="mx-auto mt-2.5 flex max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-brass-line bg-brass-tint/85 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-ink tabular-nums">
+                    ভরাট {toBanglaDigits(answeredCount)} · বাকি{' '}
+                    {toBanglaDigits(examQs.length - answeredCount)}
+                    {flaggedCount > 0 ? ` · রিভিউ ${toBanglaDigits(flaggedCount)}` : ''}
+                  </span>
+                  <span className="text-ink-muted">— উত্তরপত্র জমা দেবেন?</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstBlank = picks.findIndex((p) => p < 0);
+                      setConfirmFinishPrompt(false);
+                      if (firstBlank >= 0) {
+                        setOmrFilter('unanswered');
+                        jumpToQuestion(firstBlank, true);
+                      }
+                    }}
+                    className="rounded-lg border border-brass-line bg-surface px-3 py-1.5 font-semibold text-warn hover:bg-brass-tint cursor-pointer"
+                  >
+                    বাকি প্রশ্ন দেখুন
+                  </button>
                   <button
                     type="button"
                     onClick={() => setConfirmFinishPrompt(false)}
-                    className="rounded-lg border border-line bg-surface px-3 py-1 font-semibold text-ink cursor-pointer"
+                    className="rounded-lg border border-line bg-surface px-3 py-1.5 font-semibold text-ink cursor-pointer"
                   >
                     ফিরে যান
                   </button>
                   <button
                     type="button"
                     onClick={() => finalizeExam(true)}
-                    className="rounded-lg bg-emerald-deep px-3 py-1 font-bold text-white cursor-pointer"
+                    className="rounded-lg bg-emerald-deep px-3 py-1.5 font-bold text-white cursor-pointer"
                   >
                     হ্যাঁ, জমা দিন
                   </button>
@@ -1080,7 +1101,7 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
               }`}
             >
               {/* OMR Paper Top Block */}
-              <div className="shrink-0 border-b-2 border-dashed border-[#cbb988] dark:border-[#33483c] bg-[#f4ecd5] dark:bg-[#131b17] px-4 py-3 space-y-1.5">
+              <div className="shrink-0 border-b-2 border-dashed border-[#cbb988] dark:border-[#33483c] bg-[#f4ecd5] dark:bg-[#131b17] px-4 py-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-extrabold uppercase tracking-wide opacity-80">
                     বিসিএস প্রিলি · OMR উত্তরপত্র
@@ -1089,79 +1110,134 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
                     সেট: {setCode}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[11px] opacity-80">
+                <div className="flex items-center justify-between text-[11px] opacity-85">
                   <span className="truncate font-semibold">নাম: {candidateName}</span>
                   <span className="tabular-nums shrink-0 font-bold">
                     ভরাট: {toBanglaDigits(answeredCount)}/{toBanglaDigits(examQs.length)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[10.5px] opacity-75">
-                  <span>{lockMode ? '● একবার ভরাট করলে লক হবে' : '○ পুনরায় ট্যাপে উত্তর বদলানো যাবে'}</span>
-                  <span>নম্বর ট্যাপ করলে প্রশ্ন খুলবে</span>
+
+                {/* Live OMR Fill Progress Bar */}
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e3d7b7] dark:bg-[#233229]">
+                  <div
+                    className="h-full rounded-full bg-[#16271f] dark:bg-[#38c18c] transition-all duration-200"
+                    style={{
+                      width: `${examQs.length ? Math.round((answeredCount / examQs.length) * 100) : 0}%`,
+                    }}
+                  />
+                </div>
+
+                {/* Quick OMR Row Filters */}
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#cbb988] bg-white/60 p-0.5 dark:border-[#33483c] dark:bg-[#101814]">
+                  {(
+                    [
+                      { id: 'all', label: `সব (${toBanglaDigits(examQs.length)})` },
+                      {
+                        id: 'unanswered',
+                        label: `বাকি (${toBanglaDigits(examQs.length - answeredCount)})`,
+                      },
+                      { id: 'flagged', label: `রিভিউ (${toBanglaDigits(flaggedCount)})` },
+                    ] as const
+                  ).map((tab) => {
+                    const active = omrFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setOmrFilter(tab.id)}
+                        className={`rounded-lg py-1 text-[10.5px] font-bold transition cursor-pointer tabular-nums ${
+                          active
+                            ? 'bg-[#16271f] text-[#fbf6e6] dark:bg-[#38c18c] dark:text-[#0c1a13]'
+                            : 'text-[#453f30]/80 hover:text-[#16271f] dark:text-[#b4c4ba] dark:hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               {/* Scrollable OMR Bubbles Rows */}
               <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-1">
-                {examQs.map((q, idx) => {
-                  const picked = picks[idx];
-                  const isActive = activeIdx === idx;
-                  const isFlagged = flagged[idx];
-                  const isLocked = lockMode && picked >= 0;
-
-                  return (
-                    <div
-                      key={`${q.id}-omr-${idx}`}
-                      ref={(el) => {
-                        omrRowRefs.current[idx] = el;
-                      }}
-                      className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 transition ${
-                        isActive
-                          ? 'bg-[#e9dec0] ring-1 ring-[#16271f]/35 dark:bg-[#23332a] dark:ring-[#38c18c]/45'
-                          : 'hover:bg-[#f2e9cf] dark:hover:bg-[#1f2c25]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => jumpToQuestion(idx, true)}
-                        className="flex items-center gap-1.5 min-w-[54px] text-left cursor-pointer"
-                        title="এই প্রশ্নে যান"
-                      >
-                        <span className="text-xs font-extrabold tabular-nums">
-                          {toBanglaDigits(String(idx + 1).padStart(2, '0'))}
-                        </span>
-                        {isFlagged && (
-                          <Flag className="h-3 w-3 text-[#b87c18] fill-current shrink-0" />
-                        )}
-                        {isLocked && (
-                          <Lock className="h-2.5 w-2.5 opacity-60 shrink-0" />
-                        )}
-                      </button>
-
-                      <div className="flex items-center gap-2 sm:gap-2.5">
-                        {[0, 1, 2, 3].map((oIdx) => {
-                          const optLabel = OPTION_LETTERS[oIdx];
-                          const filled = picked === oIdx;
-                          return (
-                            <button
-                              key={oIdx}
-                              type="button"
-                              onClick={() => handleBubblePick(idx, oIdx)}
-                              aria-label={`প্রশ্ন ${idx + 1} অপশন ${optLabel}`}
-                              className={`flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] text-xs font-extrabold transition active:scale-90 cursor-pointer ${
-                                filled
-                                  ? 'border-[#16271f] bg-[#16271f] text-[#fbf6e6] shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)] ring-2 ring-[#16271f]/20 dark:border-[#38c18c] dark:bg-[#38c18c] dark:text-[#0c1a13] dark:ring-[#38c18c]/25'
-                                  : 'border-[#73694f]/65 bg-white/80 text-[#453f30] hover:border-[#16271f] dark:border-[#6c7e74] dark:bg-[#101814] dark:text-[#c2d1c8] dark:hover:border-[#38c18c]'
-                              }`}
-                            >
-                              {optLabel}
-                            </button>
-                          );
-                        })}
+                {(() => {
+                  const visibleIndices = examQs
+                    .map((_, i) => i)
+                    .filter((i) => {
+                      if (omrFilter === 'unanswered') return picks[i] < 0;
+                      if (omrFilter === 'flagged') return Boolean(flagged[i]);
+                      return true;
+                    });
+                  if (visibleIndices.length === 0) {
+                    return (
+                      <div className="py-8 text-center text-xs font-semibold opacity-75">
+                        {omrFilter === 'unanswered'
+                          ? 'সবগুলো প্রশ্নের বৃত্ত ভরাট করা হয়েছে!'
+                          : 'কোনো প্রশ্ন রিভিউ হিসেবে চিহ্নিত নেই।'}
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  }
+                  return visibleIndices.map((idx) => {
+                    const q = examQs[idx];
+                    const picked = picks[idx];
+                    const isActive = activeIdx === idx;
+                    const isFlagged = flagged[idx];
+                    const isLocked = lockMode && picked >= 0;
+
+                    return (
+                      <div
+                        key={`${q.id}-omr-${idx}`}
+                        ref={(el) => {
+                          omrRowRefs.current[idx] = el;
+                        }}
+                        className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 transition ${
+                          isActive
+                            ? 'bg-[#e9dec0] ring-1 ring-[#16271f]/35 dark:bg-[#23332a] dark:ring-[#38c18c]/45'
+                            : 'hover:bg-[#f2e9cf] dark:hover:bg-[#1f2c25]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => jumpToQuestion(idx, true)}
+                          className="flex items-center gap-1.5 min-w-[54px] text-left cursor-pointer"
+                          title="এই প্রশ্নে যান"
+                        >
+                          <span className="text-xs font-extrabold tabular-nums">
+                            {toBanglaDigits(String(idx + 1).padStart(2, '0'))}
+                          </span>
+                          {isFlagged && (
+                            <Flag className="h-3 w-3 text-[#b87c18] fill-current shrink-0" />
+                          )}
+                          {isLocked && (
+                            <Lock className="h-2.5 w-2.5 opacity-60 shrink-0" />
+                          )}
+                        </button>
+
+                        <div className="flex items-center gap-2 sm:gap-2.5">
+                          {[0, 1, 2, 3].map((oIdx) => {
+                            const optLabel = OPTION_LETTERS[oIdx];
+                            const filled = picked === oIdx;
+                            return (
+                              <button
+                                key={oIdx}
+                                type="button"
+                                onClick={() => handleBubblePick(idx, oIdx)}
+                                aria-label={`প্রশ্ন ${idx + 1} অপশন ${optLabel}`}
+                                className={`flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full border-[1.5px] text-xs font-extrabold transition active:scale-90 cursor-pointer ${
+                                  filled
+                                    ? 'border-[#16271f] bg-[#16271f] text-[#fbf6e6] shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)] ring-2 ring-[#16271f]/20 dark:border-[#38c18c] dark:bg-[#38c18c] dark:text-[#0c1a13] dark:ring-[#38c18c]/25'
+                                    : 'border-[#73694f]/65 bg-white/80 text-[#453f30] hover:border-[#16271f] dark:border-[#6c7e74] dark:bg-[#101814] dark:text-[#c2d1c8] dark:hover:border-[#38c18c]'
+                                }`}
+                              >
+                                {optLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
               </div>
 
               {/* OMR Bottom Footer */}
@@ -1239,17 +1315,56 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
               {/* Hero Score Summary */}
               <section className="hero-surface rounded-3xl p-5 sm:p-6 text-white space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-0.5 text-[11px] font-bold text-[#f0d07a]">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      অফিশিয়াল স্ক্যানকৃত ফলাফল
-                    </span>
-                    <h3 className="text-2xl sm:text-3xl font-extrabold tabular-nums">
-                      প্রাপ্ত নম্বর: {formatScoreBn(evaluation.score)} / {toBanglaDigits(examQs.length)}
-                    </h3>
-                    <p className="text-xs sm:text-[13px] text-white/80 tabular-nums">
-                      সঠিকতা {toBanglaDigits(evaluation.pct)}% · নেগেটিভ কাটা: -{formatScoreBn(evaluation.negCut)} · সময়: {formatDuration(elapsedSecs)}
-                    </p>
+                  <div className="flex items-center gap-4 min-w-0">
+                    {(() => {
+                      const pct = Math.min(100, Math.max(0, evaluation.pct));
+                      const r = 34;
+                      const circ = 2 * Math.PI * r;
+                      const offset = circ - (pct / 100) * circ;
+                      return (
+                        <div className="relative flex h-20 w-20 shrink-0 items-center justify-center">
+                          <svg viewBox="0 0 84 84" className="h-full w-full -rotate-90" aria-hidden="true">
+                            <circle
+                              cx="42"
+                              cy="42"
+                              r={r}
+                              fill="none"
+                              stroke="rgba(255,255,255,0.16)"
+                              strokeWidth="6.5"
+                            />
+                            <circle
+                              cx="42"
+                              cy="42"
+                              r={r}
+                              fill="none"
+                              stroke="#f5d27b"
+                              strokeWidth="6.5"
+                              strokeLinecap="round"
+                              strokeDasharray={circ}
+                              strokeDashoffset={offset}
+                            />
+                          </svg>
+                          <div className="absolute flex flex-col items-center leading-none">
+                            <span className="text-base font-extrabold text-[#f7dc8e] tabular-nums">
+                              {toBanglaDigits(pct)}%
+                            </span>
+                            <span className="mt-0.5 text-[9px] text-white/75">সঠিকতা</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    <div className="space-y-1 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#f0d07a]">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        অফিশিয়াল স্ক্যানকৃত ফলাফল
+                      </span>
+                      <h3 className="text-2xl sm:text-3xl font-extrabold tabular-nums">
+                        প্রাপ্ত নম্বর: {formatScoreBn(evaluation.score)} / {toBanglaDigits(examQs.length)}
+                      </h3>
+                      <p className="text-xs sm:text-[13px] text-white/80 tabular-nums">
+                        নেগেটিভ কাটা: -{formatScoreBn(evaluation.negCut)} · সময়: {formatDuration(elapsedSecs)}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2.5 sm:gap-3 shrink-0">
@@ -1532,7 +1647,7 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
       {/* Result Card / OMR Sheet Preview & Download Lightbox */}
       {downloadPreview && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="modal-sheet-backdrop z-[70] bg-black/75"
           role="dialog"
           aria-modal="true"
           onMouseDown={(e) => {
@@ -1542,7 +1657,8 @@ export const OmrExamModal: React.FC<OmrExamModalProps> = ({
             }
           }}
         >
-          <div className="flex w-full max-w-xl max-h-[92dvh] flex-col overflow-hidden rounded-3xl border border-brass-line bg-surface shadow-2xl">
+          <div className="modal-sheet-panel flex w-full max-w-xl max-h-[92dvh] flex-col overflow-hidden rounded-3xl border border-brass-line bg-surface shadow-2xl">
+            <div className="modal-sheet-handle shrink-0" />
             <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
               <div>
                 <h3 className="text-sm font-bold text-ink">

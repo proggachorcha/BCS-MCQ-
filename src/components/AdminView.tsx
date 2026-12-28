@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Award,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -20,7 +21,9 @@ import {
   Search,
   Send,
   Trash2,
+  Trophy,
   Unlink,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
@@ -231,13 +234,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
   // CSV Sync local inputs
   const [sheetUrl, setSheetUrl] = useState(sync.url);
   const [mirror, setMirror] = useState(sync.mirror);
+  const [editSheetLocked, setEditSheetLocked] = useState<boolean>(() =>
+    Boolean(editSheetUrl.trim()),
+  );
+  const userTouchedEditUrlRef = React.useRef(false);
 
   React.useEffect(() => {
     setSheetUrl(sync.url);
     setMirror(sync.mirror);
   }, [sync.url, sync.mirror]);
 
-  // Collapsible sections & feedback ticket inbox state
+  React.useEffect(() => {
+    if (!userTouchedEditUrlRef.current && editSheetUrl.trim()) {
+      setEditSheetLocked(true);
+    }
+  }, [editSheetUrl]);
+
+  // Admin top-level view tab + collapsible sections & feedback ticket inbox state
+  const [adminTab, setAdminTab] = useState<'sync' | 'inbox' | 'ai'>(() =>
+    focusTicketRequest ? 'inbox' : 'sync',
+  );
   const [openSyncBox, setOpenSyncBox] = useState(!sync.url);
   const [openImportBox, setOpenImportBox] = useState(false);
   const [openFeedbackBox, setOpenFeedbackBox] = useState(
@@ -275,6 +291,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
     [activeFeedbackItems],
   );
 
+  const openMistakeReportCount = useMemo(
+    () => mistakeReports.filter((r) => r.status === 'open').length,
+    [mistakeReports],
+  );
+  const inboxAttentionCount =
+    openMistakeReportCount + newFeedbackCount + waitingReplyCount;
+
   // Auto-open Support Inbox when incoming user tickets/replies exist (unless admin collapsed it)
   React.useEffect(() => {
     if (
@@ -294,6 +317,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     lastHandledFocusSeqRef.current = focusTicketRequest.seq;
     const targetId = focusTicketRequest.id;
     const targetTicket = feedbackItems.find((item) => item.id === targetId);
+    setAdminTab('inbox');
     setOpenFeedbackBox(true);
     if (targetTicket?.status === 'closed') {
       setTicketSearch(targetTicket.ticketId || '');
@@ -687,22 +711,102 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
       </section>
 
+      {/* Admin Sub-Navigation Tabs */}
+      <nav
+        aria-label="Admin বিভাগসমূহ"
+        className={`surface-card grid gap-1 rounded-2xl p-1 ${onOpenContestTab ? 'grid-cols-4' : 'grid-cols-3'}`}
+      >
+        <button
+          type="button"
+          onClick={() => setAdminTab('sync')}
+          aria-current={adminTab === 'sync' ? 'page' : undefined}
+          className={`flex min-h-[52px] sm:min-h-[42px] flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 sm:px-3 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+            adminTab === 'sync'
+              ? 'bg-emerald-deep text-white shadow-xs'
+              : 'text-ink-muted hover:bg-canvas/70 hover:text-ink'
+          }`}
+        >
+          <FileSpreadsheet className={`h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 ${adminTab === 'sync' ? 'text-[#f0d07a]' : ''}`} />
+          <span className="truncate max-w-full sm:hidden">সিঙ্ক</span>
+          <span className="hidden sm:inline truncate">প্রশ্ন ও সিঙ্ক</span>
+        </button>
 
+        <button
+          type="button"
+          onClick={() => setAdminTab('inbox')}
+          aria-current={adminTab === 'inbox' ? 'page' : undefined}
+          className={`relative flex min-h-[52px] sm:min-h-[42px] flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 sm:px-3 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+            adminTab === 'inbox'
+              ? 'bg-emerald-deep text-white shadow-xs'
+              : 'text-ink-muted hover:bg-canvas/70 hover:text-ink'
+          }`}
+        >
+          <Inbox className={`h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 ${adminTab === 'inbox' ? 'text-[#f0d07a]' : ''}`} />
+          <span className="truncate max-w-full sm:hidden">ইনবক্স</span>
+          <span className="hidden sm:inline truncate">ইনবক্স ও রিপোর্ট</span>
+          {inboxAttentionCount > 0 && (
+            <span
+              className={`absolute right-1 top-1 sm:static rounded-md px-1.5 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold tabular-nums ${
+                adminTab === 'inbox'
+                  ? 'bg-[#f0d07a] text-[#11221c]'
+                  : 'bg-warn-bg text-warn border border-warn-line'
+              }`}
+            >
+              {inboxAttentionCount}
+            </span>
+          )}
+        </button>
 
-      {/* Admin Member Certificate Download */}
-      <AdminMemberCertSection onToast={onToast} />
+        <button
+          type="button"
+          onClick={() => setAdminTab('ai')}
+          aria-current={adminTab === 'ai' ? 'page' : undefined}
+          className={`flex min-h-[52px] sm:min-h-[42px] flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 sm:px-3 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+            adminTab === 'ai'
+              ? 'bg-emerald-deep text-white shadow-xs'
+              : 'text-ink-muted hover:bg-canvas/70 hover:text-ink'
+          }`}
+        >
+          <Award className={`h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 ${adminTab === 'ai' ? 'text-[#f0d07a]' : ''}`} />
+          <span className="truncate max-w-full sm:hidden">AI ও প্ল্যান</span>
+          <span className="hidden sm:inline truncate">AI ও মেম্বারশিপ</span>
+        </button>
 
-      {/* AI Current Affairs Monitor & Admin Confirmation Queue */}
-      <AdminAiGkSection
-        questions={questions}
-        sheetsConnected={sheetsConnected}
-        hasEditSheet={Boolean(extractSpreadsheetId(editSheetUrl))}
-        onConnectSheets={() => onConnectSheets(editSheetUrl)}
-        onApplyQuestionUpdate={onApplyAiQuestionUpdate}
-        onApproveNewQuestions={onApproveAiQuestions}
-        onToast={onToast}
-      />
+        {onOpenContestTab && (
+          <button
+            type="button"
+            onClick={onOpenContestTab}
+            className="flex min-h-[52px] sm:min-h-[42px] flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl border border-line bg-canvas/55 px-1 sm:px-3 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center text-ink hover:border-emerald-brand/50 hover:text-emerald-brand transition-colors cursor-pointer"
+          >
+            <Trophy className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-brass" />
+            <span className="truncate max-w-full sm:hidden">কনটেস্ট</span>
+            <span className="hidden sm:inline truncate">কনটেস্ট প্যানেল</span>
+          </button>
+        )}
+      </nav>
 
+      {/* TAB: AI GK & Member Certificates */}
+      {adminTab === 'ai' && (
+        <>
+          {/* Admin Member Certificate Download */}
+          <AdminMemberCertSection onToast={onToast} />
+
+          {/* AI Current Affairs Monitor & Admin Confirmation Queue */}
+          <AdminAiGkSection
+            questions={questions}
+            sheetsConnected={sheetsConnected}
+            hasEditSheet={Boolean(extractSpreadsheetId(editSheetUrl))}
+            onConnectSheets={() => onConnectSheets(editSheetUrl)}
+            onApplyQuestionUpdate={onApplyAiQuestionUpdate}
+            onApproveNewQuestions={onApproveAiQuestions}
+            onToast={onToast}
+          />
+        </>
+      )}
+
+      {/* TAB: Inbox, Mistake Reports & Submitted Questions */}
+      {adminTab === 'inbox' && (
+        <>
       {/* Question Mistake Reports Inbox */}
       <div data-admin-section="reports">
         <AdminMistakeReportsSection
@@ -1438,7 +1542,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         )}
       </section>
+        </>
+      )}
 
+      {/* TAB: Google Sheet Sync, Single Add & Bulk Import */}
+      {adminTab === 'sync' && (
+        <>
       {/* Direct Google Sheet Connection (No Apps Script Needed) */}
       <section data-admin-section="sync" className="surface-card rounded-2xl p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1468,25 +1577,99 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
 
         <div className="space-y-2">
-          <label
-            htmlFor="admin-edit-sheet-url"
-            className="block text-xs font-semibold text-ink-muted"
-          >
-            Google Sheet-এর সাধারণ (Edit) লিংক বা Spreadsheet ID
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="admin-edit-sheet-url"
+              className="block text-xs font-semibold text-ink-muted"
+            >
+              Google Sheet-এর সাধারণ (Edit) লিংক বা Spreadsheet ID
+            </label>
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                editSheetLocked ? 'text-ink-soft' : 'text-emerald-brand'
+              }`}
+            >
+              {editSheetLocked ? (
+                <>
+                  <Lock className="h-3 w-3" />
+                  লক করা (ভুল এডিট থেকে সুরক্ষিত)
+                </>
+              ) : (
+                <>
+                  <Unlock className="h-3 w-3" />
+                  আনলক অবস্থায় (এডিট করা যাবে)
+                </>
+              )}
+            </span>
+          </div>
           <div className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              id="admin-edit-sheet-url"
-              type="text"
-              value={editSheetUrl}
-              onChange={(e) => onEditSheetUrlChange(e.target.value)}
-              placeholder="https://docs.google.com/spreadsheets/d/.../edit"
-              className="flex-1 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink focus:border-emerald-brand focus:outline-none"
-            />
+            <div
+              className={`flex flex-1 items-center gap-2 rounded-xl border px-3 transition-colors ${
+                editSheetLocked
+                  ? 'border-line bg-canvas/80'
+                  : 'border-emerald-brand bg-surface ring-2 ring-emerald-brand/15'
+              }`}
+            >
+              {editSheetLocked ? (
+                <Lock className="h-4 w-4 shrink-0 text-ink-soft" aria-hidden="true" />
+              ) : (
+                <Unlock className="h-4 w-4 shrink-0 text-emerald-brand" aria-hidden="true" />
+              )}
+              <input
+                id="admin-edit-sheet-url"
+                type="text"
+                readOnly={editSheetLocked}
+                aria-readonly={editSheetLocked}
+                value={editSheetUrl}
+                onChange={(e) => {
+                  if (editSheetLocked) return;
+                  userTouchedEditUrlRef.current = true;
+                  onEditSheetUrlChange(e.target.value);
+                }}
+                placeholder="https://docs.google.com/spreadsheets/d/.../edit"
+                className={`min-w-0 flex-1 bg-transparent py-2.5 text-sm focus:outline-none ${
+                  editSheetLocked ? 'text-ink-muted cursor-not-allowed' : 'text-ink'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  userTouchedEditUrlRef.current = true;
+                  if (editSheetLocked) {
+                    setEditSheetLocked(false);
+                    onToast('লিংক বক্স আনলক হয়েছে — পরিবর্তন শেষে লক করে নিন');
+                  } else {
+                    setEditSheetLocked(true);
+                    onToast('লিংক বক্স লক করা হয়েছে');
+                  }
+                }}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  editSheetLocked
+                    ? 'border-line bg-surface text-ink hover:bg-surface-subtle'
+                    : 'border-emerald-brand/40 bg-emerald-tint text-emerald-deep hover:bg-emerald-tint/80'
+                }`}
+                title={editSheetLocked ? 'লিংক পরিবর্তন করতে আনলক করুন' : 'সুরক্ষার জন্য লক করুন'}
+              >
+                {editSheetLocked ? (
+                  <>
+                    <Unlock className="h-3.5 w-3.5" />
+                    <span>আনলক</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>লক করুন</span>
+                  </>
+                )}
+              </button>
+            </div>
             <button
               type="button"
               disabled={sheetsConnecting || !trimmedEditUrl || isPublishedLink || !hasValidSheetId}
-              onClick={() => onConnectSheets(trimmedEditUrl)}
+              onClick={() => {
+                setEditSheetLocked(true);
+                onConnectSheets(trimmedEditUrl);
+              }}
               className="btn-google h-11 px-4 text-xs sm:text-[13px] shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {sheetsConnecting ? (
@@ -1972,6 +2155,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         )}
       </section>
+        </>
+      )}
 
       {/* Admin Two-Party Deletion Request Modal */}
       {deleteReqTicket && typeof document !== 'undefined' && createPortal(

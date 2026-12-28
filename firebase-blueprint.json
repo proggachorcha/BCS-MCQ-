@@ -134,6 +134,43 @@
       },
       "required": ["ownerId", "mode", "total", "c", "w", "s", "score", "neg", "secs", "d", "cm", "createdAt"]
     },
+    "UserStudySync": {
+      "title": "UserStudySync",
+      "description": "Private cross-device study state (syllabus tracker checklist, bookmarks, and mistake notebook SRS schedule) for one learner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the learner owning this study sync document.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "syllabusDone": {
+          "type": "object",
+          "description": "Map of BCS syllabus topic IDs marked completed (max 100 entries)."
+        },
+        "bookmarkedIds": {
+          "type": "array",
+          "description": "Ordered list of bookmarked question IDs (max 600).",
+          "items": { "type": "string" }
+        },
+        "mistakeIds": {
+          "type": "array",
+          "description": "Ordered list of mistake notebook question IDs (max 500).",
+          "items": { "type": "string" }
+        },
+        "mistakeSrs": {
+          "type": "object",
+          "description": "Spaced repetition review schedule map keyed by question ID (max 500 entries)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest study sync update."
+        }
+      },
+      "required": ["ownerId", "syllabusDone", "bookmarkedIds", "mistakeIds", "mistakeSrs", "updatedAt"]
+    },
     "AdminAppConfig": {
       "title": "AdminAppConfig",
       "description": "Owner-only admin configuration document storing optional sync metadata.",
@@ -1341,6 +1378,10 @@
     "/users/{userId}/contestProfile/{docId}": {
       "schema": { "$ref": "#/entities/ContestRollProfile" },
       "description": "Permanent unique 6-digit roll profile belonging to userId."
+    },
+    "/users/{userId}/studySync/{docId}": {
+      "schema": { "$ref": "#/entities/UserStudySync" },
+      "description": "Private cross-device study state (syllabus tracker, bookmarks, and mistake notebook SRS) belonging exclusively to userId."
     },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },

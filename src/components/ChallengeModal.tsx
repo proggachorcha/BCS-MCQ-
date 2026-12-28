@@ -334,7 +334,7 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-[2px]"
+      className="modal-sheet-backdrop z-50 bg-black/60"
       role="dialog"
       aria-modal="true"
       aria-label="লাইভ চ্যালেঞ্জ"
@@ -342,9 +342,11 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-modal-enter surface-card flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl">
+      <div className="modal-sheet-panel surface-card flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl">
         {/* Top Modal Header */}
-        <div className="hero-surface flex items-center justify-between gap-3 px-5 py-4 text-white shrink-0">
+        <div className="hero-surface shrink-0 px-5 pb-4 pt-2 sm:pt-4 text-white">
+          <div className="modal-sheet-handle !mb-2.5 !mt-0 !bg-white/35" />
+          <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-[#f5d27b]">
               {maxPlayers > 2 ? <Users className="h-5 w-5" /> : <Swords className="h-5 w-5" />}
@@ -366,6 +368,7 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
           >
             <X className="h-4 w-4" />
           </button>
+          </div>
         </div>
 
         {/* 3-Tab Switcher (hidden while inside subject picker sub-view) */}

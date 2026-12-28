@@ -145,6 +145,23 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidUserStudySync(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'syllabusDone', 'bookmarkedIds', 'mistakeIds', 'mistakeSrs', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'syllabusDone', 'bookmarkedIds', 'mistakeIds', 'mistakeSrs', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.syllabusDone is map && data.syllabusDone.size() <= 100
+        && data.bookmarkedIds is list && data.bookmarkedIds.size() <= 600
+        && (data.bookmarkedIds.size() == 0 || (data.bookmarkedIds[0] is string && data.bookmarkedIds[0].size() >= 1 && data.bookmarkedIds[0].size() <= 128))
+        && data.mistakeIds is list && data.mistakeIds.size() <= 500
+        && (data.mistakeIds.size() == 0 || (data.mistakeIds[0] is string && data.mistakeIds[0].size() >= 1 && data.mistakeIds[0].size() <= 128))
+        && data.mistakeSrs is map && data.mistakeSrs.size() <= 500
+        && data.updatedAt is timestamp;
+    }
+
     function isValidAdminAppConfig(data) {
       return data.keys().hasAll(['sheetUrl', 'mirror', 'updatedBy', 'updatedAt'])
         && data.keys().hasOnly(['sheetUrl', 'mirror', 'editSheetUrl', 'updatedBy', 'updatedAt'])
@@ -988,6 +1005,28 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'username', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // ---------- /users/{userId}/studySync/{docId} (Private Cross-Device Study Tools Sync) ----------
+      match /studySync/{docId} {
+        allow get: if isValidId(userId) && docId == 'main' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && docId == 'main'
+          && isOwner(userId)
+          && isValidUserStudySync(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && docId == 'main'
+          && isOwner(userId)
+          && isValidUserStudySync(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'syllabusDone', 'bookmarkedIds', 'mistakeIds', 'mistakeSrs', 'updatedAt'
+          ])
           && incoming().updatedAt == request.time;
         allow delete: if false;
       }

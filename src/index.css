@@ -51,6 +51,29 @@
     text-rendering: optimizeLegibility;
   }
 
+  html[data-theme="paper"] {
+    color-scheme: light;
+    --color-canvas: #f2e8cf;
+    --color-surface: #fbf3de;
+    --color-surface-subtle: #e8d9b8;
+    --color-line: #d4bf95;
+    --color-line-strong: #b99f6d;
+    --color-ink: #2b2013;
+    --color-ink-muted: #5a4831;
+    --color-ink-soft: #786348;
+
+    --color-emerald-deep: #074b37;
+    --color-emerald-brand: #056347;
+    --color-emerald-hover: #044c36;
+    --color-emerald-tint: #e3ebda;
+    --color-brass: #a86f13;
+    --color-brass-tint: #f6e4b9;
+    --color-brass-line: #d9b56c;
+
+    --shadow-card: 0 1px 2px rgba(78, 50, 14, 0.06), 0 8px 20px -6px rgba(96, 62, 18, 0.08);
+    --shadow-card-hover: 0 4px 12px rgba(78, 50, 14, 0.095), 0 14px 28px -8px rgba(96, 62, 18, 0.11);
+  }
+
   html.dark {
     color-scheme: dark;
     --color-canvas: #121510;
@@ -101,6 +124,15 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     line-height: 1.65;
+  }
+
+  html[data-theme="paper"] body {
+    background-image:
+      radial-gradient(900px 440px at 88% -6%, rgba(184, 124, 24, 0.14), transparent 64%),
+      radial-gradient(780px 400px at 6% 8%, rgba(164, 114, 34, 0.1), transparent 62%),
+      radial-gradient(rgba(130, 88, 24, 0.075) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 24px 24px;
+    background-repeat: no-repeat, no-repeat, repeat;
   }
 
   html.dark body {
@@ -628,6 +660,17 @@
   }
 }
 
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .animate-soft-enter {
   animation: softEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -665,7 +708,61 @@
 }
 
 .animate-modal-enter {
-  animation: modalEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.modal-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  backdrop-filter: blur(2px);
+}
+
+@media (min-width: 640px) {
+  .modal-sheet-backdrop {
+    align-items: center;
+    padding: 1rem;
+  }
+}
+
+.modal-sheet-panel {
+  animation: sheetSlideUp 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (max-width: 639px) {
+  .modal-sheet-panel {
+    border-bottom-left-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+    border-top-left-radius: 1.5rem !important;
+    border-top-right-radius: 1.5rem !important;
+    border-bottom-width: 0 !important;
+    max-height: 92dvh !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media (min-width: 640px) {
+  .modal-sheet-panel {
+    animation: modalEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+.modal-sheet-handle {
+  width: 2.5rem;
+  height: 0.25rem;
+  border-radius: 9999px;
+  background-color: var(--color-line-strong);
+  margin: 0.5rem auto 0.25rem;
+  opacity: 0.75;
+}
+
+@media (min-width: 640px) {
+  .modal-sheet-handle {
+    display: none;
+  }
 }
 
 @keyframes shimmerSweep {
@@ -686,6 +783,35 @@
   );
   background-size: 200% 100%;
   animation: shimmerSweep 1.35s ease-in-out infinite;
+}
+
+.flashcard-scene {
+  perspective: 1200px;
+}
+
+.flashcard-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.flashcard-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flashcard-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flashcard-face-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flashcard-inner {
+    transition: none;
+  }
 }
 
 @keyframes confettiFall {
@@ -748,6 +874,7 @@
   .animate-nav-pop,
   .animate-nav-indicator,
   .animate-modal-enter,
+  .modal-sheet-panel,
   .skeleton-shimmer,
   .confetti-piece,
   .animate-pop-correct,

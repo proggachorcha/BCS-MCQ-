@@ -321,6 +321,19 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, podiumPreview, room, onClose]);
 
+  // Lock background page scroll while full-screen modal is open to prevent double scrollbars
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [open]);
+
   if (!open || typeof document === 'undefined') return null;
 
   const handleJoinByCode = async (overrideCode?: string) => {
@@ -562,21 +575,21 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[85] flex flex-col bg-canvas text-ink overflow-hidden"
+      className="fixed inset-0 z-[85] flex h-[100dvh] w-full max-w-full flex-col bg-canvas text-ink overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="স্কোয়াড কুইজ রুম"
     >
       {/* Full-Width Top Header */}
-      <header className="hero-surface shrink-0 border-b border-white/15 px-4 py-3.5 sm:px-6 text-white">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/14 border border-white/20 text-[#f0d07a]">
-              <Users className="h-5 w-5" />
+      <header className="hero-surface shrink-0 border-b border-white/15 px-3 py-2.5 sm:px-6 sm:py-3.5 text-white">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <span className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-2xl bg-white/14 border border-white/20 text-[#f0d07a]">
+              <Users className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
             </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-extrabold truncate">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm sm:text-lg font-extrabold truncate">
                   {room ? room.label : 'স্কোয়াড / গ্রুপ কুইজ রুম'}
                 </h2>
                 {room && (
@@ -619,8 +632,8 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
       </header>
 
       {/* Full-Page Scrollable Stage */}
-      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-7">
-        <div className="mx-auto w-full max-w-5xl space-y-5 sm:space-y-6">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6">
+        <div className="mx-auto w-full max-w-5xl space-y-4 sm:space-y-6 min-w-0">
           {/* Sign-in Prompt if signed out */}
           {!user && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brass-line bg-brass-tint px-4 py-3">
@@ -701,16 +714,16 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
               </section>
 
               {/* Create New Squad Room */}
-              <section className="lg:col-span-7 surface-card rounded-3xl p-5 space-y-4">
-                <div className="flex items-center justify-between gap-2">
+              <section className="lg:col-span-7 surface-card rounded-3xl p-4 sm:p-5 space-y-3 sm:space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-brass-tint px-3 py-1 text-[11px] font-extrabold text-warn border border-brass-line">
-                    <Crown className="h-3.5 w-3.5 text-brass" />
+                    <Crown className="h-3.5 w-3.5 text-brass shrink-0" />
                     নতুন স্কোয়াড রুম তৈরি করুন
                   </div>
                   <span className="text-[11px] font-bold text-ink-soft">৪–১০ জন</span>
                 </div>
 
-                <div className="space-y-3.5">
+                <div className="space-y-3">
                   <div>
                     <label className="block text-xs font-bold text-ink mb-1">
                       ম্যাচের নাম
@@ -721,7 +734,7 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
                       value={roomLabel}
                       onChange={(e) => setRoomLabel(e.target.value)}
                       placeholder="যেমন: হল রুম ২০২ নাইট ব্যাটল"
-                      className="w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm font-semibold text-ink focus:border-emerald-brand focus:outline-none"
+                      className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-sm font-semibold text-ink focus:border-emerald-brand focus:outline-none"
                     />
                   </div>
 
@@ -732,7 +745,7 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
                     <select
                       value={subjectCat}
                       onChange={(e) => setSubjectCat(e.target.value)}
-                      className="w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm font-semibold text-ink focus:border-emerald-brand focus:outline-none"
+                      className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-sm font-semibold text-ink focus:border-emerald-brand focus:outline-none"
                     >
                       <option value="সব বিষয়">
                         সব বিষয় মিক্সড ({toBanglaDigits(questions.length)} প্রশ্ন)
@@ -814,19 +827,21 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={creating || questions.length < 5}
-                  onClick={() => void handleCreateRoom()}
-                  className="btn-brass w-full h-11 text-sm font-extrabold disabled:opacity-55"
-                >
-                  {creating ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Plus className="h-4 w-4" />
-                  )}
-                  {creating ? 'রুম তৈরি হচ্ছে…' : '৪-ডিজিটের রুম তৈরি করুন'}
-                </button>
+                <div className="sticky bottom-0 z-10 -mx-4 -mb-4 rounded-b-3xl border-t border-line/70 bg-surface/95 px-4 py-3 backdrop-blur-sm sm:-mx-5 sm:-mb-5 sm:px-5 lg:static lg:mx-0 lg:mb-0 lg:rounded-none lg:border-t-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
+                  <button
+                    type="button"
+                    disabled={creating || questions.length < 5}
+                    onClick={() => void handleCreateRoom()}
+                    className="btn-brass w-full min-h-11 py-2 text-sm font-extrabold disabled:opacity-55"
+                  >
+                    {creating ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    ) : (
+                      <Plus className="h-4 w-4 shrink-0" />
+                    )}
+                    {creating ? 'রুম তৈরি হচ্ছে…' : '৪-ডিজিটের রুম তৈরি করুন'}
+                  </button>
+                </div>
               </section>
             </div>
           )}
@@ -1374,19 +1389,19 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
           aria-modal="true"
           aria-label="পোডিয়াম কার্ড প্রিভিউ"
         >
-          <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl">
-            <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-              <span className="text-sm font-extrabold text-ink">
+          <div className="flex max-h-[92dvh] min-h-0 w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+              <span className="text-sm font-extrabold text-ink min-w-0 truncate">
                 স্কোয়াড পোডিয়াম কার্ড প্রিভিউ
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     downloadSquadPodiumCardBlob(podiumPreview.blob, podiumPreview.filename);
                     onToast('পোডিয়াম কার্ড ডাউনলোড হয়েছে!');
                   }}
-                  className="btn-primary h-9 px-3.5 text-xs"
+                  className="btn-primary h-9 px-3.5 text-xs shrink-0"
                 >
                   <Download className="h-3.5 w-3.5" />
                   ডাউনলোড
@@ -1394,7 +1409,7 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleSharePodiumImage()}
-                  className="btn-brass h-9 px-3.5 text-xs"
+                  className="btn-brass h-9 px-3.5 text-xs shrink-0"
                 >
                   <Share2 className="h-3.5 w-3.5" />
                   শেয়ার
@@ -1402,18 +1417,18 @@ export const SquadQuizModal: React.FC<SquadQuizModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setPodiumPreview(null)}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl border border-line text-ink hover:bg-surface-subtle cursor-pointer"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line text-ink hover:bg-surface-subtle cursor-pointer"
                   aria-label="বন্ধ"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
-            <div className="min-h-0 overflow-y-auto bg-[#eceae2] dark:bg-[#0d1613] p-3 sm:p-5 flex items-center justify-center">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#eceae2] dark:bg-[#0d1613] p-3 sm:p-5 flex items-center justify-center">
               <img
                 src={podiumPreview.url}
                 alt="স্কোয়াড পোডিয়াম কার্ড"
-                className="max-h-[calc(100dvh-165px)] w-auto max-w-[540px] rounded-xl border border-line shadow-lg object-contain"
+                className="max-h-[calc(100dvh-180px)] w-auto max-w-full sm:max-w-[540px] rounded-xl border border-line shadow-lg object-contain"
               />
             </div>
           </div>

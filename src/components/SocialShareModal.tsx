@@ -232,7 +232,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-3 sm:p-5 backdrop-blur-[2px]"
+      className="modal-sheet-backdrop z-[60] bg-black/65"
       role="dialog"
       aria-modal="true"
       aria-label="সোশ্যাল মিডিয়ায় শেয়ার"
@@ -240,7 +240,8 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-modal-enter surface-card w-full max-w-md overflow-hidden rounded-2xl border border-line shadow-2xl">
+      <div className="modal-sheet-panel surface-card w-full max-w-md overflow-hidden rounded-2xl border border-line shadow-2xl">
+        <div className="modal-sheet-handle" />
         {/* Header */}
         <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-3.5">
           <div className="flex items-center gap-2.5 min-w-0">

@@ -684,7 +684,7 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
 
   return createPortal(
     <div
-      className="no-print fixed inset-0 z-[90] flex items-start justify-center bg-black/55 p-3 sm:p-6 pt-12 sm:pt-20 backdrop-blur-[2px]"
+      className="no-print modal-sheet-backdrop z-[90] bg-black/55 sm:!items-start sm:!pt-20"
       role="dialog"
       aria-modal="true"
       aria-label="ইউনিভার্সাল স্মার্ট সার্চ"
@@ -692,7 +692,8 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex w-full max-w-2xl max-h-[82dvh] flex-col overflow-hidden rounded-3xl border border-brass-line/80 bg-surface shadow-2xl">
+      <div className="modal-sheet-panel flex w-full max-w-2xl max-h-[82dvh] flex-col overflow-hidden rounded-3xl border border-brass-line/80 bg-surface shadow-2xl">
+        <div className="modal-sheet-handle shrink-0" />
         {/* Search Input Header */}
         <div className="flex items-center gap-3 border-b border-line px-4 sm:px-5 py-3.5">
           <Search className="h-5 w-5 shrink-0 text-emerald-brand" />

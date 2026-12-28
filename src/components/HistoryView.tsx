@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
-import { ArrowLeft, Cloud, Clock, History, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, Clock, History, Trash2, TrendingUp } from 'lucide-react';
+import { toBanglaDigits } from '../lib/bangladesh';
 import { formatDuration } from '../lib/parser';
 import type { HistoryEntry } from '../types';
 import type { UserStats } from '../lib/gamification';
@@ -50,6 +51,37 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       bestPct,
     };
   }, [history, lifetimeStats]);
+
+  const chartSeries = useMemo(() => {
+    if (history.length < 2) return [];
+    return history
+      .slice(0, 14)
+      .reverse()
+      .map((h, i) => {
+        const pct = h.total ? Math.round((h.c / h.total) * 100) : 0;
+        return {
+          idx: i,
+          pct,
+          score: Number(h.score.toFixed(2)),
+          total: h.total,
+          mode: h.mode,
+          dateStr: new Date(h.d).toLocaleDateString('bn-BD', {
+            day: 'numeric',
+            month: 'short',
+          }),
+        };
+      });
+  }, [history]);
+
+  const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null);
+  const activePoint =
+    chartSeries.length > 0
+      ? chartSeries[
+          hoveredChartIdx !== null && hoveredChartIdx < chartSeries.length
+            ? hoveredChartIdx
+            : chartSeries.length - 1
+        ]
+      : null;
 
   const headerBar = (
     <section className="editorial-banner relative overflow-hidden rounded-3xl p-5 sm:p-6">
@@ -210,6 +242,153 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               {stats.totalQuestions}
             </div>
           </div>
+        </section>
+      )}
+
+      {/* Interactive SVG Score & Accuracy Trend Chart */}
+      {chartSeries.length >= 2 && activePoint && (
+        <section className="surface-card animate-card-rise stagger-2 rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep border border-ok-line">
+                <TrendingUp className="h-4.5 w-4.5" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-ink">নির্ভুলতার অগ্রগতি চিত্র</h2>
+                <p className="text-xs text-ink-muted tabular-nums">
+                  সর্বশেষ {toBanglaDigits(chartSeries.length)}টি সেশনের প্রবণতা (বিন্দুতে ট্যাপ/হোভার করুন)
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-line bg-canvas/70 px-3 py-1.5 text-right tabular-nums">
+              <p className="text-xs font-extrabold text-emerald-deep">
+                {toBanglaDigits(activePoint.pct)}% নির্ভুলতা · {toBanglaDigits(activePoint.score)}/{toBanglaDigits(activePoint.total)}
+              </p>
+              <p className="text-[11px] text-ink-muted">
+                {activePoint.dateStr} · {activePoint.mode === 'exam' ? 'মডেল টেস্ট' : 'অনুশীলন'}
+              </p>
+            </div>
+          </div>
+
+          {(() => {
+            const W = 640;
+            const H = 180;
+            const padL = 34;
+            const padR = 16;
+            const padT = 16;
+            const padB = 26;
+            const plotW = W - padL - padR;
+            const plotH = H - padT - padB;
+            const pts = chartSeries.map((pt, i) => {
+              const x =
+                chartSeries.length === 1
+                  ? padL + plotW / 2
+                  : padL + (i / (chartSeries.length - 1)) * plotW;
+              const y = padT + ((100 - pt.pct) / 100) * plotH;
+              return { ...pt, x, y };
+            });
+            const polylinePts = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+            const areaPath = `M ${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} L ${pts
+              .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+              .join(' L ')} L ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+            return (
+              <div className="w-full overflow-hidden">
+                <svg
+                  viewBox={`0 0 ${W} ${H}`}
+                  className="w-full h-44 sm:h-48 select-none overflow-visible"
+                  role="img"
+                  aria-label="পরীক্ষার নির্ভুলতার অগ্রগতি চার্ট"
+                >
+                  <defs>
+                    <linearGradient id="histTrendGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--color-emerald-brand)" stopOpacity="0.28" />
+                      <stop offset="100%" stopColor="var(--color-emerald-brand)" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
+
+                  {[0, 50, 100].map((tick) => {
+                    const gy = padT + ((100 - tick) / 100) * plotH;
+                    return (
+                      <g key={tick}>
+                        <line
+                          x1={padL}
+                          y1={gy}
+                          x2={W - padR}
+                          y2={gy}
+                          stroke="var(--color-line)"
+                          strokeDasharray={tick === 0 ? undefined : '4 4'}
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={padL - 6}
+                          y={gy + 3.5}
+                          textAnchor="end"
+                          fontSize="10"
+                          fill="var(--color-ink-soft)"
+                          className="tabular-nums"
+                        >
+                          {toBanglaDigits(tick)}%
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  <path d={areaPath} fill="url(#histTrendGrad)" />
+                  <polyline
+                    fill="none"
+                    stroke="var(--color-emerald-brand)"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={polylinePts}
+                  />
+
+                  {pts.map((p) => {
+                    const isActive = activePoint.idx === p.idx;
+                    return (
+                      <g
+                        key={p.idx}
+                        className="cursor-pointer"
+                        onMouseEnter={() => setHoveredChartIdx(p.idx)}
+                        onClick={() => setHoveredChartIdx(p.idx)}
+                      >
+                        <circle cx={p.x} cy={p.y} r="14" fill="transparent" />
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={isActive ? 5.5 : 3.5}
+                          fill={isActive ? 'var(--color-brass)' : 'var(--color-surface)'}
+                          stroke={isActive ? 'var(--color-surface)' : 'var(--color-emerald-brand)'}
+                          strokeWidth={isActive ? 2.5 : 2}
+                        />
+                      </g>
+                    );
+                  })}
+
+                  <text
+                    x={pts[0].x}
+                    y={H - 6}
+                    textAnchor="start"
+                    fontSize="10"
+                    fill="var(--color-ink-soft)"
+                  >
+                    {pts[0].dateStr}
+                  </text>
+                  <text
+                    x={pts[pts.length - 1].x}
+                    y={H - 6}
+                    textAnchor="end"
+                    fontSize="10"
+                    fill="var(--color-ink-soft)"
+                  >
+                    {pts[pts.length - 1].dateStr}
+                  </text>
+                </svg>
+              </div>
+            );
+          })()}
         </section>
       )}
 

@@ -10,11 +10,14 @@ import {
   BookOpen,
   ClipboardCheck,
   History,
+  Home,
   KeyRound,
   LogIn,
   LogOut,
   MessageSquare,
   Moon,
+  Newspaper,
+  ScrollText,
   Search,
   Shield,
   ShieldCheck,
@@ -82,6 +85,7 @@ import {
   saveArchivedStats,
   saveCloudSession,
   saveUserRewardsState,
+  saveUserStudySync,
   searchFeedbackByTicketIdAdmin,
   sendPasswordReset,
   sendTicketReply,
@@ -93,6 +97,7 @@ import {
   submitUserFeedback,
   subscribeAdminFeedback,
   subscribeLeaderboard,
+  subscribeUserStudySync,
   testConnection,
   updateFeedbackStatusAdmin,
   updateUserAvatarUrl,
@@ -107,6 +112,7 @@ import {
   fetchAdminMistakeReports,
   subscribeAdminMistakeReports,
   updateMistakeReportStatusAdmin,
+  type UserStudySyncData,
 } from './lib/firebase';
 import {
   appendQuestionsToGoogleSheet,
@@ -144,6 +150,8 @@ import { FocusPomodoroBar } from './components/FocusPomodoroBar';
 import { PersonalRevisionBookletModal } from './components/PersonalRevisionBookletModal';
 import { StudyArenaModal, type ArenaMode } from './components/StudyArenaModal';
 import { OmrExamModal } from './components/OmrExamModal';
+import { PraggaLudoModal } from './components/PraggaLudoModal';
+import { unlockLudoAudio } from './lib/ludoEngine';
 import {
   autoPublishDueContestsIfAdmin,
   fetchApprovedSubmissions,
@@ -186,14 +194,18 @@ import {
   applyMistakeSrsSession,
   decodeChallengePayload,
   getDueMistakeIds,
+  getStudySyncUid,
   loadBookmarks,
   loadDailyQuestionGoal,
   loadMistakeIds,
   loadMistakeSrsMap,
   loadTodayQuestionCount,
+  sanitizeMistakeSrsMap,
+  saveBookmarks,
   saveDailyQuestionGoal,
   saveMistakeIds,
   saveMistakeSrsMap,
+  setStudySyncUid,
   syncMistakeSrsMap,
   toggleBookmarkId,
   triggerHaptic,
@@ -212,6 +224,7 @@ import {
   saveOfflineQuestionPack,
   saveOfflineSessionQueue,
   saveReadyTestCompletion,
+  saveSyllabusDoneMap,
   type ReadyModelTestSet,
   type ReadyTestCompletion,
 } from './lib/bcsFeatures';
@@ -248,11 +261,13 @@ import type {
 const EDIT_SHEET_URL_KEY = 'qa_sheet_edit_url';
 const ADMIN_SEEN_NOTIFS_KEY = 'prg_admin_seen_notifs';
 const THEME_KEY = 'prg_theme';
-type ThemeMode = 'light' | 'dark';
+export type ThemeMode = 'light' | 'paper' | 'dark';
 
 function readInitialTheme(): ThemeMode {
   try {
-    return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'dark' || saved === 'paper') return saved;
+    return 'light';
   } catch {
     return 'light';
   }
@@ -306,8 +321,14 @@ export default function App() {
   dbRef.current = db;
 
   const [syllabusOpen, setSyllabusOpen] = useState(false);
-  const [syllabusCoverage, setSyllabusCoverage] = useState(() =>
-    getSyllabusCoveragePct(loadSyllabusDoneMap()),
+  const [syllabusDoneMap, setSyllabusDoneMap] = useState<Record<string, boolean>>(() =>
+    loadSyllabusDoneMap(),
+  );
+  const syllabusDoneMapRef = useRef<Record<string, boolean>>(syllabusDoneMap);
+  syllabusDoneMapRef.current = syllabusDoneMap;
+  const syllabusCoverage = useMemo(
+    () => getSyllabusCoveragePct(syllabusDoneMap),
+    [syllabusDoneMap],
   );
   const [offlinePackCount, setOfflinePackCount] = useState<number>(
     () => loadOfflineQuestionPack()?.count || loadDB().questions.length,
@@ -422,6 +443,8 @@ export default function App() {
   const [approvedSubmitted, setApprovedSubmitted] = useState<Question[]>([]);
   const [submitQuestionOpen, setSubmitQuestionOpen] = useState(false);
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(() => loadBookmarks());
+  const bookmarkedIdsRef = useRef<string[]>(bookmarkedIds);
+  bookmarkedIdsRef.current = bookmarkedIds;
   const [mistakeIds, setMistakeIds] = useState<string[]>(() => loadMistakeIds());
   const [mistakeSrs, setMistakeSrs] = useState<MistakeSrsMap>(() =>
     loadMistakeSrsMap(loadMistakeIds()),
@@ -430,9 +453,16 @@ export default function App() {
   const mistakeSrsRef = useRef<MistakeSrsMap>(mistakeSrs);
   mistakeIdsRef.current = mistakeIds;
   mistakeSrsRef.current = mistakeSrs;
+  const [syncedProfileUid, setSyncedProfileUid] = useState<string | null>(null);
+  const studySyncReadyRef = useRef<string | null>(null);
   const [dailyQuestionGoal, setDailyQuestionGoal] = useState<number>(() => loadDailyQuestionGoal());
   const [todayQuestionCount, setTodayQuestionCount] = useState<number>(() => loadTodayQuestionCount());
   const [mistakeModalOpen, setMistakeModalOpen] = useState(false);
+  const [ludoOpen, setLudoOpen] = useState(false);
+  const openLudo = useCallback(() => {
+    unlockLudoAudio();
+    setLudoOpen(true);
+  }, []);
   const [omrOpen, setOmrOpen] = useState(false);
   const [initialSquadCode, setInitialSquadCode] = useState<string | null>(() => {
     try {
@@ -703,9 +733,20 @@ export default function App() {
     }
   }, [theme]);
 
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode =
+        prev === 'light' ? 'paper' : prev === 'paper' ? 'dark' : 'light';
+      const label =
+        next === 'paper'
+          ? 'পেপার রিডিং মোড (চোখের আরামদায়ক)'
+          : next === 'dark'
+            ? 'রাতের মোড (Dark)'
+            : 'দিনের মোড (Light)';
+      showToast(label);
+      return next;
+    });
+  }, [showToast]);
 
   const adjustZoom = (delta: number, reset = false) => {
     setZoom((prev) =>
@@ -719,9 +760,192 @@ export default function App() {
     setZoom(Math.min(1.3, Math.max(0.85, Math.round(nextZoom * 100) / 100)));
   }, []);
 
+  const isStudySyncEqual = (a: UserStudySyncData, b: UserStudySyncData): boolean => {
+    const aSylKeys = Object.keys(a.syllabusDone).filter((k) => a.syllabusDone[k]);
+    const bSylKeys = Object.keys(b.syllabusDone).filter((k) => b.syllabusDone[k]);
+    if (aSylKeys.length !== bSylKeys.length) return false;
+    for (const k of aSylKeys) {
+      if (!b.syllabusDone[k]) return false;
+    }
+    if (a.bookmarkedIds.length !== b.bookmarkedIds.length) return false;
+    for (let i = 0; i < a.bookmarkedIds.length; i++) {
+      if (a.bookmarkedIds[i] !== b.bookmarkedIds[i]) return false;
+    }
+    if (a.mistakeIds.length !== b.mistakeIds.length) return false;
+    for (let i = 0; i < a.mistakeIds.length; i++) {
+      if (a.mistakeIds[i] !== b.mistakeIds[i]) return false;
+    }
+    const aSrsKeys = Object.keys(a.mistakeSrs);
+    const bSrsKeys = Object.keys(b.mistakeSrs);
+    if (aSrsKeys.length !== bSrsKeys.length) return false;
+    for (const k of aSrsKeys) {
+      const ae = a.mistakeSrs[k];
+      const be = b.mistakeSrs[k];
+      if (
+        !be ||
+        ae.box !== be.box ||
+        ae.nextReviewAt !== be.nextReviewAt ||
+        ae.lastReviewedAt !== be.lastReviewedAt ||
+        ae.correctStreak !== be.correctStreak
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const applyStudySyncLocally = useCallback((data: UserStudySyncData) => {
+    const current: UserStudySyncData = {
+      syllabusDone: syllabusDoneMapRef.current,
+      bookmarkedIds: bookmarkedIdsRef.current,
+      mistakeIds: mistakeIdsRef.current,
+      mistakeSrs: mistakeSrsRef.current,
+    };
+    if (isStudySyncEqual(current, data)) return;
+
+    saveSyllabusDoneMap(data.syllabusDone);
+    syllabusDoneMapRef.current = data.syllabusDone;
+    setSyllabusDoneMap(data.syllabusDone);
+
+    saveBookmarks(data.bookmarkedIds);
+    bookmarkedIdsRef.current = data.bookmarkedIds;
+    setBookmarkedIds(data.bookmarkedIds);
+
+    saveMistakeIds(data.mistakeIds);
+    mistakeIdsRef.current = data.mistakeIds;
+    setMistakeIds(data.mistakeIds);
+
+    saveMistakeSrsMap(data.mistakeSrs);
+    mistakeSrsRef.current = data.mistakeSrs;
+    setMistakeSrs(data.mistakeSrs);
+  }, []);
+
+  const persistStudySyncToCloud = useCallback(
+    (patch: Partial<UserStudySyncData>, targetUser?: User | null) => {
+      const active = targetUser ?? userRef.current;
+      if (!active) return;
+      const nextState: UserStudySyncData = {
+        syllabusDone: patch.syllabusDone ?? syllabusDoneMapRef.current,
+        bookmarkedIds: patch.bookmarkedIds ?? bookmarkedIdsRef.current,
+        mistakeIds: patch.mistakeIds ?? mistakeIdsRef.current,
+        mistakeSrs: patch.mistakeSrs ?? mistakeSrsRef.current,
+      };
+      void saveUserStudySync(active.uid, nextState).catch(() => {
+        // Non-fatal; next update or reconnect will sync cleanly
+      });
+    },
+    [],
+  );
+
+  const handleToggleBookmark = useCallback(
+    (id: string) => {
+      const next = toggleBookmarkId(bookmarkedIdsRef.current, id);
+      bookmarkedIdsRef.current = next;
+      setBookmarkedIds(next);
+      persistStudySyncToCloud({ bookmarkedIds: next });
+    },
+    [persistStudySyncToCloud],
+  );
+
+  const handleUpdateSyllabusDoneMap = useCallback(
+    (next: Record<string, boolean>) => {
+      saveSyllabusDoneMap(next);
+      syllabusDoneMapRef.current = next;
+      setSyllabusDoneMap(next);
+      persistStudySyncToCloud({ syllabusDone: next });
+    },
+    [persistStudySyncToCloud],
+  );
+
+  // Real-time cloud sync for Syllabus Tracker, Bookmarks & Mistake Notebook (SRS)
   useEffect(() => {
-    setSyllabusCoverage(getSyllabusCoveragePct(loadSyllabusDoneMap()));
-  }, [syllabusOpen]);
+    if (!authReady || !user || syncedProfileUid !== user.uid) return;
+    const uidVal = user.uid;
+    const prevLocalSyncUid = getStudySyncUid();
+    if (prevLocalSyncUid && prevLocalSyncUid !== uidVal) {
+      applyStudySyncLocally({
+        syllabusDone: {},
+        bookmarkedIds: [],
+        mistakeIds: [],
+        mistakeSrs: {},
+      });
+    }
+    let unsubscribed = false;
+
+    const unsub = subscribeUserStudySync(uidVal, (cloudData) => {
+      if (unsubscribed || userRef.current?.uid !== uidVal) return;
+
+      if (studySyncReadyRef.current !== uidVal) {
+        studySyncReadyRef.current = uidVal;
+        const currentLocal: UserStudySyncData = {
+          syllabusDone: syllabusDoneMapRef.current,
+          bookmarkedIds: bookmarkedIdsRef.current,
+          mistakeIds: mistakeIdsRef.current,
+          mistakeSrs: mistakeSrsRef.current,
+        };
+        const hasLocal =
+          Object.keys(currentLocal.syllabusDone).length > 0 ||
+          currentLocal.bookmarkedIds.length > 0 ||
+          currentLocal.mistakeIds.length > 0;
+
+        if (!cloudData) {
+          setStudySyncUid(uidVal);
+          if (hasLocal) {
+            void saveUserStudySync(uidVal, currentLocal).catch(() => {});
+          }
+          return;
+        }
+
+        // First sign-in from guest state: merge guest study progress into cloud once
+        if (prevLocalSyncUid !== uidVal && hasLocal) {
+          const mergedSyllabus: Record<string, boolean> = { ...cloudData.syllabusDone };
+          for (const [k, v] of Object.entries(currentLocal.syllabusDone)) {
+            if (v) mergedSyllabus[k] = true;
+          }
+          const mergedBookmarks = Array.from(
+            new Set([...currentLocal.bookmarkedIds, ...cloudData.bookmarkedIds]),
+          ).slice(0, 600);
+          const mergedMistakeIds = Array.from(
+            new Set([...currentLocal.mistakeIds, ...cloudData.mistakeIds]),
+          ).slice(0, 500);
+          const mergedSrsRaw: MistakeSrsMap = { ...cloudData.mistakeSrs };
+          for (const id of mergedMistakeIds) {
+            const localEntry = currentLocal.mistakeSrs[id];
+            const cloudEntry = cloudData.mistakeSrs[id];
+            if (localEntry && (!cloudEntry || localEntry.lastReviewedAt > cloudEntry.lastReviewedAt)) {
+              mergedSrsRaw[id] = localEntry;
+            }
+          }
+          const merged: UserStudySyncData = {
+            syllabusDone: mergedSyllabus,
+            bookmarkedIds: mergedBookmarks,
+            mistakeIds: mergedMistakeIds,
+            mistakeSrs: sanitizeMistakeSrsMap(mergedSrsRaw, mergedMistakeIds),
+          };
+          applyStudySyncLocally(merged);
+          setStudySyncUid(uidVal);
+          if (!isStudySyncEqual(merged, cloudData)) {
+            void saveUserStudySync(uidVal, merged).catch(() => {});
+          }
+          return;
+        }
+
+        // Returning same user or cross-device switch: Cloud state is authoritative
+        setStudySyncUid(uidVal);
+        applyStudySyncLocally(cloudData);
+        return;
+      }
+
+      if (cloudData) {
+        applyStudySyncLocally(cloudData);
+      }
+    });
+
+    return () => {
+      unsubscribed = true;
+      unsub();
+    };
+  }, [authReady, user, syncedProfileUid, applyStudySyncLocally]);
 
   const flushOfflineSessions = useCallback(
     async (activeUser: User) => {
@@ -1175,6 +1399,8 @@ export default function App() {
 
       if (!nextUser) {
         clearSheetsAccessToken();
+        setSyncedProfileUid(null);
+        studySyncReadyRef.current = null;
         setUserUsername('');
         setUserAvatarUrl('');
         userAvatarUrlRef.current = '';
@@ -1202,6 +1428,9 @@ export default function App() {
       setCloudLoading(true);
       try {
         await upsertUserProfile(nextUser);
+        if (userRef.current?.uid === nextUser.uid) {
+          setSyncedProfileUid(nextUser.uid);
+        }
         const [privateData, sessions, userMessages] = await Promise.all([
           fetchUserPrivateData(nextUser.uid).catch(() => null),
           fetchCloudSessions(nextUser.uid),
@@ -1812,6 +2041,15 @@ export default function App() {
     try {
       await signOutUser();
       clearSheetsAccessToken();
+      applyStudySyncLocally({
+        syllabusDone: {},
+        bookmarkedIds: [],
+        mistakeIds: [],
+        mistakeSrs: {},
+      });
+      setStudySyncUid(null);
+      setSyncedProfileUid(null);
+      studySyncReadyRef.current = null;
       setUserUsername('');
       setAppPasswordDismissed(false);
       setAutoOpenPasswordForm(false);
@@ -2088,6 +2326,10 @@ export default function App() {
         mistakeSrsRef.current = srsRes.nextSrs;
         setMistakeIds(srsRes.nextIds);
         setMistakeSrs(srsRes.nextSrs);
+        persistStudySyncToCloud({
+          mistakeIds: srsRes.nextIds,
+          mistakeSrs: srsRes.nextSrs,
+        });
         if (srsRes.masteredCount > 0 || srsRes.scheduledCount > 0) {
           const parts: string[] = [];
           if (srsRes.scheduledCount > 0) {
@@ -2174,7 +2416,7 @@ export default function App() {
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [persistDB, showToast, syncUserLeaderboard],
+    [persistDB, persistStudySyncToCloud, showToast, syncUserLeaderboard],
   );
 
   const handleRecordOmrResult = useCallback(
@@ -2225,6 +2467,10 @@ export default function App() {
         mistakeSrsRef.current = srsRes.nextSrs;
         setMistakeIds(srsRes.nextIds);
         setMistakeSrs(srsRes.nextSrs);
+        persistStudySyncToCloud({
+          mistakeIds: srsRes.nextIds,
+          mistakeSrs: srsRes.nextSrs,
+        });
       }
 
       if (c + w > 0) {
@@ -2276,7 +2522,7 @@ export default function App() {
       }
       showToast(`OMR উত্তরপত্র মূল্যায়িত হয়েছে! স্কোর: ${formatScoreBn(score)}`);
     },
-    [persistDB, showToast, syncUserLeaderboard],
+    [persistDB, persistStudySyncToCloud, showToast, syncUserLeaderboard],
   );
 
   // Live exam countdown timer
@@ -3218,7 +3464,7 @@ export default function App() {
   );
 
   const handleStartBookmarkExam = useCallback(
-    (mode: 'practice' | 'exam', customQs?: Question[]) => {
+    (mode: 'practice' | 'exam', customQs?: Question[], label?: string) => {
       const bmSet = new Set(bookmarkedIds);
       const sourcePool = customQs?.length
         ? customQs.slice()
@@ -3239,10 +3485,11 @@ export default function App() {
         sopt: setup.sopt,
       };
       startSession(ordered, bmCfg);
+      const setLabel = label || 'বুকমার্ক করা';
       showToast(
         mode === 'exam'
-          ? `বুকমার্ক করা ${ordered.length}টি প্রশ্ন নিয়ে পরীক্ষা শুরু হয়েছে`
-          : `বুকমার্ক করা ${ordered.length}টি প্রশ্ন নিয়ে অনুশীলন শুরু হয়েছে`,
+          ? `${setLabel} ${ordered.length}টি প্রশ্ন নিয়ে পরীক্ষা শুরু হয়েছে`
+          : `${setLabel} ${ordered.length}টি প্রশ্ন নিয়ে অনুশীলন শুরু হয়েছে`,
       );
     },
     [allQuestions, bookmarkedIds, setup.cats, setup.neg, setup.shuf, setup.sopt, showToast, startSession],
@@ -3495,7 +3742,8 @@ export default function App() {
   );
 
   const navItems: { id: TabId; label: string; bn: string; mobileBn?: string; icon: typeof BookOpen }[] = [
-    { id: 'lib', label: 'Library', bn: 'প্রশ্নব্যাংক', icon: BookOpen },
+    { id: 'lib', label: 'Home', bn: 'প্রস্তুতি ও প্রশ্নব্যাংক', mobileBn: 'হোম', icon: Home },
+    { id: 'blog', label: 'Blog', bn: 'ব্লগ ও টিপস', icon: Newspaper },
     { id: 'exam', label: 'Exam', bn: 'পরীক্ষা', icon: ClipboardCheck },
     { id: 'contest', label: 'Contest', bn: 'প্রতিযোগিতা', mobileBn: 'কনটেস্ট', icon: Award },
     { id: 'hist', label: 'History', bn: 'ইতিহাস', icon: History },
@@ -3514,8 +3762,10 @@ export default function App() {
       : []),
   ];
 
-  // Keep mobile bottom navigation clean & spacious with 5 core tabs (History lives in Profile & desktop nav)
-  const mobileNavItems = navItems.filter((item) => item.id !== 'up' && item.id !== 'hist');
+  // Keep mobile bottom navigation clean & spacious with 5 core tabs (Blog sits in top header, History in Profile)
+  const mobileNavItems = navItems.filter(
+    (item) => item.id !== 'up' && item.id !== 'hist' && item.id !== 'blog',
+  );
 
   const activeTab: TabId = tab === 'up' && !isAdmin ? 'lib' : tab;
 
@@ -3597,32 +3847,32 @@ export default function App() {
         >
           {/* Sidebar (Desktop) / Compact Top Header (Mobile & Tablet) */}
           {!focusMode && (
-          <aside className="no-print lg:sticky lg:top-8 space-y-4 pt-3 lg:pt-0">
-            {/* Brand Card */}
-            <header className="hero-surface relative z-30 flex items-center justify-between gap-2 lg:block rounded-3xl px-4 py-2.5 sm:px-5 sm:py-3 lg:p-6 text-white">
-              <div className="flex items-center justify-between gap-2 min-w-0 w-full">
-                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                  <BrandMark className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.28)]" />
+          <aside className="no-print lg:sticky lg:top-8 space-y-4 pt-2.5 lg:pt-0">
+            {/* Brand Card (single slim row on mobile, stacked sidebar on lg) */}
+            <header className="hero-surface relative z-30 rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-5 sm:py-3 lg:p-5 text-white">
+              <div className="flex flex-row items-center justify-between gap-2 lg:flex-col lg:items-stretch lg:gap-3.5 min-w-0 w-full">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                  <BrandMark className="h-[32px] w-[32px] sm:h-[38px] sm:w-[38px] lg:h-[40px] lg:w-[40px] shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.28)]" />
                   <div className="min-w-0">
-                    <h1 className="text-[17px] sm:text-[18.5px] font-bold tracking-tight text-white leading-snug whitespace-nowrap">
+                    <h1 className="text-[16px] sm:text-[18.5px] lg:text-[19px] font-bold tracking-tight text-white leading-tight whitespace-nowrap">
                       প্রজ্ঞাচর্চা
                     </h1>
-                    <p className="text-[10.5px] sm:text-[11.5px] text-white/78 leading-normal mt-0.5 truncate">
+                    <p className="hidden sm:block text-[11px] sm:text-[11.5px] text-white/78 leading-snug mt-0.5 truncate">
                       প্রিলিমিনারি অনুশীলন ও মডেল টেস্ট
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-0.5 pl-1.5 sm:pl-2 border-l border-white/15 shrink-0">
+                <div className="flex items-center justify-end lg:justify-between gap-0.5 sm:gap-1 lg:pt-2.5 lg:border-t lg:border-white/15 shrink-0">
                   {/* Universal Smart Search (Ctrl+K) */}
                   <button
                     type="button"
                     onClick={() => setSearchOpen(true)}
                     aria-label="স্মার্ট সার্চ"
                     title="স্মার্ট সার্চ (Ctrl+K)"
-                    className="flex h-7.5 w-7.5 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    className="flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
-                    <Search className="h-4 w-4" />
+                    <Search className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* Pomodoro Focus Timer Toggle */}
@@ -3631,13 +3881,13 @@ export default function App() {
                     onClick={() => setPomodoroOpen((v) => !v)}
                     aria-label="পমোডোরো টাইমার"
                     title="পমোডোরো টাইমার"
-                    className={`flex h-7.5 w-7.5 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                    className={`flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                       pomodoroOpen
                         ? 'bg-white/18 text-[#f0d07a]'
-                        : 'text-white/85 hover:bg-white/12 hover:text-white'
+                        : 'text-white/88 hover:bg-white/12 hover:text-white'
                     }`}
                   >
-                    <Timer className="h-4 w-4" />
+                    <Timer className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* Focus Reading Mode Toggle (desktop/tablet; also available in Library & Pomodoro on mobile) */}
@@ -3646,27 +3896,41 @@ export default function App() {
                     onClick={toggleFocusMode}
                     aria-label="ফোকাস রিডিং মোড"
                     title="ফোকাস রিডিং মোড"
-                    className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    className="hidden sm:flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
-                    <BookOpen className="h-4 w-4" />
+                    <BookOpen className="h-[17px] w-[17px]" strokeWidth={2} />
                   </button>
 
-                  {/* Dark Mode Quick Toggle */}
+                  {/* 3-Step Reading Theme Toggle (Light -> Paper -> Dark) */}
                   <button
                     type="button"
                     onClick={toggleTheme}
-                    aria-label={theme === 'dark' ? 'দিনের মোড চালু করুন' : 'রাতের মোড চালু করুন'}
-                    title={theme === 'dark' ? 'দিনের মোড' : 'রাতের মোড (Dark Mode)'}
-                    className="flex h-7.5 w-7.5 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    aria-label={
+                      theme === 'light'
+                        ? 'পেপার মোড চালু করুন'
+                        : theme === 'paper'
+                          ? 'রাতের মোড চালু করুন'
+                          : 'দিনের মোড চালু করুন'
+                    }
+                    title={
+                      theme === 'light'
+                        ? 'থিম: দিন (পরিবর্তন করে পেপার করুন)'
+                        : theme === 'paper'
+                          ? 'থিম: পেপার (পরিবর্তন করে রাত করুন)'
+                          : 'থিম: রাত (পরিবর্তন করে দিন করুন)'
+                    }
+                    className="flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
                     {theme === 'dark' ? (
-                      <Sun className="h-4 w-4 text-[#f0d07a]" />
+                      <Sun className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#f0d07a]" strokeWidth={2} />
+                    ) : theme === 'paper' ? (
+                      <ScrollText className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#f5d27b]" strokeWidth={2} />
                     ) : (
-                      <Moon className="h-4 w-4" />
+                      <Moon className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                     )}
                   </button>
 
-                  {/* Admin Quick Icon & Notification (owner admin only — clean icon-only controls) */}
+                  {/* Admin Quick Icon & Notification (owner admin only — Shield shown >=380px; always in Profile on mobile) */}
                   {isAdmin && (
                     <>
                       <button
@@ -3674,15 +3938,15 @@ export default function App() {
                         onClick={() => goTab('up')}
                         aria-label="অ্যাডমিন"
                         title="অ্যাডমিন"
-                        className={`md:hidden relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                        className={`hidden min-[380px]:flex md:hidden relative h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                           activeTab === 'up'
                             ? 'bg-white/16 text-[#f0d07a]'
-                            : 'text-white/80 hover:bg-white/10 hover:text-white'
+                            : 'text-white/85 hover:bg-white/12 hover:text-white'
                         }`}
                       >
-                        <Shield className="h-4 w-4" />
+                        <Shield className="h-[17px] w-[17px]" strokeWidth={2} />
                         {unreadFeedbackCount > 0 && (
-                          <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[#f0d07a]" />
+                          <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#f0d07a]" />
                         )}
                       </button>
                       <button
@@ -3690,11 +3954,11 @@ export default function App() {
                         onClick={() => setAdminNotifOpen(true)}
                         aria-label="অ্যাডমিন নোটিফিকেশন"
                         title="ইউজার টিকেট ও নোটিফিকেশন"
-                        className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                        className="relative flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                       >
-                        <Bell className="h-4 w-4" />
+                        <Bell className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                         {unseenAdminNotifCount > 0 && (
-                          <span className="absolute top-1 right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-brass px-0.5 text-[9px] font-bold leading-none text-[#11221c] tabular-nums">
+                          <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-brass px-0.5 text-[9px] font-bold leading-none text-[#11221c] tabular-nums">
                             {unseenAdminNotifCount > 99 ? '99+' : unseenAdminNotifCount}
                           </span>
                         )}
@@ -3705,7 +3969,7 @@ export default function App() {
               </div>
 
               {/* Compact Summary Stats */}
-              <div className="hidden lg:grid grid-cols-3 gap-2 mt-6 pt-5 border-t border-white/15 text-center">
+              <div className="hidden lg:grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-white/15 text-center">
                 <div>
                   <div className="text-lg font-bold text-[#f0d07a] tabular-nums leading-none">
                     {toBanglaDigits(db.questions.length)}
@@ -3973,6 +4237,10 @@ export default function App() {
                   mistakeSrsRef.current = res.nextSrs;
                   setMistakeIds(res.nextIds);
                   setMistakeSrs(res.nextSrs);
+                  persistStudySyncToCloud({
+                    mistakeIds: res.nextIds,
+                    mistakeSrs: res.nextSrs,
+                  });
                   showToast(
                     res.nextIntervalDays
                       ? `পরবর্তী রিভিশন ${res.nextIntervalDays} দিন পর নির্ধারিত হয়েছে`
@@ -3987,6 +4255,10 @@ export default function App() {
                   mistakeSrsRef.current = synced;
                   setMistakeIds(next);
                   setMistakeSrs(synced);
+                  persistStudySyncToCloud({
+                    mistakeIds: next,
+                    mistakeSrs: synced,
+                  });
                   showToast('প্রশ্নটি ভুল খাতা থেকে সরানো হয়েছে');
                 }}
                 onClearAll={() => {
@@ -3996,6 +4268,10 @@ export default function App() {
                   mistakeSrsRef.current = {};
                   setMistakeIds([]);
                   setMistakeSrs({});
+                  persistStudySyncToCloud({
+                    mistakeIds: [],
+                    mistakeSrs: {},
+                  });
                   showToast('ভুল খাতা পরিষ্কার করা হয়েছে');
                 }}
               />
@@ -4043,9 +4319,7 @@ export default function App() {
                 onOpenBlog={() => goTab('blog')}
                 highlightQuestionRequest={highlightQuestionRequest}
                 bookmarkedIds={bookmarkedIds}
-                onToggleBookmark={(id) => {
-                  setBookmarkedIds((prev) => toggleBookmarkId(prev, id));
-                }}
+                onToggleBookmark={handleToggleBookmark}
                 onStartBookmarkExam={handleStartBookmarkExam}
                 mistakeCount={mistakeIds.length}
                 dueMistakeCount={dueMistakeQuestions.length}
@@ -4084,6 +4358,8 @@ export default function App() {
                 onOpenArena={openArena}
                 onOpenOmr={() => setOmrOpen(true)}
                 onOpenSquadRoom={() => setSquadOpen(true)}
+                themeMode={theme}
+                onSelectThemeMode={(nextTheme) => setTheme(nextTheme)}
               />
             )}
 
@@ -4137,6 +4413,7 @@ export default function App() {
                 onClose={closeTabOverlay}
                 onToast={showToast}
                 isAdmin={isAdmin}
+                onOpenLudo={openLudo}
               />
             )}
 
@@ -4191,10 +4468,9 @@ export default function App() {
                 onGoLibrary={() => goTab('lib')}
                 onReportMistake={setReportTarget}
                 bookmarkedIds={bookmarkedIds}
-                onToggleBookmark={(id) => {
-                  setBookmarkedIds((prev) => toggleBookmarkId(prev, id));
-                }}
+                onToggleBookmark={handleToggleBookmark}
                 onStartBookmarkExam={handleStartBookmarkExam}
+                mistakeIds={mistakeIds}
                 mistakeCount={mistakeIds.length}
                 dueMistakeCount={dueMistakeQuestions.length}
                 onOpenMistakeNotebook={() => setMistakeModalOpen(true)}
@@ -4342,6 +4618,14 @@ export default function App() {
                 onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
                 bookmarkCount={bookmarkedIds.length}
                 onOpenArena={openArena}
+                onStartSubjectPractice={(subject) => {
+                  const pool = allQuestions.filter((q) => q.cat === subject);
+                  if (!pool.length) {
+                    showToast(`"${subject}" বিষয়ে প্রশ্ন পাওয়া যায়নি।`);
+                    return;
+                  }
+                  handleStartTopicPractice(pool, subject);
+                }}
                 avatarUrl={userAvatarUrl}
                 onUpdateAvatarUrl={async (nextUrl) => {
                   if (!user) return;
@@ -4524,7 +4808,7 @@ export default function App() {
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         aria-label="Mobile navigation"
       >
-        <div className="flex items-stretch divide-x divide-line/45 px-1">
+        <div className="flex items-stretch gap-0.5 px-1.5 py-1">
           {mobileNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id || (item.id === 'profile' && activeTab === 'hist');
@@ -4533,22 +4817,22 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => goTab(item.id)}
-                className={`relative flex flex-1 min-w-0 min-h-[56px] flex-col items-center justify-center gap-0.5 py-2 px-1 text-[11px] font-bold transition-all duration-150 active:scale-95 cursor-pointer ${
+                className={`relative flex flex-1 min-w-0 min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 px-1 text-[11px] font-bold transition-all duration-150 active:scale-95 cursor-pointer ${
                   active
-                    ? 'text-emerald-deep dark:text-[#7de0b7]'
+                    ? 'bg-emerald-tint/55 text-emerald-deep dark:bg-emerald-brand/15 dark:text-[#7de0b7]'
                     : 'text-ink-soft hover:text-ink-muted'
                 }`}
               >
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="animate-nav-indicator absolute top-0 h-[3.5px] w-9 rounded-b-full bg-emerald-brand dark:bg-[#5cd8a7]"
+                    className="animate-nav-indicator absolute top-0 h-[3px] w-8 rounded-b-full bg-emerald-brand dark:bg-[#5cd8a7]"
                   />
                 )}
                 <Icon
-                  className={`h-[21px] w-[21px] transition-transform duration-200 ${
+                  className={`h-[20px] w-[20px] transition-transform duration-200 ${
                     active
-                      ? 'animate-nav-pop text-emerald-brand dark:text-[#7de0b7] scale-[1.08]'
+                      ? 'animate-nav-pop text-emerald-brand dark:text-[#7de0b7] scale-[1.06]'
                       : 'text-ink-soft'
                   }`}
                 />
@@ -4751,6 +5035,8 @@ export default function App() {
         onClose={() => setSyllabusOpen(false)}
         history={displayedHistory}
         questions={allQuestions}
+        doneMap={syllabusDoneMap}
+        onChangeDoneMap={handleUpdateSyllabusDoneMap}
         onStartTopicPractice={handleStartTopicPractice}
         onToast={showToast}
       />
@@ -4982,10 +5268,15 @@ export default function App() {
           user?.displayName || userUsername || 'প্রজ্ঞাচর্চা পরীক্ষার্থী',
         )}
         bookmarkedIds={bookmarkedIds}
-        onToggleBookmark={(id) => {
-          setBookmarkedIds((prev) => toggleBookmarkId(prev, id));
-        }}
+        onToggleBookmark={handleToggleBookmark}
         onRecordExamResult={handleRecordOmrResult}
+        onToast={showToast}
+      />
+
+      <PraggaLudoModal
+        open={ludoOpen}
+        onClose={() => setLudoOpen(false)}
+        questions={allQuestions}
         onToast={showToast}
       />
 

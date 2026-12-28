@@ -33,12 +33,20 @@ import {
   FilePlus2,
   Layers,
   Calculator,
+  FileText,
   Film,
   Gamepad2,
   Gift,
   Grid2x2,
+  Home,
+  LayoutGrid,
+  List,
+  Moon,
   Newspaper,
+  ScrollText,
+  SlidersHorizontal,
   SpellCheck,
+  Sun,
   Users,
 } from 'lucide-react';
 import heroBooksCapImg from '../assets/images/hero_books_cap.png';
@@ -114,7 +122,7 @@ interface LibraryViewProps {
   highlightQuestionRequest?: { questionId: string; nonce: number } | null;
   bookmarkedIds: string[];
   onToggleBookmark: (id: string) => void;
-  onStartBookmarkExam?: (mode: 'practice' | 'exam', customQs?: Question[]) => void;
+  onStartBookmarkExam?: (mode: 'practice' | 'exam', customQs?: Question[], label?: string) => void;
   mistakeCount: number;
   dueMistakeCount?: number;
   onOpenMistakeNotebook: () => void;
@@ -136,6 +144,8 @@ interface LibraryViewProps {
   onOpenArena?: (mode: ArenaMode) => void;
   onOpenOmr?: () => void;
   onOpenSquadRoom?: () => void;
+  themeMode?: 'light' | 'paper' | 'dark';
+  onSelectThemeMode?: (mode: 'light' | 'paper' | 'dark') => void;
 }
 
 const PAGE_STEP = 60;
@@ -201,6 +211,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenArena,
   onOpenOmr,
   onOpenSquadRoom,
+  themeMode = 'light',
+  onSelectThemeMode,
 }) => {
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -208,15 +220,58 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [flashcardsOpen, setFlashcardsOpen] = useState(false);
   const [mathShortcutsOpen, setMathShortcutsOpen] = useState(false);
+  const [libraryMode, setLibraryMode] = useState<'home' | 'bank'>('home');
   const [onlyBookmarked, setOnlyBookmarked] = useState(false);
+  const [onlyWithExp, setOnlyWithExp] = useState(false);
   const [hideAnswers, setHideAnswers] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [libFontScale, setLibFontScale] = useState<LibFontScale>(() => loadLibFontScale());
+  const [readingSettingsOpen, setReadingSettingsOpen] = useState(false);
+  const readingSettingsRef = React.useRef<HTMLDivElement | null>(null);
+  const [bankViewMode, setBankViewMode] = useState<'grid' | 'compact'>(() => {
+    try {
+      return localStorage.getItem('bcs_lib_view_mode') === 'compact' ? 'compact' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [shelfTab, setShelfTab] = useState<'tools' | 'games'>('tools');
+  const [dailyPanelOpen, setDailyPanelOpen] = useState(true);
   const [continueState, setContinueState] = useState<ContinueReadingState | null>(() =>
     loadContinueReading(),
   );
   const bookmarkedSet = useMemo(() => new Set(bookmarkedIds), [bookmarkedIds]);
+
+  const handleSetViewMode = (mode: 'grid' | 'compact') => {
+    setBankViewMode(mode);
+    try {
+      localStorage.setItem('bcs_lib_view_mode', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  React.useEffect(() => {
+    if (!readingSettingsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        readingSettingsRef.current &&
+        !readingSettingsRef.current.contains(e.target as Node)
+      ) {
+        setReadingSettingsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReadingSettingsOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [readingSettingsOpen]);
 
   // Edit form controlled state
   const [editCat, setEditCat] = useState('');
@@ -236,16 +291,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     () => questions.filter((q) => q.cat === 'Uncategorized').length,
     [questions],
   );
+  const withExpCount = useMemo(
+    () => questions.filter((q) => Boolean(q.exp && q.exp.trim())).length,
+    [questions],
+  );
 
   const filteredQuestions = useMemo(() => {
     const nq = normText(libQ);
     return questions.filter((q) => {
       if (onlyBookmarked && !bookmarkedSet.has(q.id)) return false;
+      if (onlyWithExp && !(q.exp && q.exp.trim())) return false;
       if (effectiveCat && q.cat !== effectiveCat) return false;
       if (!nq) return true;
       return normText(q.q + ' ' + q.opts.join(' ') + ' ' + q.cat).includes(nq);
     });
-  }, [questions, effectiveCat, libQ, onlyBookmarked, bookmarkedSet]);
+  }, [questions, effectiveCat, libQ, onlyBookmarked, onlyWithExp, bookmarkedSet]);
 
   const handleSetFontScale = (scale: LibFontScale) => {
     setLibFontScale(scale);
@@ -272,7 +332,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const handleContinueJump = () => {
     if (!continueState) return;
+    setLibraryMode('bank');
     setOnlyBookmarked(false);
+    setOnlyWithExp(false);
     onLibQChange('');
     onLibCatChange(catCounts[continueState.cat] ? continueState.cat : '');
     const targetId = continueState.questionId;
@@ -295,6 +357,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   React.useEffect(() => {
     if (!highlightQuestionRequest?.questionId) return;
+    setLibraryMode('bank');
     const targetId = highlightQuestionRequest.questionId;
     const idx = filteredQuestions.findIndex((q) => q.id === targetId);
     if (idx >= 0 && idx >= visibleLimit) {
@@ -455,175 +518,202 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }
 
   const shown = filteredQuestions.slice(0, visibleLimit);
+  const shownWithExpIds = shown.filter((q) => Boolean(q.exp && q.exp.trim())).map((q) => q.id);
+  const allShownExpanded =
+    shownWithExpIds.length > 0 && shownWithExpIds.every((id) => Boolean(expandedIds[id]));
+  const topicFilterLabel = effectiveCat
+    ? `${effectiveCat} বিষয়ের`
+    : onlyBookmarked
+      ? 'বুকমার্ক করা'
+      : onlyWithExp
+        ? 'ব্যাখ্যাসহ'
+        : libQ.trim()
+          ? 'খোঁজ করা'
+          : 'নির্বাচিত';
+
+  const handleToggleAllExp = () => {
+    if (!shownWithExpIds.length) return;
+    if (allShownExpanded) {
+      setExpandedIds((prev) => {
+        const next = { ...prev };
+        for (const id of shownWithExpIds) delete next[id];
+        return next;
+      });
+    } else {
+      setExpandedIds((prev) => {
+        const next = { ...prev };
+        for (const id of shownWithExpIds) next[id] = true;
+        return next;
+      });
+    }
+  };
 
   return (
     <div className="animate-soft-enter space-y-5">
-      {/* Primary Editorial Hero Banner */}
-      <section className="relative overflow-hidden rounded-[22px] sm:rounded-[30px] border border-[#d6ebd9] bg-[#fcfdfa] p-3.5 min-[400px]:p-4 sm:p-6 md:p-7 shadow-[0_10px_28px_-12px_rgba(5,76,47,0.12)] dark:border-[#214332] dark:bg-[#0f1f18] dark:shadow-[0_12px_30px_-14px_rgba(0,0,0,0.5)]">
-        {/* Full-bleed Layered Emerald Organic Waves Backdrop (zero vertical cutoff) */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 1000 360"
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-0 h-full w-full select-none"
+      {/* Top Mode Switcher: Clean Separation between Home & Tools vs Question Bank Reader */}
+      <nav
+        aria-label="লাইব্রেরি ভিউ নির্বাচন"
+        className="surface-card flex items-center gap-1.5 rounded-2xl p-1.5"
+      >
+        <button
+          type="button"
+          onClick={() => setLibraryMode('home')}
+          aria-current={libraryMode === 'home' ? 'page' : undefined}
+          className={`flex flex-1 min-h-[42px] items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+            libraryMode === 'home'
+              ? 'bg-emerald-deep text-white shadow-xs'
+              : 'text-ink-muted hover:bg-canvas/70 hover:text-ink'
+          }`}
         >
-          <defs>
-            <linearGradient id="prgHeroMintSweep" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#c2ebce" />
-              <stop offset="60%" stopColor="#95d7ad" />
-              <stop offset="100%" stopColor="#6bc18e" />
-            </linearGradient>
-            <linearGradient id="prgHeroMidWave" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#65c18a" />
-              <stop offset="60%" stopColor="#389e65" />
-              <stop offset="100%" stopColor="#1a7d49" />
-            </linearGradient>
-            <linearGradient id="prgHeroDeepWave" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#075936" />
-              <stop offset="60%" stopColor="#04462a" />
-              <stop offset="100%" stopColor="#06643e" />
-            </linearGradient>
-            <linearGradient id="prgHeroDeepestWave" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#043c24" />
-              <stop offset="100%" stopColor="#022818" />
-            </linearGradient>
-          </defs>
+          <Home className={`h-4 w-4 shrink-0 ${libraryMode === 'home' ? 'text-[#f0d07a]' : ''}`} />
+          <span>ড্যাশবোর্ড ও টুলস</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setLibraryMode('bank')}
+          aria-current={libraryMode === 'bank' ? 'page' : undefined}
+          className={`flex flex-1 min-h-[42px] items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+            libraryMode === 'bank'
+              ? 'bg-emerald-deep text-white shadow-xs'
+              : 'text-ink-muted hover:bg-canvas/70 hover:text-ink'
+          }`}
+        >
+          <BookOpen className={`h-4 w-4 shrink-0 ${libraryMode === 'bank' ? 'text-[#f0d07a]' : ''}`} />
+          <span>প্রশ্নব্যাংক</span>
+          <span
+            className={`text-[11px] font-semibold tabular-nums ${
+              libraryMode === 'bank' ? 'text-white/80' : 'text-ink-soft'
+            }`}
+          >
+            ({toBanglaDigits(questions.length)})
+          </span>
+        </button>
+      </nav>
 
-          {/* Top-right sage curve sweeping from top border to right border */}
-          <path
-            d="M 640,0 C 700,55 790,115 895,110 C 945,108 980,75 1000,45 L 1000,0 Z"
-            fill="url(#prgHeroMintSweep)"
-            className="opacity-75 dark:opacity-25"
-          />
+      {/* Compact Top Sync & Offline Strip (always easy to reach) */}
+      <div className="surface-card flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px] sm:px-3.5 sm:text-xs">
+        <div className="flex min-w-0 items-center gap-1.5 text-ink-muted">
+          <span className="truncate font-medium">
+            সিঙ্ক: {formatRelativeTime(sync.last)}
+          </span>
+          {offlinePackCount > 0 && (
+            <span className="hidden min-[380px]:inline shrink-0 font-semibold text-emerald-brand tabular-nums">
+              · অফলাইন {toBanglaDigits(offlinePackCount)}
+            </span>
+          )}
+          {offlineQueueCount > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-warn tabular-nums">
+              <WifiOff className="h-[14px] w-[14px] shrink-0" strokeWidth={2} />
+              {toBanglaDigits(offlineQueueCount)}
+            </span>
+          )}
+          {syncStatus === 'er' && (
+            <span className="shrink-0 font-semibold text-bad">· সমস্যা</span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onSaveOfflinePack && (
+            <button
+              type="button"
+              onClick={onSaveOfflinePack}
+              title="অফলাইন প্যাক সেভ করুন"
+              aria-label="অফলাইন প্যাক সেভ করুন"
+              className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line bg-canvas/70 px-2.5 text-[11.5px] font-semibold text-ink hover:border-emerald-brand/50 hover:text-emerald-brand transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Download className="h-[15px] w-[15px] text-emerald-brand shrink-0" strokeWidth={2} />
+              <span className="hidden sm:inline">অফলাইন প্যাক</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSyncNow}
+            disabled={syncing}
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-emerald-deep px-3 text-[11.5px] font-bold text-white hover:bg-emerald-hover disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <RefreshCw className={`h-[14px] w-[14px] shrink-0 ${syncing ? 'animate-spin' : ''}`} strokeWidth={2} />
+            <span>{syncing ? 'সিঙ্ক…' : 'Sync'}</span>
+          </button>
+        </div>
+      </div>
 
-          {/* Bottom-right outer soft green ribbon */}
-          <path
-            d="M 580,360 C 680,305 785,285 885,245 C 945,220 985,180 1000,135 L 1000,360 Z"
-            fill="url(#prgHeroMidWave)"
-            className="opacity-80 dark:opacity-35"
-          />
-
-          {/* Bottom-right deep emerald wave */}
-          <path
-            d="M 675,360 C 760,318 845,302 920,265 C 965,242 988,208 1000,175 L 1000,360 Z"
-            fill="url(#prgHeroDeepWave)"
-            className="dark:opacity-90"
-          />
-
-          {/* Bottom-right corner deepest contour */}
-          <path
-            d="M 775,360 C 845,332 910,315 955,282 C 985,260 995,232 1000,210 L 1000,360 Z"
-            fill="url(#prgHeroDeepestWave)"
-            className="dark:opacity-95"
-          />
-        </svg>
-
-        <div className="relative z-10 flex items-center justify-between gap-3 min-[400px]:gap-4 sm:gap-6 md:gap-8">
-          {/* Left Content Column */}
-          <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
-            {/* Kicker with extending thin hairline */}
-            <div className="flex items-center gap-1.5 sm:gap-2.5">
-              <GraduationCap
-                className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5 shrink-0 text-[#055a36] dark:text-[#6fdba8]"
-                aria-hidden="true"
-              />
-              <span className="truncate text-[11px] min-[390px]:text-[12px] sm:text-[13.5px] font-bold tracking-tight text-[#055a36] dark:text-[#9de8c5]">
-                প্রজ্ঞাচর্চা · বিসিএস ও প্রিলিমিনারি প্রস্তুতি
-              </span>
-              <span
-                aria-hidden="true"
-                className="hidden sm:block h-[1.5px] flex-1 max-w-[120px] rounded-full bg-[#0a633d]/20 dark:bg-[#6fdba8]/25"
-              />
+      {libraryMode === 'home' && (
+        <div className="space-y-5">
+      {/* Primary Editorial Hero Banner (matches the page's native parchment-brass-emerald system) */}
+      <section className="editorial-banner relative overflow-hidden rounded-3xl px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="relative z-10 flex items-center justify-between gap-3 sm:gap-6">
+          {/* Left Copy Column */}
+          <div className="min-w-0 flex-1 py-0.5">
+            {/* Unboxed Clean Kicker */}
+            <div className="flex items-center gap-1.5 text-[11.5px] sm:text-[12.5px] font-bold text-emerald-brand dark:text-[#74e0b5]">
+              <GraduationCap className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">প্রজ্ঞাচর্চা · বিসিএস প্রস্তুতি</span>
             </div>
 
-            {/* Soft Mint Stats Capsule Bar */}
-            <div className="inline-flex max-w-full flex-wrap items-center gap-x-2 min-[400px]:gap-x-2.5 sm:gap-x-3.5 gap-y-1 rounded-full border border-[#cce9d6] bg-[#e4f6eb]/95 px-2.5 py-1 sm:px-4 sm:py-1.5 text-[10px] min-[400px]:text-[11.5px] sm:text-[13px] font-bold text-[#20332b] shadow-[0_2px_8px_-2px_rgba(6,92,55,0.08)] backdrop-blur-[2px] tabular-nums dark:border-[#2a5441] dark:bg-[#193629]/92 dark:text-[#e3f4ec]">
-              <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
-                <BookOpen
-                  className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#07663e] dark:text-[#6fdba8] shrink-0"
-                  aria-hidden="true"
-                />
-                {toBanglaDigits(questions.length)} প্রশ্ন
-              </span>
-              <span
-                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/28 dark:bg-[#6fdba8]/30"
-                aria-hidden="true"
-              />
-              <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
-                <Layers
-                  className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#07663e] dark:text-[#6fdba8] shrink-0"
-                  aria-hidden="true"
-                />
-                {toBanglaDigits(catNames.length)} বিষয়
-              </span>
-              <span
-                className="h-3 sm:h-3.5 w-[1.5px] rounded-full bg-[#0a7346]/28 dark:bg-[#6fdba8]/30"
-                aria-hidden="true"
-              />
-              <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
-                <Clock
-                  className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#07663e] dark:text-[#6fdba8] shrink-0"
-                  aria-hidden="true"
-                />
-                {toBanglaDigits(sessionCount)} সেশন
-              </span>
-            </div>
+            {/* Balanced Headline with app's signature editorial underline */}
+            <h2 className="mt-1 inline-block text-[20px] min-[390px]:text-[22px] sm:text-[26px] md:text-[28px] font-extrabold leading-[1.2] tracking-tight text-emerald-deep dark:text-ink [text-wrap:balance]">
+              আজকের প্রস্তুতি শুরু করুন
+              <span className="editorial-underline" />
+            </h2>
 
-            {/* Bold Emerald Headline + Two-Tone Progress Underline */}
-            <div>
-              <h2 className="text-[17px] min-[360px]:text-[18.5px] min-[400px]:text-[21px] min-[480px]:text-[23px] sm:text-[27px] md:text-[31px] lg:text-[34px] font-extrabold leading-[1.2] tracking-tight text-[#045b36] dark:text-[#eefaf4]">
-                আজকের প্রস্তুতি শুরু করুন
-              </h2>
-              <div
-                aria-hidden="true"
-                className="mt-1.5 h-[3.5px] sm:h-[4px] w-[80%] max-w-[220px] sm:max-w-[320px] overflow-hidden rounded-full bg-gradient-to-r from-[#0a7346]/25 via-[#0a7346]/12 to-transparent dark:from-[#49c590]/30 dark:via-[#49c590]/12"
-              >
-                <span className="block h-full w-[52%] rounded-full bg-[#077145] dark:bg-[#3cc088]" />
-              </div>
-              <p className="mt-2 max-w-xl text-[11px] min-[380px]:text-[12px] sm:text-[14px] md:text-[15px] font-medium leading-relaxed text-[#323f3b] dark:text-[#c7d9d0]">
-                বিষয়ভিত্তিক ব্যাখ্যাসহ অনুশীলন কিংবা সময়নিয়ন্ত্রিত মডেল টেস্ট বেছে নিন
-              </p>
+            {/* Calm Supporting Copy */}
+            <p className="mt-1.5 max-w-lg text-[12px] sm:text-[13.5px] font-medium leading-snug text-ink-muted">
+              বিষয়ভিত্তিক ব্যাখ্যাসহ অনুশীলন কিংবা সময়নিয়ন্ত্রিত মডেল টেস্ট বেছে নিন
+            </p>
+
+            {/* Clean Unboxed Inline Metadata (banner-compact, zero pill, zero dangling dividers) */}
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-[12.5px] font-semibold text-ink-muted tabular-nums">
+              <span className="whitespace-nowrap">
+                <strong className="font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                  {toBanglaDigits(questions.length.toLocaleString('en-US'))}
+                </strong>{' '}
+                প্রশ্ন
+              </span>
+              <span aria-hidden="true" className="text-brass/70">·</span>
+              <span className="whitespace-nowrap">
+                <strong className="font-extrabold text-emerald-deep dark:text-ink">
+                  {toBanglaDigits(catNames.length)}
+                </strong>{' '}
+                বিষয়
+              </span>
+              <span aria-hidden="true" className="text-brass/70">·</span>
+              <span className="whitespace-nowrap">
+                <strong className="font-extrabold text-emerald-deep dark:text-ink">
+                  {toBanglaDigits(sessionCount)}
+                </strong>{' '}
+                সেশন
+              </span>
             </div>
           </div>
 
-          {/* Right Illustration Column with coupled circular aura */}
-          <div className="shrink-0 flex items-center justify-center self-center pl-1 sm:pl-2">
+          {/* Centered Medallion Framing Books & Cap Artwork */}
+          <div className="shrink-0 flex items-center justify-center self-center">
             {!heroImgFailed ? (
-              <div className="relative flex items-center justify-center w-[90px] min-[360px]:w-[100px] min-[400px]:w-[116px] min-[480px]:w-[136px] sm:w-[172px] md:w-[204px] lg:w-[226px] aspect-[483/327] select-none">
-                {/* Soft Circular Mint Aura Spotlight - scaled to cleanly frame books, cap, and leaves */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-[-14%] sm:inset-[-18%] rounded-full bg-gradient-to-br from-[#ebf8f0] via-[#daf2e3] to-[#c7ecd4] dark:from-[#1b3a2d]/90 dark:via-[#142e23]/90 dark:to-[#0f241c]/90 shadow-[0_4px_24px_-4px_rgba(6,90,54,0.14),inset_0_1px_4px_rgba(255,255,255,0.85)] border border-[#d2edd9]/80 dark:border-[#2a5542]"
-                />
-
-                {/* Soft ground shadow under books */}
+              <div className="relative flex h-[96px] w-[96px] min-[400px]:h-[108px] min-[400px]:w-[108px] sm:h-[128px] sm:w-[128px] md:h-[138px] md:w-[138px] items-center justify-center rounded-full border border-brass/24 bg-gradient-to-br from-[#fffaf0]/92 via-[#f4efe0]/88 to-[#dfece0]/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_6px_16px_-8px_rgba(6,78,59,0.2)] dark:border-brass/25 dark:from-[#262319]/85 dark:via-[#1e261f]/85 dark:to-[#16271f]/90 select-none">
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-[4%] left-[10%] right-[10%] h-[16%] rounded-[100%] bg-[#084b2e]/16 blur-[3px] dark:bg-black/40"
+                  className="pointer-events-none absolute bottom-[14%] left-[20%] right-[20%] h-[9%] rounded-[100%] bg-[#4a320b]/18 blur-[3px] dark:bg-black/45"
                 />
-
-                {/* Books & Cap Graphic */}
                 <img
                   src={heroBooksCapImg}
                   alt="বিসিএস প্রস্তুতির বই ও গ্র্যাজুয়েশন ক্যাপ"
                   referrerPolicy="no-referrer"
                   onError={() => setHeroImgFailed(true)}
-                  className="relative z-10 w-full h-full object-contain drop-shadow-[0_6px_14px_rgba(4,62,38,0.12)] select-none pointer-events-none"
+                  className="relative z-10 h-[84%] w-[84%] -translate-y-[2%] object-contain drop-shadow-[0_4px_10px_rgba(6,78,59,0.14)] select-none pointer-events-none"
                 />
               </div>
             ) : (
               <div
                 aria-hidden="true"
-                className="flex h-16 w-16 sm:h-24 sm:w-24 items-center justify-center rounded-full border border-[#cce9d6] bg-[#e9f6ee] text-[#055a36] shadow-sm dark:border-[#28503d] dark:bg-[#163628] dark:text-[#6fdba8]"
+                className="flex h-16 w-16 sm:h-24 sm:w-24 items-center justify-center rounded-full border border-brass/24 bg-surface/85 text-emerald-deep dark:text-[#74e0b5]"
               >
-                <GraduationCap className="h-8 w-8 sm:h-12 sm:w-12" />
+                <GraduationCap className="h-7 w-7 sm:h-11 sm:w-11" />
               </div>
             )}
           </div>
         </div>
       </section>
 
-      {/* Primary Action Tiles (cleanly separated, zero nested card clutter) */}
+      {/* Primary Action Tiles (strong contrast beneath the light editorial hero) */}
       <section className="space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
@@ -673,106 +763,252 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </button>
         </div>
 
-        {/* Clean Quick Tools Grid */}
-        <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
-          <button
-            type="button"
-            onClick={onOpenMistakeNotebook}
-            className={`flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all active:scale-[0.97] cursor-pointer ${
-              dueMistakeCount > 0
-                ? 'border-bad/45 bg-bad-bg/75 hover:border-bad/70 hover:bg-bad-bg/95'
-                : 'border-line bg-surface hover:border-bad/45 hover:bg-bad-bg/45'
-            }`}
-          >
-            <BookOpenCheck className="h-4 w-4 shrink-0 text-bad" />
-            <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-              ভুল খাতা
-              <span className="ml-1 text-[11px] font-medium text-ink-muted tabular-nums">
-                {dueMistakeCount > 0
-                  ? `(আজ ${toBanglaDigits(dueMistakeCount)})`
-                  : `(${toBanglaDigits(mistakeCount)})`}
-              </span>
+        {/* Dedicated Direct Blog & Tips Button */}
+        <button
+          type="button"
+          onClick={onOpenBlog}
+          className="group w-full flex items-center justify-between gap-3 rounded-2xl border border-emerald-brand/28 bg-gradient-to-r from-[#eefaf2] via-surface to-[#fbf7ea] px-4 py-3.5 sm:px-5 sm:py-4 text-left text-ink shadow-[var(--shadow-card)] transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-brand/65 hover:shadow-[var(--shadow-card-hover)] active:translate-y-0 active:scale-[0.99] dark:border-[#2a4a39] dark:from-[#12261c] dark:via-[#16261f] dark:to-[#1d231a] cursor-pointer"
+        >
+          <div className="min-w-0 flex items-center gap-3.5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-brand/25 bg-emerald-tint text-emerald-brand dark:border-[#34654d] dark:bg-[#1f4231] dark:text-[#6fdba8]">
+              <Newspaper className="h-5 w-5" />
             </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onStartBookmarkExam?.('exam')}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
-          >
-            <Bookmark className={`h-4 w-4 shrink-0 text-brass ${bookmarkedIds.length ? 'fill-current' : ''}`} />
-            <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-              <span className="sm:hidden">বুকমার্ক</span>
-              <span className="hidden sm:inline">বুকমার্ক পরীক্ষা</span>
-              <span className="ml-1 text-[11px] font-medium text-ink-muted tabular-nums">
-                ({toBanglaDigits(bookmarkedIds.length)})
-              </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenChallengeModal}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
-          >
-            <Swords className="h-4 w-4 shrink-0 text-brass" />
-            <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-              <span className="sm:hidden">চ্যালেঞ্জ</span>
-              <span className="hidden sm:inline">লাইভ চ্যালেঞ্জ</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMathShortcutsOpen(true)}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/55 active:scale-[0.97] cursor-pointer"
-          >
-            <Calculator className="h-4 w-4 shrink-0 text-emerald-brand" />
-            <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-              <span className="sm:hidden">ম্যাথ</span>
-              <span className="hidden sm:inline">ম্যাথ শর্টকাট</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAnimations}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-brass/70 hover:bg-brass-tint/55 active:scale-[0.97] cursor-pointer"
-          >
-            <Film className="h-4 w-4 shrink-0 text-brass" />
-            <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-              <span className="sm:hidden">অ্যানিমেশন</span>
-              <span className="hidden sm:inline">অ্যানিমেশন ক্লাস</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenBlog}
-            className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-2 sm:px-3 text-ink shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/55 active:scale-[0.97] cursor-pointer"
-          >
-            <Newspaper className="h-4 w-4 shrink-0 text-emerald-brand" />
-            <span className="truncate text-[12px] font-semibold leading-tight whitespace-nowrap">
-              ব্লগ ও টিপস
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenGames}
-            className="group hero-surface flex min-h-[42px] flex-row items-center justify-center gap-2 rounded-xl px-3 py-2 text-white transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer"
-          >
-            <Gamepad2 className="h-4 w-4 shrink-0 text-[#f0d07a]" />
-            <span className="truncate text-[12.5px] font-bold leading-tight whitespace-nowrap">
-              গেম ঘর
-            </span>
-            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#f0d07a] transition-transform duration-150 group-hover:translate-x-0.5 sm:hidden" />
-          </button>
-          {onOpenOmr && (
+            <div className="min-w-0">
+              <div className="text-[15.5px] sm:text-[16px] font-bold text-ink leading-snug">
+                ব্লগ ও প্রস্তুতি টিপস
+              </div>
+              <p className="mt-0.5 text-xs leading-relaxed text-ink-muted truncate sm:whitespace-normal">
+                বিসিএস গাইডলাইন, শর্টকাট কৌশল ও বিষয়ভিত্তিক বিশ্লেষণ পড়ুন
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-brand/30 bg-surface px-3.5 text-xs font-bold text-emerald-deep whitespace-nowrap transition-colors group-hover:border-emerald-brand group-hover:bg-emerald-brand group-hover:text-white dark:border-[#34654d] dark:bg-[#1a3327] dark:text-[#86e3b6] dark:group-hover:bg-emerald-brand dark:group-hover:text-white">
+            <span>ব্লগ দেখুন</span>
+            <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+          </span>
+        </button>
+
+        {/* Unified Compact Study Tools & Mini-Games Shelf */}
+        <div className="surface-card rounded-2xl p-3 sm:p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl border border-line bg-canvas p-0.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setShelfTab('tools')}
+                className={`rounded-lg px-2.5 sm:px-3 py-1.5 text-[11.5px] sm:text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  shelfTab === 'tools'
+                    ? 'bg-emerald-deep text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                স্টাডি টুলস ({toBanglaDigits(5 + (onOpenOmr ? 1 : 0) + (onOpenSquadRoom ? 1 : 0) + (onOpenSyllabus ? 1 : 0))})
+              </button>
+              {onOpenArena && (
+                <button
+                  type="button"
+                  onClick={() => setShelfTab('games')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3 py-1.5 text-[11.5px] sm:text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                    shelfTab === 'games'
+                      ? 'bg-emerald-deep text-white shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>গেম ({toBanglaDigits(9)})</span>
+                </button>
+              )}
+            </div>
+
             <button
               type="button"
-              onClick={onOpenOmr}
-              className="flex min-h-[42px] flex-row items-center justify-center gap-1.5 rounded-xl border border-[#cbb988] bg-[#fbf6e6] px-3 py-2 text-[#1d231e] shadow-[var(--shadow-card)] transition-all hover:border-emerald-brand active:scale-[0.98] dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2] cursor-pointer"
+              onClick={() => {
+                setLibraryMode('bank');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] sm:text-xs font-bold text-emerald-brand hover:bg-emerald-tint/60 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <FileCheck2 className="h-4 w-4 shrink-0 text-emerald-brand" />
-              <span className="truncate text-[12.5px] font-bold leading-tight whitespace-nowrap">
-                OMR পরীক্ষা
-              </span>
+              <span>প্রশ্নব্যাংক</span>
+              <ArrowRight className="h-3.5 w-3.5" />
             </button>
+          </div>
+
+          {shelfTab === 'tools' ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={onOpenMistakeNotebook}
+                className={`flex min-h-[48px] items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-ink transition-all active:scale-[0.98] cursor-pointer ${
+                  dueMistakeCount > 0
+                    ? 'border-bad/45 bg-bad-bg/70 hover:border-bad/70 hover:bg-bad-bg/90'
+                    : 'border-line bg-canvas/55 hover:border-bad/45 hover:bg-bad-bg/45'
+                }`}
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-bad-bg border border-bad/25 text-bad">
+                  <BookOpenCheck className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-bold leading-tight">ভুল খাতা</p>
+                  <p className={`truncate text-[10.5px] font-medium tabular-nums ${dueMistakeCount > 0 ? 'text-bad font-semibold' : 'text-ink-soft'}`}>
+                    {dueMistakeCount > 0
+                      ? `আজ ${toBanglaDigits(dueMistakeCount)}টি বাকি`
+                      : `${toBanglaDigits(mistakeCount)}টি সংরক্ষিত`}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onStartBookmarkExam?.('exam')}
+                className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
+                  <Bookmark className={`h-3.5 w-3.5 ${bookmarkedIds.length ? 'fill-current' : ''}`} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-bold leading-tight">বুকমার্ক</p>
+                  <p className="truncate text-[10.5px] text-ink-soft tabular-nums">
+                    {toBanglaDigits(bookmarkedIds.length)}টি প্রশ্ন
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenChallengeModal}
+                className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
+                  <Swords className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-bold leading-tight">লাইভ চ্যালেঞ্জ</p>
+                  <p className="truncate text-[10.5px] text-ink-soft">বন্ধুর সাথে</p>
+                </div>
+              </button>
+
+              {onOpenOmr && (
+                <button
+                  type="button"
+                  onClick={onOpenOmr}
+                  className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#cbb988] bg-[#fbf6e6] px-2.5 py-2 text-left text-[#1d231e] transition-all hover:border-emerald-brand active:scale-[0.98] dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2] cursor-pointer"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint border border-emerald-brand/25 text-emerald-brand">
+                    <FileCheck2 className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-bold leading-tight">OMR পরীক্ষা</p>
+                    <p className="truncate text-[10.5px] opacity-75">বৃত্ত ভরাট</p>
+                  </div>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setMathShortcutsOpen(true)}
+                className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/45 active:scale-[0.98] cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand">
+                  <Calculator className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-bold leading-tight">ম্যাথ শর্টকাট</p>
+                  <p className="truncate text-[10.5px] text-ink-soft">দ্রুত সূত্র</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAnimations}
+                className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
+                  <Film className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-bold leading-tight">অ্যানিমেশন</p>
+                  <p className="truncate text-[10.5px] text-ink-soft">ভিডিও ক্লাস</p>
+                </div>
+              </button>
+
+              {onOpenSquadRoom && (
+                <button
+                  type="button"
+                  onClick={onOpenSquadRoom}
+                  className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/45 active:scale-[0.98] cursor-pointer"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand">
+                    <Users className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-bold leading-tight">স্টাডি রুম</p>
+                    <p className="truncate text-[10.5px] text-ink-soft">দলগত পড়া</p>
+                  </div>
+                </button>
+              )}
+
+              {onOpenSyllabus && (
+                <button
+                  type="button"
+                  onClick={onOpenSyllabus}
+                  className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/45 active:scale-[0.98] cursor-pointer"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand">
+                    <ClipboardCheck className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-bold leading-tight">সিলেবাস</p>
+                    <p className="truncate text-[10.5px] text-ink-soft">অগ্রগতি ট্র্যাক</p>
+                  </div>
+                </button>
+              )}
+            </div>
+          ) : (
+            onOpenArena && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: 'spin', label: 'ডেইলি স্পিন', sub: 'বোনাস XP', Icon: Gift, tone: 'text-warn bg-warn-bg border-warn-line' },
+                      { id: 'sprint', label: 'র‍্যাপিড স্প্রিন্ট', sub: '৬০ সে. চ্যালেঞ্জ', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+                      { id: 'word', label: 'শব্দ ধাঁধা', sub: 'শূন্যস্থান পূরণ', Icon: SpellCheck, tone: 'text-emerald-brand bg-emerald-tint/60 border-ok-line' },
+                      { id: 'memory', label: 'মেমোরি ম্যাচ', sub: 'সাল ও লেখক', Icon: Grid2x2, tone: 'text-brass bg-brass-tint/50 border-brass-line' },
+                      { id: 'timeline', label: 'টাইমলাইন', sub: 'ইতিহাস ক্রম', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+                      { id: 'tf', label: 'সত্য/মিথ্যা', sub: '৫ সেকেন্ডে উত্তর', Icon: Swords, tone: 'text-warn bg-warn-bg border-warn-line' },
+                      { id: 'ghost', label: 'Ghost ডুয়েল', sub: 'নিজের সাথে রেস', Icon: Swords, tone: 'text-bad bg-bad-bg border-bad/25' },
+                      { id: 'swipe', label: 'সোয়াইপ কার্ড', sub: 'দ্রুত রিভিশন', Icon: Layers, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+                    ] as const
+                  ).map(({ id, label, sub, Icon, tone }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onOpenArena(id)}
+                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/65 px-2.5 py-2 text-left transition-colors hover:border-emerald-brand/60 hover:bg-emerald-tint/25 active:scale-[0.98] cursor-pointer"
+                    >
+                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${tone}`}>
+                        <Icon className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[12px] font-bold text-ink truncate leading-tight">{label}</p>
+                        <p className="text-[10.5px] text-ink-soft truncate">{sub}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenGames}
+                  className="group hero-surface flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-white transition-all hover:brightness-110 active:scale-[0.99] cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Gamepad2 className="h-4 w-4 shrink-0 text-[#f0d07a]" />
+                    <span className="truncate text-xs sm:text-[13px] font-bold">
+                      গেম ঘর — আরও গেম তালিকা খুলুন
+                    </span>
+                  </div>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-[#f0d07a] transition-transform group-hover:translate-x-0.5" />
+                </button>
+              </div>
+            )
           )}
         </div>
       </section>
@@ -837,186 +1073,163 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </button>
       )}
 
-      {/* Feature 2: Dashboard Daily Goal & Live Contest Countdown */}
-      <ContestCountdownBanner
-        userStats={userStats}
-        userRank={userRank}
-        dailyQuestionGoal={dailyQuestionGoal}
-        todayQuestionCount={todayQuestionCount}
-        onChangeDailyGoal={onChangeDailyGoal}
-        onGoContest={onGoContest}
-      />
-
-      {/* Feature 12: Daily Challenge (10 curated questions per Bangladesh day) */}
-      <DailyChallengeCard
-        questions={questions}
-        onReportMistake={onReportMistake}
-        bookmarkedIds={bookmarkedIds}
-        onToggleBookmark={onToggleBookmark}
-      />
-
-      {/* Exam Countdown & Study Dashboard */}
-      <ExamCountdownCard
-        totalQuestions={questions.length}
-        attemptedTotal={userStats.attemptedTotal}
-        todayQuestionCount={todayQuestionCount}
-        syllabusCoverage={syllabusCoverage}
-        onOpenSyllabus={onOpenSyllabus}
-        onStartPractice={() => onQuickStart('practice')}
-      />
-
-      {/* Interactive Study Arena Launcher (6 fun mini-games & revision modes) */}
-      {onOpenArena && (
-        <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm sm:text-[15px] font-bold text-ink">
-                মজার অনুশীলন ও মিনি-গেম জোন
-              </h3>
-              <p className="text-[11.5px] text-ink-muted">
-                বোরিং না লেগেই খেলতে খেলতে বিসিএস প্রস্তুতি ঝালিয়ে নিন
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenArena('spin')}
-              className="text-xs font-bold text-emerald-brand hover:underline shrink-0 cursor-pointer"
-            >
-              সব দেখুন ›
-            </button>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {(
-              [
-                { id: 'spin', label: 'ডেইলি স্পিন', sub: 'বোনাস XP', Icon: Gift, tone: 'text-warn bg-warn-bg border-warn-line' },
-                { id: 'sprint', label: 'র‍্যাপিড স্প্রিন্ট', sub: '৬০ সে. চ্যালেঞ্জ', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
-                { id: 'word', label: 'শব্দ ধাঁধা', sub: 'হ্যাংম্যান/শূন্যস্থান', Icon: SpellCheck, tone: 'text-emerald-brand bg-emerald-tint/60 border-ok-line' },
-                { id: 'memory', label: 'মেমোরি ম্যাচ', sub: 'সাল ও লেখক', Icon: Grid2x2, tone: 'text-brass bg-brass-tint/50 border-brass-line' },
-                { id: 'timeline', label: 'টাইমলাইন সাজানো', sub: 'ইতিহাস ক্রম', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
-                { id: 'tf', label: 'সত্য/মিথ্যা বজ্রপাত', sub: '৫ সেকেন্ডে উত্তর', Icon: Swords, tone: 'text-warn bg-warn-bg border-warn-line' },
-                { id: 'ghost', label: 'Ghost ডুয়েল', sub: 'নিজের সাথে রেস', Icon: Swords, tone: 'text-bad bg-bad-bg border-bad/25' },
-                { id: 'swipe', label: 'সোয়াইপ রিভিশন', sub: 'ডানে-বামে কার্ড', Icon: Layers, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
-              ] as const
-            ).map(({ id, label, sub, Icon, tone }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => onOpenArena(id)}
-                className="flex flex-col items-start gap-2 rounded-xl border border-line bg-canvas/65 p-3 text-left transition-colors hover:border-emerald-brand/60 hover:bg-emerald-tint/25 cursor-pointer"
-              >
-                <span className={`flex h-8 w-8 items-center justify-center rounded-lg border ${tone}`}>
-                  <Icon className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-ink truncate">{label}</p>
-                  <p className="text-[10.5px] text-ink-soft truncate">{sub}</p>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Sync Bar & Quick Actions */}
-      <div className="surface-card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl p-4 text-sm overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 text-ink-muted min-w-0">
-          <span className="truncate text-[13.5px] font-medium">
-            Google Sheet সিঙ্ক · শেষ: {formatRelativeTime(sync.last)}
-          </span>
-          {offlinePackCount > 0 && (
-            <span className="text-[11.5px] font-semibold text-emerald-brand tabular-nums shrink-0">
-              · অফলাইন প্যাক: {toBanglaDigits(offlinePackCount)}
-            </span>
-          )}
-          {offlineQueueCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-warn tabular-nums shrink-0">
-              <WifiOff className="h-3 w-3" />
-              সিঙ্ক বাকি: {toBanglaDigits(offlineQueueCount)}
-            </span>
-          )}
-          {syncStatus === 'er' && (
-            <span className="font-semibold text-bad shrink-0">· সমস্যা</span>
-          )}
+      {/* Collapsible Daily Goal, Contest Countdown & Challenge Shelf */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-ink-muted">
+            দৈনিক চ্যালেঞ্জ ও কাউন্টডাউন
+          </h3>
+          <button
+            type="button"
+            onClick={() => setDailyPanelOpen((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-emerald-brand hover:bg-emerald-tint/50 transition-colors cursor-pointer"
+          >
+            {dailyPanelOpen ? (
+              <>
+                <span>সংক্ষিপ্ত করুন</span>
+                <ChevronUp className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                <span>বিস্তারিত দেখুন</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </>
+            )}
+          </button>
         </div>
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
-          {onOpenSyllabus && (
+
+        {dailyPanelOpen && (
+          <div className="space-y-4">
+            <ContestCountdownBanner
+              userStats={userStats}
+              userRank={userRank}
+              dailyQuestionGoal={dailyQuestionGoal}
+              todayQuestionCount={todayQuestionCount}
+              onChangeDailyGoal={onChangeDailyGoal}
+              onGoContest={onGoContest}
+            />
+
+            <DailyChallengeCard
+              questions={questions}
+              onReportMistake={onReportMistake}
+              bookmarkedIds={bookmarkedIds}
+              onToggleBookmark={onToggleBookmark}
+            />
+
+            <ExamCountdownCard
+              totalQuestions={questions.length}
+              attemptedTotal={userStats.attemptedTotal}
+              todayQuestionCount={todayQuestionCount}
+              syllabusCoverage={syllabusCoverage}
+              onOpenSyllabus={onOpenSyllabus}
+              onStartPractice={() => onQuickStart('practice')}
+            />
+          </div>
+        )}
+      </section>
+
+      {/* Resources & Revision Actions */}
+      <div className="surface-card rounded-2xl p-4 text-sm overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <span className="text-[12px] font-bold text-ink-soft shrink-0">
+            রিসোর্স ও রিভিশন
+          </span>
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
+            {onOpenSubmitQuestion && (
+              <button
+                type="button"
+                onClick={onOpenSubmitQuestion}
+                className="btn-secondary w-full sm:w-auto min-h-[38px] px-3 text-[12.5px]"
+              >
+                <FilePlus2 className="h-3.5 w-3.5 text-brass shrink-0" />
+                <span className="truncate">প্রশ্ন জমা দিন</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={onOpenSyllabus}
-              className="btn-secondary w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px]"
+              onClick={onOpenGuide}
+              className="btn-secondary w-full sm:w-auto min-h-[38px] px-3 text-[12.5px]"
             >
-              <ClipboardCheck className="h-4 w-4 text-emerald-brand shrink-0" />
-              <span className="truncate">সিলেবাস</span>
+              <FileDown className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
+              <span className="truncate">PDF গাইড</span>
             </button>
-          )}
-          {onSaveOfflinePack && (
-            <button
-              type="button"
-              onClick={onSaveOfflinePack}
-              className="btn-secondary w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px]"
-            >
-              <Download className="h-4 w-4 text-emerald-brand shrink-0" />
-              <span className="truncate">অফলাইন প্যাক</span>
-            </button>
-          )}
-          {onOpenSubmitQuestion && (
-            <button
-              type="button"
-              onClick={onOpenSubmitQuestion}
-              className="btn-secondary w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px]"
-            >
-              <FilePlus2 className="h-4 w-4 text-brass shrink-0" />
-              <span className="truncate">প্রশ্ন জমা দিন</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenGuide}
-            className="btn-secondary w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px]"
-          >
-            <FileDown className="h-4 w-4 text-emerald-brand shrink-0" />
-            <span className="truncate">PDF গাইড</span>
-          </button>
-          {onOpenRevisionBooklet && (
-            <button
-              type="button"
-              onClick={onOpenRevisionBooklet}
-              className="btn-secondary w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px]"
-              title="বুকমার্ক, ভুল খাতা ও ম্যাথ সূত্র নিয়ে পার্সোনাল PDF"
-            >
-              <Printer className="h-4 w-4 text-brass shrink-0" />
-              <span className="truncate">রিভিশন PDF</span>
-            </button>
-          )}
-          {onToggleFocusMode && (
-            <button
-              type="button"
-              onClick={onToggleFocusMode}
-              className={`w-full sm:w-auto min-h-[42px] px-3 sm:px-3.5 text-[13px] ${
-                focusMode
-                  ? 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-ok-line bg-emerald-tint font-semibold text-emerald-deep cursor-pointer'
-                  : 'btn-secondary'
-              }`}
-              title="সাইডবার লুকিয়ে শান্ত পরিবেশে পড়ুন"
-            >
-              <BookOpen className="h-4 w-4 shrink-0" />
-              <span className="truncate">{focusMode ? 'ফোকাস চালু' : 'ফোকাস মোড'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onSyncNow}
-            disabled={syncing}
-            className={`btn-primary w-full sm:w-auto min-h-[42px] px-4 text-[13px] ${
-              onOpenSubmitQuestion ? 'col-span-2 sm:col-span-1' : ''
-            }`}
-          >
-            <RefreshCw className={`h-4 w-4 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
-            <span className="truncate">{syncing ? 'সিঙ্ক হচ্ছে…' : 'এখনই sync'}</span>
-          </button>
+            {onOpenRevisionBooklet && (
+              <button
+                type="button"
+                onClick={onOpenRevisionBooklet}
+                className="btn-secondary w-full sm:w-auto min-h-[38px] px-3 text-[12.5px]"
+                title="বুকমার্ক, ভুল খাতা ও ম্যাথ সূত্র নিয়ে পার্সোনাল PDF"
+              >
+                <Printer className="h-3.5 w-3.5 text-brass shrink-0" />
+                <span className="truncate">রিভিশন PDF</span>
+              </button>
+            )}
+            {onToggleFocusMode && (
+              <button
+                type="button"
+                onClick={onToggleFocusMode}
+                className={`w-full sm:w-auto min-h-[38px] px-3 text-[12.5px] ${
+                  focusMode
+                    ? 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-ok-line bg-emerald-tint font-semibold text-emerald-deep cursor-pointer'
+                    : 'btn-secondary'
+                }`}
+                title="সাইডবার লুকিয়ে শান্ত পরিবেশে পড়ুন"
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{focusMode ? 'ফোকাস চালু' : 'ফোকাস মোড'}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
+      {/* Admin Backup & Restore (kept cleanly on Home tab so Question Bank stays distraction-free) */}
+      {isAdmin && (
+        <section className="surface-card rounded-2xl p-5">
+          <h3 className="text-sm font-bold text-ink">Backup ও ডেটা ব্যবস্থাপনা (Admin)</h3>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onBackup}
+              className="btn-secondary h-9 px-3.5 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Backup নামান
+            </button>
+            <label className="btn-secondary h-9 px-3.5 text-xs cursor-pointer">
+              <Upload className="h-3.5 w-3.5" />
+              Restore
+              <input
+                type="file"
+                accept=".json"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    onRestore(file);
+                    e.target.value = '';
+                  } else {
+                    onToast('কোনো ফাইল বাছাই করা হয়নি।');
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={onWipe}
+              className="btn-danger h-9 px-3.5 text-xs"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              সব মুছুন
+            </button>
+          </div>
+        </section>
+      )}
+        </div>
+      )}
+
+      {libraryMode === 'bank' && (
+        <div className="space-y-4">
       {isAdmin && uncatCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn-line bg-warn-bg px-4 py-3 text-sm text-warn">
           <span className="font-medium">
@@ -1033,9 +1246,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       )}
 
-      {/* Search & Category Filter Toolbar */}
-      <section className="surface-card rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row gap-3">
+      {/* Compact Question Bank Search, Smart Filters & Reading Settings Toolbar */}
+      <section id="question-bank-toolbar" className="surface-card rounded-2xl p-3.5 sm:p-4 space-y-3">
+        {/* Row 1: Search + Mobile-only Category Dropdown + Reading Settings Popover + View Mode Switch */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           <div className="relative flex-1 min-w-0">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
             <input
@@ -1046,64 +1260,197 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 setVisibleLimit(PAGE_STEP);
               }}
               placeholder="প্রশ্ন, অপশন বা বিষয় খুঁজুন…"
-              className="w-full rounded-xl border border-line bg-canvas/60 py-2.5 pl-10 pr-9 text-[15px] text-ink placeholder:text-ink-soft focus:border-emerald-brand focus:bg-surface focus:outline-none transition-colors"
+              className="w-full h-10 rounded-xl border border-line bg-canvas/60 pl-10 pr-9 text-[14.5px] text-ink placeholder:text-ink-soft focus:border-emerald-brand focus:bg-surface focus:outline-none transition-colors"
             />
             {libQ && (
               <button
                 type="button"
                 onClick={() => onLibQChange('')}
                 aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-ink-soft hover:bg-surface-subtle hover:text-ink"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-ink-soft hover:bg-surface-subtle hover:text-ink cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
           </div>
 
-          <select
-            value={effectiveCat}
-            onChange={(e) => {
-              onLibCatChange(e.target.value);
-              setVisibleLimit(PAGE_STEP);
-            }}
-            className="sm:w-64 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] font-medium text-ink focus:border-emerald-brand focus:outline-none transition-colors"
-          >
-            <option value="">সব বিষয় ({questions.length})</option>
-            {catNames.map((name) => (
-              <option key={name} value={name}>
-                {name} ({catCounts[name]})
-              </option>
-            ))}
-          </select>
-
-          {isAdmin && effectiveCat && (
-            <button
-              type="button"
-              onClick={() => onDeleteCategory(effectiveCat)}
-              className="btn-danger h-[46px] px-4 text-sm"
+          <div className="flex items-center gap-2">
+            {/* Mobile-only category select (desktop shows horizontal category chips below) */}
+            <select
+              value={effectiveCat}
+              onChange={(e) => {
+                onLibCatChange(e.target.value);
+                setVisibleLimit(PAGE_STEP);
+              }}
+              aria-label="বিষয় নির্বাচন"
+              className="sm:hidden flex-1 min-w-0 h-10 rounded-xl border border-line bg-surface px-3 text-[13.5px] font-medium text-ink focus:border-emerald-brand focus:outline-none transition-colors"
             >
-              <Trash2 className="h-4 w-4" />
-              বিষয় মুছুন
-            </button>
-          )}
-        </div>
+              <option value="">সব বিষয় ({questions.length})</option>
+              {catNames.map((name) => (
+                <option key={name} value={name}>
+                  {name} ({catCounts[name]})
+                </option>
+              ))}
+            </select>
 
-        {/* Interactive Category Single-Row Scrollable Filter Strip */}
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-line/70 pt-3 -mx-1 px-1">
+            {/* Compact View Switch: Card Grid vs Compact List */}
+            <div
+              className="flex items-center rounded-xl border border-line bg-canvas/80 p-0.5 shrink-0"
+              role="group"
+              aria-label="তালিকার ধরন"
+            >
+              <button
+                type="button"
+                onClick={() => handleSetViewMode('grid')}
+                aria-pressed={bankViewMode === 'grid'}
+                title="কার্ড ভিউ"
+                aria-label="কার্ড ভিউ"
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  bankViewMode === 'grid'
+                    ? 'bg-emerald-deep text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetViewMode('compact')}
+                aria-pressed={bankViewMode === 'compact'}
+                title="কমপ্যাক্ট লিস্ট ভিউ"
+                aria-label="কমপ্যাক্ট লিস্ট ভিউ"
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  bankViewMode === 'compact'
+                    ? 'bg-emerald-deep text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <List className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Compact Reading Settings Popover (Theme + Font Size) */}
+            <div ref={readingSettingsRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setReadingSettingsOpen((v) => !v)}
+                aria-expanded={readingSettingsOpen}
+                aria-label="রিডিং সেটিংস"
+                title="থিম ও লেখার মাপ"
+                className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  readingSettingsOpen
+                    ? 'border-emerald-brand bg-emerald-tint text-emerald-deep'
+                    : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline whitespace-nowrap">রিডিং সেটিংস</span>
+              </button>
+
+              {readingSettingsOpen && (
+                <div className="absolute right-0 top-12 z-30 w-64 rounded-2xl border border-line bg-surface p-3.5 shadow-xl space-y-3.5">
+                  {onSelectThemeMode && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-bold text-ink-soft">পড়ার থিম</p>
+                      <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-canvas/80 p-1">
+                        {(
+                          [
+                            { id: 'light', label: 'দিন', Icon: Sun },
+                            { id: 'paper', label: 'পেপার', Icon: ScrollText },
+                            { id: 'dark', label: 'রাত', Icon: Moon },
+                          ] as const
+                        ).map(({ id, label, Icon }) => {
+                          const active = themeMode === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => onSelectThemeMode(id)}
+                              aria-pressed={active}
+                              className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg text-[11.5px] font-bold transition-all cursor-pointer ${
+                                active
+                                  ? 'bg-emerald-deep text-white shadow-xs'
+                                  : 'text-ink-muted hover:bg-surface hover:text-ink'
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5 shrink-0" />
+                              <span>{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-bold text-ink-soft">লেখার মাপ</p>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-canvas/80 p-1">
+                      {(['sm', 'md', 'lg'] as const).map((sz) => {
+                        const active = onSetAppZoom
+                          ? sz === 'sm'
+                            ? appZoom < 0.96
+                            : sz === 'lg'
+                              ? appZoom > 1.06
+                              : appZoom >= 0.96 && appZoom <= 1.06
+                          : libFontScale === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => handleSetFontScale(sz)}
+                            aria-pressed={active}
+                            aria-label={
+                              sz === 'sm'
+                                ? 'লেখা ছোট করুন'
+                                : sz === 'md'
+                                  ? 'লেখা স্বাভাবিক করুন'
+                                  : 'লেখা বড় করুন'
+                            }
+                            className={`h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                              active
+                                ? 'bg-emerald-deep text-white shadow-xs'
+                                : 'text-ink-muted hover:bg-surface hover:text-ink'
+                            }`}
+                          >
+                            {sz === 'sm' ? 'A−' : sz === 'md' ? 'A' : 'A+'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {isAdmin && effectiveCat && (
+              <button
+                type="button"
+                onClick={() => onDeleteCategory(effectiveCat)}
+                className="btn-danger h-10 px-3 text-xs shrink-0"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">বিষয় মুছুন</span>
+              </button>
+            )}
+          </div>
+        </div>
+        {/* Row 2: Smart Filters (All / Bookmarked / With Explanation) + Desktop Category Chips */}
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-line/70 pt-2.5 -mx-1 px-1">
           <button
             type="button"
             onClick={() => {
               setOnlyBookmarked(false);
+              setOnlyWithExp(false);
               onLibCatChange('');
               setVisibleLimit(PAGE_STEP);
             }}
             className={`shrink-0 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums cursor-pointer ${
-              !effectiveCat && !onlyBookmarked
+              !effectiveCat && !onlyBookmarked && !onlyWithExp
                 ? 'bg-emerald-deep text-white shadow-[0_2px_8px_-2px_rgba(6,78,59,0.4)]'
                 : 'border border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink'
             }`}
           >
-            সব ({questions.length})
+            সব ({toBanglaDigits(questions.length)})
           </button>
           <button
             type="button"
@@ -1118,82 +1465,97 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             }`}
           >
             <Bookmark className={`h-3.5 w-3.5 ${onlyBookmarked ? 'fill-current' : ''}`} />
-            বুকমার্কড ({bookmarkedIds.length})
+            বুকমার্কড ({toBanglaDigits(bookmarkedIds.length)})
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOnlyWithExp((v) => !v);
+              setVisibleLimit(PAGE_STEP);
+            }}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums cursor-pointer ${
+              onlyWithExp
+                ? 'bg-emerald-brand text-white shadow-sm'
+                : 'border border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink'
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            ব্যাখ্যাসহ ({toBanglaDigits(withExpCount)})
+          </button>
+
+          <span className="hidden sm:inline-block h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden="true" />
+
           {catNames.map((name) => (
             <button
               key={name}
               type="button"
               onClick={() => {
-                setOnlyBookmarked(false);
                 onLibCatChange(name === effectiveCat ? '' : name);
                 setVisibleLimit(PAGE_STEP);
               }}
-              className={`shrink-0 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums cursor-pointer ${
-                !onlyBookmarked && name === effectiveCat
+              className={`hidden sm:inline-flex shrink-0 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums cursor-pointer ${
+                name === effectiveCat
                   ? 'bg-emerald-deep text-white shadow-[0_2px_8px_-2px_rgba(6,78,59,0.4)]'
                   : 'border border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink'
               }`}
             >
-              {name} ({catCounts[name]})
+              {name} ({toBanglaDigits(catCounts[name])})
             </button>
           ))}
         </div>
 
-        {/* Quick Reading Bar: Font Size + Practice Hide-Answer Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-3">
-          <button
-            type="button"
-            onClick={() => {
-              setHideAnswers((v) => !v);
-              setRevealedIds({});
-            }}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
-              hideAnswers
-                ? 'border-emerald-brand bg-emerald-tint text-emerald-deep'
-                : 'border-line bg-surface text-ink-muted hover:text-ink'
-            }`}
-          >
-            {hideAnswers ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            {hideAnswers ? 'উত্তর লুকানো (প্র্যাকটিস)' : 'উত্তর লুকিয়ে পড়ুন'}
-          </button>
+        {/* Row 3: Quick Study Toggles (Hide Answers + Expand/Collapse All Explanations) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setHideAnswers((v) => !v);
+                setRevealedIds({});
+              }}
+              className={`inline-flex h-8.5 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                hideAnswers
+                  ? 'border-emerald-brand bg-emerald-tint text-emerald-deep'
+                  : 'border-line bg-surface text-ink-muted hover:text-ink'
+              }`}
+            >
+              {hideAnswers ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {hideAnswers ? 'উত্তর লুকানো' : 'উত্তর লুকিয়ে পড়ুন'}
+            </button>
 
-          <div className="flex items-center gap-1 rounded-xl border border-line bg-canvas/80 p-1">
-            {(['sm', 'md', 'lg'] as const).map((sz) => {
-              const active =
-                onSetAppZoom
-                  ? sz === 'sm'
-                    ? appZoom < 0.96
-                    : sz === 'lg'
-                      ? appZoom > 1.06
-                      : appZoom >= 0.96 && appZoom <= 1.06
-                  : libFontScale === sz;
-              return (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => handleSetFontScale(sz)}
-                  aria-pressed={active}
-                  aria-label={sz === 'sm' ? 'লেখা ছোট করুন' : sz === 'md' ? 'লেখা স্বাভাবিক করুন' : 'লেখা বড় করুন'}
-                  className={`h-8 min-w-[38px] rounded-lg px-2.5 text-xs font-bold transition-all cursor-pointer active:scale-95 ${
-                    active
-                      ? 'bg-emerald-deep text-white shadow-sm'
-                      : 'text-ink-muted hover:bg-surface hover:text-ink'
-                  }`}
-                >
-                  {sz === 'sm' ? 'A−' : sz === 'md' ? 'A' : 'A+'}
-                </button>
-              );
-            })}
+            {shownWithExpIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleToggleAllExp}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink-muted hover:border-emerald-brand/50 hover:text-emerald-brand transition-colors cursor-pointer"
+              >
+                {allShownExpanded ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+                {allShownExpanded ? 'সব ব্যাখ্যা বন্ধ করুন' : 'সব ব্যাখ্যা খুলুন'}
+              </button>
+            )}
           </div>
+
+          <span className="text-[11.5px] font-medium text-ink-soft tabular-nums">
+            {toBanglaDigits(filteredQuestions.length)}টি প্রশ্ন
+          </span>
         </div>
       </section>
 
-      {/* Question Bank Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
-        <div>
-          <h3 className="text-base font-bold text-ink">
-            {effectiveCat || 'সকল প্রশ্ন'}
+      {/* Question Bank Header with Direct Practice / Exam / Flashcard for Current Filtered Set */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-1">
+        <div className="min-w-0">
+          <h3 className="text-base font-bold text-ink truncate">
+            {effectiveCat
+              ? effectiveCat
+              : onlyBookmarked
+                ? 'বুকমার্ক করা প্রশ্ন'
+                : onlyWithExp
+                  ? 'ব্যাখ্যাসহ প্রশ্ন'
+                  : 'সকল প্রশ্ন'}
           </h3>
           <span className="text-[12.5px] font-medium text-ink-muted tabular-nums">
             {toBanglaDigits(filteredQuestions.length)}টি প্রশ্ন পাওয়া গেছে
@@ -1201,68 +1563,84 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         {filteredQuestions.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setFlashcardsOpen(true)}
-            className="btn-brass"
-          >
-            <Layers className="h-4 w-4" />
-            ফ্ল্যাশকার্ড রিভিশন ({toBanglaDigits(filteredQuestions.length)})
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onStartBookmarkExam && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onStartBookmarkExam('practice', filteredQuestions, topicFilterLabel)}
+                  className="btn-secondary h-9 px-3 text-xs whitespace-nowrap"
+                >
+                  <BookOpenCheck className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
+                  অনুশীলন
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartBookmarkExam('exam', filteredQuestions, topicFilterLabel)}
+                  className="btn-primary h-9 px-3 text-xs whitespace-nowrap"
+                >
+                  <Timer className="h-3.5 w-3.5 shrink-0" />
+                  পরীক্ষা দিন
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setFlashcardsOpen(true)}
+              className="btn-brass h-9 px-3 text-xs whitespace-nowrap"
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              ফ্ল্যাশকার্ড ({toBanglaDigits(filteredQuestions.length)})
+            </button>
+          </div>
         )}
       </div>
 
-      {/* Bookmark Exam Action Strip */}
-      {onlyBookmarked && filteredQuestions.length > 0 && onStartBookmarkExam && (
-        <div className="surface-card animate-card-rise flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-brass-line bg-brass-tint/70 p-4">
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-ink">
-              বুকমার্ক করা {toBanglaDigits(filteredQuestions.length)}টি প্রশ্ন
-            </p>
-          </div>
-          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onStartBookmarkExam('practice', filteredQuestions)}
-              className="btn-secondary w-full sm:w-auto min-h-[40px] px-3.5 text-xs sm:text-[13px]"
-            >
-              <BookOpenCheck className="h-4 w-4 text-emerald-brand shrink-0" />
-              অনুশীলন
-            </button>
-            <button
-              type="button"
-              onClick={() => onStartBookmarkExam('exam', filteredQuestions)}
-              className="btn-primary w-full sm:w-auto min-h-[40px] px-4 text-xs sm:text-[13px]"
-            >
-              <Timer className="h-4 w-4 shrink-0" />
-              পরীক্ষা দিন
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Question Cards Grid */}
       {shown.length === 0 ? (
-        <div className="rounded-2xl border border-line bg-surface p-10 text-center">
-          <p className="text-sm font-medium text-ink-muted">
-            {onlyBookmarked
-              ? 'কোনো বুকমার্ক করা প্রশ্ন পাওয়া যায়নি। যেকোনো প্রশ্নের পাশে বুকমার্ক আইকনে চাপ দিয়ে সংরক্ষণ করুন।'
-              : 'আপনার অনুসন্ধানের সাথে মিলে এমন কোনো প্রশ্ন পাওয়া যায়নি।'}
-          </p>
+        <div className="rounded-2xl border border-line bg-surface p-10 text-center space-y-3">
+          <svg
+            viewBox="0 0 88 88"
+            className="mx-auto h-16 w-16"
+            aria-hidden="true"
+          >
+            <circle cx="40" cy="40" r="24" fill="var(--color-emerald-tint)" stroke="var(--color-emerald-brand)" strokeWidth="2.5" />
+            <path d="M58 58l14 14" stroke="var(--color-brass)" strokeWidth="4" strokeLinecap="round" />
+            <path d="M32 36h16M32 44h10" stroke="var(--color-emerald-brand)" strokeWidth="2.5" strokeLinecap="round" />
+          </svg>
+          <div className="space-y-1">
+            <p className="text-base font-bold text-ink">
+              {onlyBookmarked
+                ? 'এখনো কোনো প্রশ্ন বুকমার্ক করা হয়নি'
+                : 'এই অনুসন্ধানে কোনো প্রশ্ন পাওয়া যায়নি'}
+            </p>
+            <p className="text-xs sm:text-[13px] text-ink-muted max-w-md mx-auto leading-relaxed">
+              {onlyBookmarked
+                ? 'পড়ার সময় যেকোনো প্রশ্নের পাশে বুকমার্ক আইকনে চাপ দিলে সেটি স্থায়ীভাবে এখানে জমা থাকবে।'
+                : 'অন্য কোনো শব্দ দিয়ে খুঁজুন অথবা ফিল্টার রিসেট করে সব প্রশ্ন দেখুন।'}
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => {
               setOnlyBookmarked(false);
+              setOnlyWithExp(false);
               onLibCatChange('');
               onLibQChange('');
             }}
-            className="mt-4 rounded-xl border border-line px-4 py-2 text-xs font-semibold text-emerald-brand hover:bg-emerald-tint transition-colors cursor-pointer"
+            className="btn-primary h-10 px-5 text-xs mx-auto"
           >
-            সব ফিল্টার রিসেট করুন
+            {onlyBookmarked ? 'সব প্রশ্ন দেখুন' : 'সব ফিল্টার রিসেট করুন'}
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div
+          className={
+            bankViewMode === 'compact'
+              ? 'surface-card divide-y divide-line rounded-2xl overflow-hidden'
+              : 'grid grid-cols-1 xl:grid-cols-2 gap-4'
+          }
+        >
           {shown.map((q, idx) => {
             if (editingId === q.id && isAdmin) {
               return (
@@ -1432,14 +1810,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   : 'text-[0.94rem]';
 
             const isHighlighted = highlightedId === q.id;
+            const isCompact = bankViewMode === 'compact';
             return (
               <article
                 id={`lib-q-${q.id}`}
                 key={q.id}
                 onClick={() => handleTrackReading(q, idx)}
-                className={`surface-card surface-card-interactive flex flex-col rounded-2xl p-5 transition-all ${
+                className={`${
+                  isCompact
+                    ? 'flex flex-col px-4 py-3 sm:px-5 sm:py-3.5 transition-colors hover:bg-canvas/45'
+                    : 'surface-card surface-card-interactive flex flex-col rounded-2xl p-5 transition-all'
+                } ${
                   isHighlighted
-                    ? 'ring-2 ring-brass border-brass shadow-[0_0_0_4px_rgba(223,176,75,0.22)]'
+                    ? isCompact
+                      ? 'bg-brass-tint/35 ring-2 ring-inset ring-brass'
+                      : 'ring-2 ring-brass border-brass shadow-[0_0_0_4px_rgba(223,176,75,0.22)]'
                     : ''
                 }`}
               >
@@ -1494,7 +1879,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           }}
                           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-emerald-brand hover:bg-emerald-tint transition-colors"
                         >
-                          <Pencil className="h-3 w-3" />
+                          <Pencil className="h-[14px] w-[14px] shrink-0" strokeWidth={2} />
                           সম্পাদনা
                         </button>
                         <button
@@ -1505,7 +1890,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           }}
                           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-bad hover:bg-bad-bg transition-colors"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-[14px] w-[14px] shrink-0" strokeWidth={2} />
                           মুছুন
                         </button>
                       </>
@@ -1513,11 +1898,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 </div>
 
-                <h4 className={`mt-2.5 ${qTextSize} font-semibold leading-[1.65] text-ink whitespace-pre-wrap`}>
+                <h4
+                  className={`${isCompact ? 'mt-1.5' : 'mt-2.5'} ${qTextSize} font-semibold ${
+                    isCompact ? 'leading-[1.5]' : 'leading-[1.65]'
+                  } text-ink whitespace-pre-wrap`}
+                >
                   <MathText text={q.q} cat={q.cat} />
                 </h4>
 
-                <ul className={`mt-3.5 space-y-1.5 ${optTextSize}`}>
+                <ul
+                  className={`${
+                    isCompact
+                      ? 'mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1'
+                      : 'mt-3.5 space-y-1.5'
+                  } ${optTextSize}`}
+                >
                   {q.opts.map((opt, optIdx) => {
                     const isAns = isAnswerVisible && optIdx === q.ans;
                     return (
@@ -1528,16 +1923,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             setRevealedIds((prev) => ({ ...prev, [q.id]: true }));
                           }
                         }}
-                        className={`flex items-baseline gap-2.5 rounded-xl px-3 py-2 transition-colors ${
+                        className={`flex items-baseline gap-2 rounded-xl border ${
+                          isCompact ? 'px-2.5 py-1' : 'px-3 py-2'
+                        } transition-colors ${
                           isAns
-                            ? 'bg-ok-bg text-ok font-semibold'
+                            ? 'border-ok-line/80 bg-ok-bg text-ok font-semibold'
                             : hideAnswers && !revealedIds[q.id]
-                              ? 'text-ink-muted hover:bg-surface-subtle cursor-pointer'
-                              : 'text-ink-muted'
+                              ? 'border-transparent text-ink-muted hover:bg-surface-subtle cursor-pointer'
+                              : 'border-transparent text-ink-muted'
                         }`}
                       >
                         <span
-                          className={`text-[14.5px] font-semibold shrink-0 w-5 ${
+                          className={`${isCompact ? 'text-[13px]' : 'text-[14px]'} font-semibold shrink-0 w-4.5 ${
                             isAns ? 'text-ok' : 'text-ink-soft'
                           }`}
                         >
@@ -1555,7 +1952,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </ul>
 
                 {(q.exp || onReportMistake || (hideAnswers && !revealedIds[q.id])) && (
-                  <div className="mt-3.5 pt-3 border-t border-line/70 space-y-2.5">
+                  <div className="mt-3.5 pt-2.5 border-t border-line/60 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-3">
                         {hideAnswers && !revealedIds[q.id] && (
@@ -1565,7 +1962,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               e.stopPropagation();
                               setRevealedIds((prev) => ({ ...prev, [q.id]: true }));
                             }}
-                            className="inline-flex items-center gap-1 text-[13px] font-semibold text-brass hover:underline cursor-pointer"
+                            className="inline-flex h-8 items-center gap-1 text-[13px] font-semibold text-brass hover:underline cursor-pointer"
                           >
                             <Eye className="h-3.5 w-3.5" />
                             উত্তর দেখুন
@@ -1578,7 +1975,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               e.stopPropagation();
                               toggleExp(q.id);
                             }}
-                            className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-emerald-brand hover:text-emerald-deep transition-colors cursor-pointer"
+                            className="inline-flex h-8 items-center gap-1 text-[13px] font-semibold text-emerald-brand hover:text-emerald-deep transition-colors cursor-pointer"
                           >
                             {isExpOpen ? (
                               <ChevronUp className="h-3.5 w-3.5" />
@@ -1599,18 +1996,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {onReportMistake && (
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={(e) => {
+                            e.stopPropagation();
                             onReportMistake({
                               questionId: q.id,
                               questionCat: q.cat,
                               questionText: q.q,
                               questionRef: `প্রশ্নব্যাংক · ${q.cat} · #${idx + 1}`,
                               source: 'library',
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-ink-soft hover:bg-bad-bg hover:text-bad transition-colors cursor-pointer"
+                            });
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-soft hover:bg-bad-bg hover:text-bad transition-colors cursor-pointer"
                         >
-                          <Flag className="h-3 w-3" />
+                          <Flag className="h-[14px] w-[14px] shrink-0" strokeWidth={2} />
                           <span>ভুল রিপোর্ট</span>
                         </button>
                       )}
@@ -1645,62 +2043,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       )}
 
-      {/* Printable Guide Book Banner */}
-      <section className="surface-card flex items-center justify-between gap-4 rounded-2xl px-5 py-4">
-        <h3 className="text-base font-bold text-ink">
-          Guide Book (PDF)
-        </h3>
+      {/* Back to Home & Tools quick footer */}
+      <div className="flex justify-center pt-1">
         <button
           type="button"
-          onClick={onOpenGuide}
-          className="btn-primary h-10 px-5 text-sm shrink-0"
+          onClick={() => {
+            setLibraryMode('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="btn-secondary h-9 px-4 text-xs"
         >
-          <FileDown className="h-4 w-4" />
-          গাইড বানান
+          <Home className="h-3.5 w-3.5" />
+          ড্যাশবোর্ড ও টুলসে ফিরে যান
         </button>
-      </section>
-
-      {/* Admin Backup Card */}
-      {isAdmin && (
-        <section className="surface-card rounded-2xl p-5">
-          <h3 className="text-base font-bold text-ink">Backup ও ডেটা ব্যবস্থাপনা</h3>
-          <div className="mt-3.5 flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              onClick={onBackup}
-              className="btn-secondary h-10 px-4 text-sm"
-            >
-              <Download className="h-4 w-4" />
-              Backup নামান
-            </button>
-            <label className="btn-secondary h-10 px-4 text-sm cursor-pointer">
-              <Upload className="h-4 w-4" />
-              Restore
-              <input
-                type="file"
-                accept=".json"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    onRestore(file);
-                    e.target.value = '';
-                  } else {
-                    onToast('কোনো ফাইল বাছাই করা হয়নি।');
-                  }
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={onWipe}
-              className="btn-danger h-10 px-4 text-sm"
-            >
-              <Trash2 className="h-4 w-4" />
-              সব মুছুন
-            </button>
-          </div>
-        </section>
+      </div>
+        </div>
       )}
 
       {/* Feature 13: Flashcard Revision Modal */}

@@ -854,7 +854,7 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                   onClick={() => cycleFontScale(-1)}
                   disabled={fontScale === 'sm'}
                   aria-label="লেখা ছোট করুন"
-                  className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-bold hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+                  className="h-9 min-w-[36px] rounded-full bg-white/10 px-2.5 text-xs font-bold hover:bg-white/20 disabled:opacity-40 cursor-pointer"
                 >
                   A−
                 </button>
@@ -863,7 +863,7 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                   onClick={() => cycleFontScale(1)}
                   disabled={fontScale === 'lg'}
                   aria-label="লেখা বড় করুন"
-                  className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-bold hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+                  className="h-9 min-w-[36px] rounded-full bg-white/10 px-2.5 text-xs font-bold hover:bg-white/20 disabled:opacity-40 cursor-pointer"
                 >
                   A+
                 </button>
@@ -945,20 +945,32 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                       </span>
                       <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-brand" />
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted tabular-nums">
                       {(readingPost.publishedAtMs || readingPost.createdAtMs) && (
                         <span>
                           {formatBanglaDate(readingPost.publishedAtMs || readingPost.createdAtMs)}
                         </span>
                       )}
-                      <span>•</span>
-                      <span className="rounded-md bg-emerald-tint px-2 py-0.5 text-[11px] font-bold text-emerald-deep">
+                      <span aria-hidden="true">·</span>
+                      <span className="font-bold text-emerald-deep dark:text-[#7de0b7]">
                         {readingPost.category}
                       </span>
+                      {!loadingBody && readingBody.trim() && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            ~{toBanglaDigits(
+                              Math.max(1, Math.ceil(readingBody.trim().split(/\s+/).length / 180)),
+                            )}{' '}
+                            মিনিট পাঠ
+                          </span>
+                        </>
+                      )}
                       {readingPost.status === 'draft' && (
-                        <span className="rounded-md bg-bad-bg px-2 py-0.5 text-[11px] font-bold text-bad">
-                          খসড়া
-                        </span>
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-bold text-bad">খসড়া</span>
+                        </>
                       )}
                     </div>
                   </div>
@@ -967,7 +979,7 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                   <button
                     type="button"
                     onClick={() => void startEditPost(readingPost)}
-                    className="btn-secondary h-8 px-3 text-xs shrink-0"
+                    className="btn-secondary h-9 px-3 text-xs shrink-0"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                     <span>এডিট</span>
@@ -976,8 +988,12 @@ export const BlogModal: React.FC<BlogModalProps> = ({
               </div>
 
               {loadingBody ? (
-                <div className="py-10 text-center text-sm text-ink-muted">
-                  পোস্ট লোড হচ্ছে...
+                <div className="space-y-3 py-4">
+                  <div className="h-6 w-3/4 rounded-lg skeleton-shimmer" />
+                  <div className="h-4 w-full rounded-md skeleton-shimmer" />
+                  <div className="h-4 w-11/12 rounded-md skeleton-shimmer" />
+                  <div className="h-4 w-4/5 rounded-md skeleton-shimmer" />
+                  <div className="h-28 w-full rounded-xl skeleton-shimmer" />
                 </div>
               ) : bodyError ? (
                 <div className="rounded-xl border border-bad-line bg-bad-bg p-4 text-center text-sm text-bad space-y-2">
@@ -1545,8 +1561,23 @@ export const BlogModal: React.FC<BlogModalProps> = ({
 
             {/* Empty / Loading */}
             {loading && !hasLoaded && !loadError ? (
-              <div className="rounded-2xl border border-line bg-surface p-10 text-center text-sm text-ink-muted">
-                পোস্টগুলো লোড হচ্ছে...
+              <div className="space-y-4">
+                {[1, 2, 3].map((n) => (
+                  <div
+                    key={n}
+                    className="rounded-2xl border border-line bg-surface p-5 space-y-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="h-10 w-10 rounded-full skeleton-shimmer shrink-0" />
+                      <div className="space-y-1.5 flex-1">
+                        <div className="h-4 w-36 rounded-md skeleton-shimmer" />
+                        <div className="h-3 w-24 rounded-md skeleton-shimmer" />
+                      </div>
+                    </div>
+                    <div className="h-5 w-4/5 rounded-lg skeleton-shimmer" />
+                    <div className="h-16 w-full rounded-xl skeleton-shimmer" />
+                  </div>
+                ))}
               </div>
             ) : !loadError && filteredPosts.length === 0 ? (
               <div className="rounded-2xl border border-line bg-surface p-8 text-center space-y-2.5">

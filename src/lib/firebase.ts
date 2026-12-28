@@ -64,6 +64,10 @@ import {
   sanitizeRewardsState,
   type UserRewardsState,
 } from './xpShop';
+import {
+  sanitizeMistakeSrsMap,
+  type MistakeSrsMap,
+} from './studyTools';
 
 export const OWNER_ADMIN_EMAIL = 'nafitheqa@gmail.com';
 
@@ -2102,4 +2106,104 @@ export async function updateMistakeReportStatusAdmin(
   }
 }
 
+// ---------- Cross-Device Private Study Sync (/users/{userId}/studySync/main) ----------
+export interface UserStudySyncData {
+  syllabusDone: Record<string, boolean>;
+  bookmarkedIds: string[];
+  mistakeIds: string[];
+  mistakeSrs: MistakeSrsMap;
+}
+
+export function sanitizeUserStudySyncData(raw: Partial<UserStudySyncData>): UserStudySyncData {
+  const syllabusDone: Record<string, boolean> = {};
+  if (raw.syllabusDone && typeof raw.syllabusDone === 'object' && !Array.isArray(raw.syllabusDone)) {
+    for (const [k, v] of Object.entries(raw.syllabusDone)) {
+      if (v === true && k.length >= 1 && k.length <= 64) {
+        syllabusDone[k] = true;
+        if (Object.keys(syllabusDone).length >= 100) break;
+      }
+    }
+  }
+
+  const bookmarkedIds = Array.from(
+    new Set(
+      (Array.isArray(raw.bookmarkedIds) ? raw.bookmarkedIds : []).filter(
+        (x): x is string => typeof x === 'string' && x.length >= 1 && x.length <= 128,
+      ),
+    ),
+  ).slice(0, 600);
+
+  const mistakeIds = Array.from(
+    new Set(
+      (Array.isArray(raw.mistakeIds) ? raw.mistakeIds : []).filter(
+        (x): x is string => typeof x === 'string' && x.length >= 1 && x.length <= 128,
+      ),
+    ),
+  ).slice(0, 500);
+
+  const mistakeSrs = sanitizeMistakeSrsMap(raw.mistakeSrs || {}, mistakeIds);
+
+  return {
+    syllabusDone,
+    bookmarkedIds,
+    mistakeIds,
+    mistakeSrs,
+  };
+}
+
+export async function fetchUserStudySync(
+  userId: string,
+): Promise<UserStudySyncData | null> {
+  const path = `users/${userId}/studySync/main`;
+  try {
+    const snap = await getDoc(doc(db, 'users', userId, 'studySync', 'main'));
+    if (!snap.exists()) return null;
+    return sanitizeUserStudySyncData(snap.data() as Partial<UserStudySyncData>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserStudySync(
+  userId: string,
+  state: UserStudySyncData,
+): Promise<UserStudySyncData> {
+  const path = `users/${userId}/studySync/main`;
+  const clean = sanitizeUserStudySyncData(state);
+  try {
+    await setDoc(doc(db, 'users', userId, 'studySync', 'main'), {
+      ownerId: userId,
+      syllabusDone: clean.syllabusDone,
+      bookmarkedIds: clean.bookmarkedIds,
+      mistakeIds: clean.mistakeIds,
+      mistakeSrs: clean.mistakeSrs,
+      updatedAt: serverTimestamp(),
+    });
+    return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeUserStudySync(
+  userId: string,
+  onData: (data: UserStudySyncData | null) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const ref = doc(db, 'users', userId, 'studySync', 'main');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(sanitizeUserStudySyncData(snap.data() as Partial<UserStudySyncData>));
+    },
+    (error) => {
+      console.error('Study sync listener error:', error);
+      onError?.(error);
+    },
+  );
+}
 

@@ -95,6 +95,7 @@ interface ProfileViewProps {
   onOpenRevisionBooklet?: () => void;
   bookmarkCount?: number;
   onOpenArena?: (mode?: ArenaMode) => void;
+  onStartSubjectPractice?: (subject: string) => void;
   avatarUrl?: string;
   onUpdateAvatarUrl?: (nextAvatarUrl: string) => Promise<void>;
   rewardsState?: UserRewardsState;
@@ -149,6 +150,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenRevisionBooklet,
   bookmarkCount = 0,
   onOpenArena,
+  onStartSubjectPractice,
   avatarUrl,
   onUpdateAvatarUrl,
   rewardsState,
@@ -183,6 +185,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [certOpen, setCertOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [showAllSubjects, setShowAllSubjects] = useState(false);
+  const [profileTab, setProfileTab] = useState<'performance' | 'rewards' | 'certificate' | 'account'>(
+    'performance',
+  );
   const securitySectionRef = useRef<HTMLElement | null>(null);
 
   useBackHandler(shopOpen, () => setShopOpen(false), 'profile-xp-shop');
@@ -201,6 +206,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   useEffect(() => {
     if (autoOpenPasswordForm && user) {
+      setProfileTab('account');
       setPwFormOpen(true);
       setSecError('');
       onConsumeAutoOpenPasswordForm?.();
@@ -632,17 +638,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
 
-            {/* XP Progress bar */}
-            <div className="space-y-1 pt-1 max-w-md">
-              <div className="flex items-center justify-between text-[11.5px] font-semibold text-white/85 tabular-nums">
-                <span>লেভেল {stats.level} · {stats.xp} XP</span>
-                <span>পরবর্তী: {stats.nextLevelXp} XP</span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/15">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#e3b857] to-[#f7dc8e] transition-all duration-500"
-                  style={{ width: `${stats.levelProgress}%` }}
-                />
+            {/* XP Progress Ring + Bar */}
+            <div className="flex items-center gap-3 pt-1 max-w-md">
+              {(() => {
+                const pct = Math.min(100, Math.max(0, stats.levelProgress));
+                const r = 15;
+                const circ = 2 * Math.PI * r;
+                const offset = circ - (pct / 100) * circ;
+                return (
+                  <div
+                    className="relative flex h-10 w-10 shrink-0 items-center justify-center"
+                    title={`লেভেল ${stats.level} (${pct}%)`}
+                  >
+                    <svg viewBox="0 0 38 38" className="h-full w-full -rotate-90" aria-hidden="true">
+                      <circle
+                        cx="19"
+                        cy="19"
+                        r={r}
+                        fill="none"
+                        stroke="rgba(255,255,255,0.18)"
+                        strokeWidth="3.2"
+                      />
+                      <circle
+                        cx="19"
+                        cy="19"
+                        r={r}
+                        fill="none"
+                        stroke="#f5d27b"
+                        strokeWidth="3.2"
+                        strokeLinecap="round"
+                        strokeDasharray={circ}
+                        strokeDashoffset={offset}
+                      />
+                    </svg>
+                    <span className="absolute text-[10px] font-extrabold text-[#f7dc8e] tabular-nums">
+                      {toBanglaDigits(pct)}%
+                    </span>
+                  </div>
+                );
+              })()}
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="flex items-center justify-between text-[11.5px] font-semibold text-white/85 tabular-nums">
+                  <span>লেভেল {toBanglaDigits(stats.level)} · {toBanglaDigits(stats.xp)} XP</span>
+                  <span>পরবর্তী: {toBanglaDigits(stats.nextLevelXp)} XP</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#e3b857] to-[#f7dc8e] transition-all duration-500"
+                    style={{ width: `${stats.levelProgress}%` }}
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -727,11 +772,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             type="button"
             onClick={() => {
+              setProfileTab('account');
               setPwFormOpen(true);
               setSecError('');
               window.setTimeout(() => {
                 securitySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              }, 80);
+              }, 100);
             }}
             className="btn-primary h-9 px-3.5 text-xs shrink-0"
           >
@@ -740,44 +786,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </section>
       )}
-
-      {/* Membership Certificate Banner (clean, compact) */}
-      <section className="rounded-3xl border border-brass-line/85 bg-gradient-to-br from-brass-tint/75 via-surface to-surface px-5 py-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-xs dark:from-brass/14 dark:via-surface dark:to-surface dark:border-brass/30">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-[#f0d07a] shadow-sm">
-            <Award className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <h3 className="text-[15.5px] font-bold text-emerald-deep dark:text-ink truncate">
-              সদস্যপদ সনদ
-            </h3>
-            <p className="text-xs text-ink-muted truncate">
-              {user
-                ? 'অফিসিয়াল সার্টিফিকেট প্রিভিউ ও ডাউনলোড'
-                : 'লগইন করে সার্টিফিকেট সংগ্রহ করুন'}
-            </p>
-          </div>
-        </div>
-        {user ? (
-          <button
-            type="button"
-            onClick={() => setCertOpen(true)}
-            className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
-          >
-            <Download className="h-3.5 w-3.5" />
-            ডাউনলোড
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenLogin}
-            className="btn-secondary h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
-          >
-            <LogIn className="h-3.5 w-3.5" />
-            লগইন করুন
-          </button>
-        )}
-      </section>
 
       {/* 4 Key Stat Tiles */}
       <section className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
@@ -846,39 +854,45 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       </section>
 
-      {onUpdateRewardsState && (
-        <section className="rounded-3xl border border-brass-line/85 bg-gradient-to-br from-brass-tint/70 via-surface to-surface px-5 py-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-xs dark:from-brass/14 dark:via-surface dark:to-surface dark:border-brass/30">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-[#f0d07a] shadow-sm">
-              <ShoppingBag className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[15.5px] font-bold text-emerald-deep dark:text-ink">
-                  XP রিওয়ার্ডস শপ
-                </h3>
-                <span className="rounded-lg bg-brass-tint border border-brass-line px-2 py-0.5 text-[11px] font-extrabold text-warn tabular-nums">
-                  {toBanglaDigits(Math.max(0, stats.xp - effectiveRewards.spentXp).toLocaleString('en-US'))} XP বাকি
-                </span>
-              </div>
-              <p className="text-xs text-ink-muted truncate mt-0.5">
-                প্রোফাইল ফ্রেম ও বিশেষ টাইটেল · সক্রিয়: {getShopFrameMeta(effectiveRewards.equippedFrame).name}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShopOpen(true)}
-            className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
-          >
-            <ShoppingBag className="h-3.5 w-3.5" />
-            শপ খুলুন
-          </button>
-        </section>
-      )}
+      {/* Organized Profile Sub-Navigation Tabs */}
+      <nav
+        aria-label="প্রোফাইল বিভাগসমূহ"
+        className="surface-card grid grid-cols-4 gap-1 rounded-2xl p-1"
+      >
+        {(
+          [
+            { id: 'performance', label: 'পারফরম্যান্স', icon: Target },
+            { id: 'rewards', label: 'XP ও ব্যাজ', icon: ShoppingBag },
+            { id: 'certificate', label: 'সার্টিফিকেট', icon: Award },
+            { id: 'account', label: 'অ্যাকাউন্ট', icon: Shield },
+          ] as const
+        ).map((t) => {
+          const Icon = t.icon;
+          const active = profileTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setProfileTab(t.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`flex min-h-[52px] sm:min-h-[42px] flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1.5 sm:px-3 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+                active
+                  ? 'bg-emerald-deep text-white shadow-xs'
+                  : 'text-ink-muted hover:bg-canvas/70 hover:text-ink'
+              }`}
+            >
+              <Icon className={`h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 ${active ? 'text-[#f0d07a]' : ''}`} />
+              <span className="truncate max-w-full">{t.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Quick Shortcuts: Exam History, Mistake Notebook & Revision Booklet */}
-      {(onGoHistory || onOpenMistakeNotebook || onOpenRevisionBooklet || onOpenArena) && (
+      {/* TAB 1: Performance, Insights & Syllabus */}
+      {profileTab === 'performance' && (
+        <>
+          {/* Quick Shortcuts: Exam History, Mistake Notebook & Revision Booklet */}
+          {(onGoHistory || onOpenMistakeNotebook || onOpenRevisionBooklet || onOpenArena) && (
         <section
           className={`grid grid-cols-1 gap-3 ${
             [onGoHistory, onOpenMistakeNotebook, onOpenRevisionBooklet, onOpenArena].filter(Boolean).length === 3
@@ -998,7 +1012,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
                   <span
                     className={`text-[11px] font-semibold ${
-                      day.isToday ? 'text-emerald-deep' : 'text-ink-muted'
+                      day.isToday ? 'text-emerald-deep dark:text-[#7de0b7]' : 'text-ink-muted'
                     }`}
                   >
                     {day.labelBn}
@@ -1055,7 +1069,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     ? 'bg-brass'
                     : 'bg-ink-soft/45';
                 const pctClass = isHigh
-                  ? 'text-emerald-deep'
+                  ? 'text-emerald-deep dark:text-[#7de0b7]'
                   : isMid
                     ? 'text-warn'
                     : 'text-ink-muted';
@@ -1090,7 +1104,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </div>
 
       {/* 90-day Study Heatmap & Negative Mark Radar */}
-      <StudyInsightsSection history={history} onGoExam={onGoExam} />
+      <StudyInsightsSection
+        history={history}
+        onGoExam={onGoExam}
+        onStartSubjectPractice={onStartSubjectPractice}
+      />
 
       {/* Daily Secret Badges & Streak Freeze */}
       <StreakFreezeBadgesCard
@@ -1137,59 +1155,152 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </section>
       )}
+        </>
+      )}
 
-      {/* Achievements Grid */}
-      <section className="surface-card rounded-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base font-bold text-ink">অর্জন ও ব্যাজ</h3>
-            <p className="text-xs text-ink-muted">
-              অনুশীলন চালিয়ে নতুন মাইলফলক আনলক করুন
-            </p>
-          </div>
-          <span className="rounded-lg bg-emerald-tint border border-ok-line px-2.5 py-1 text-xs font-bold text-emerald-deep tabular-nums">
-            {unlockedCount}/{stats.achievements.length} অর্জিত
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {stats.achievements.map((ach) => {
-            const Icon = ACHIEVEMENT_ICONS[ach.icon];
-            return (
-              <div
-                key={ach.id}
-                className={`rounded-2xl border p-4 transition-colors ${
-                  ach.unlocked
-                    ? 'border-brass-line bg-brass-tint/55'
-                    : 'border-line bg-canvas/55 opacity-70'
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                      ach.unlocked
-                        ? 'bg-brass text-[#11221c] shadow-sm'
-                        : 'bg-surface-subtle text-ink-soft'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-ink leading-snug">
-                      {ach.title}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-ink-muted leading-snug">
-                      {ach.desc}
-                    </p>
+      {/* TAB 2: XP Rewards Shop, Streak Freeze & Achievements */}
+      {profileTab === 'rewards' && (
+        <>
+          {onUpdateRewardsState && (
+            <section className="rounded-3xl border border-brass-line/85 bg-gradient-to-br from-brass-tint/70 via-surface to-surface px-5 py-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-xs dark:from-brass/14 dark:via-surface dark:to-surface dark:border-brass/30">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-[#f0d07a] shadow-sm">
+                  <ShoppingBag className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[15.5px] font-bold text-emerald-deep dark:text-ink">
+                      XP রিওয়ার্ডস শপ
+                    </h3>
+                    <span className="rounded-lg bg-brass-tint border border-brass-line px-2 py-0.5 text-[11px] font-extrabold text-warn tabular-nums">
+                      {toBanglaDigits(Math.max(0, stats.xp - effectiveRewards.spentXp).toLocaleString('en-US'))} XP বাকি
+                    </span>
                   </div>
+                  <p className="text-xs text-ink-muted truncate mt-0.5">
+                    প্রোফাইল ফ্রেম ও বিশেষ টাইটেল · সক্রিয়: {getShopFrameMeta(effectiveRewards.equippedFrame).name}
+                  </p>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      </section>
+              <button
+                type="button"
+                onClick={() => setShopOpen(true)}
+                className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                শপ খুলুন
+              </button>
+            </section>
+          )}
 
-      {/* Account & Security */}
+          {/* Daily Secret Badges & Streak Freeze */}
+          <StreakFreezeBadgesCard
+            streak={stats.streak}
+            bestStreak={stats.bestStreak}
+            sessionsCount={stats.sessionsCount}
+            onToast={onToast}
+          />
+
+          {/* Achievements Grid */}
+          <section className="surface-card rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-ink">অর্জন ও ব্যাজ</h3>
+                <p className="text-xs text-ink-muted">
+                  অনুশীলন চালিয়ে নতুন মাইলফলক আনলক করুন
+                </p>
+              </div>
+              <span className="rounded-lg bg-emerald-tint border border-ok-line px-2.5 py-1 text-xs font-bold text-emerald-deep tabular-nums">
+                {unlockedCount}/{stats.achievements.length} অর্জিত
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {stats.achievements.map((ach) => {
+                const Icon = ACHIEVEMENT_ICONS[ach.icon];
+                return (
+                  <div
+                    key={ach.id}
+                    className={`rounded-2xl border p-4 transition-colors ${
+                      ach.unlocked
+                        ? 'border-brass-line bg-brass-tint/55'
+                        : 'border-line bg-canvas/55 opacity-70'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                          ach.unlocked
+                            ? 'bg-brass text-[#11221c] shadow-sm'
+                            : 'bg-surface-subtle text-ink-soft'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-ink leading-snug">
+                          {ach.title}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-ink-muted leading-snug">
+                          {ach.desc}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* TAB 3: Membership Certificate */}
+      {profileTab === 'certificate' && (
+        <section className="rounded-3xl border border-brass-line/85 bg-gradient-to-br from-brass-tint/75 via-surface to-surface p-6 space-y-4 shadow-xs dark:from-brass/14 dark:via-surface dark:to-surface dark:border-brass/30">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-[#f0d07a] shadow-sm">
+                <Award className="h-6 w-6" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-[17px] font-bold text-emerald-deep dark:text-ink">
+                  অফিসিয়াল সদস্যপদ সনদ
+                </h3>
+                <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                  {user
+                    ? 'আপনার নাম ও যাচাইযোগ্য সনদ নম্বরসহ প্রজ্ঞাচর্চার ডিজিটাল সার্টিফিকেট প্রিভিউ ও ডাউনলোড করুন।'
+                    : 'আপনার নিজস্ব নামে অফিসিয়াল সার্টিফিকেট তৈরি ও ডাউনলোড করতে আগে লগইন করুন।'}
+                </p>
+              </div>
+            </div>
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setCertOpen(true)}
+                className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
+              >
+                <Download className="h-3.5 w-3.5" />
+                সনদ দেখুন ও ডাউনলোড
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="btn-secondary h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                লগইন করুন
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-ink-muted border-t border-brass-line/50 pt-3">
+            প্রতিটি সনদে কিউআর/ভেরিফিকেশন আইডি থাকে, যা অ্যাপের ভেরিফিকেশন লিংক থেকে যাচাই করা যায়।
+          </p>
+        </section>
+      )}
+
+      {/* TAB 4: Account, Security & Contact Feedback */}
+      {profileTab === 'account' && (
+        <>
       <section ref={securitySectionRef} className="surface-card rounded-2xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-ink">একাউন্ট ও নিরাপত্তা</h3>
@@ -1387,6 +1498,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           মতামত পাঠান
         </button>
       </section>
+        </>
+      )}
       </div>
 
       {user && (

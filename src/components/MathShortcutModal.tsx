@@ -4,10 +4,13 @@ import {
   ArrowLeft,
   Bookmark,
   Calculator,
+  Check,
+  Copy,
   Lightbulb,
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
@@ -71,6 +74,8 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
   isAdmin = false,
 }) => {
   const [activeTab, setActiveTab] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [bookmarkedIds, setBookmarkedIds] = useState<Record<string, boolean>>(() =>
     loadSavedBookmarks(),
   );
@@ -306,15 +311,41 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
     return tabs;
   }, [formulas, bookmarkedCount]);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
   const filtered = useMemo(
     () =>
       formulas.filter((item) => {
-        if (activeTab === 'bookmark') return Boolean(bookmarkedIds[item.id]);
-        if (activeTab !== 'all') return item.topic.includes(activeTab);
-        return true;
+        if (activeTab === 'bookmark' && !bookmarkedIds[item.id]) return false;
+        if (activeTab !== 'all' && activeTab !== 'bookmark' && !item.topic.includes(activeTab)) {
+          return false;
+        }
+        if (!normalizedQuery) return true;
+        const hay = `${item.topic} ${item.title} ${item.shortcut} ${item.example} ${item.explanation}`.toLowerCase();
+        return hay.includes(normalizedQuery);
       }),
-    [formulas, activeTab, bookmarkedIds],
+    [formulas, activeTab, bookmarkedIds, normalizedQuery],
   );
+
+  const handleCopyShortcut = async (item: MathFormulaItem) => {
+    const text = [
+      item.title,
+      `সূত্র: ${item.shortcut}`,
+      item.example ? `উদাহরণ: ${item.example}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(item.id);
+      onToast('সূত্রটি কপি করা হয়েছে');
+      window.setTimeout(() => {
+        setCopiedId((cur) => (cur === item.id ? null : cur));
+      }, 1800);
+    } catch {
+      onToast('কপি করা যায়নি');
+    }
+  };
 
   if (!open) return null;
 
@@ -382,48 +413,72 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
         </div>
       </div>
 
-      {/* Filter Tabs */}
+      {/* Filter Tabs + Instant Search */}
       <div className="shrink-0 border-b border-line bg-surface/90 px-3.5 sm:px-6 py-2.5">
-        <div
-          role="tablist"
-          aria-label="গণিত শর্টকাট বিষয় ফিল্টার"
-          className="no-scrollbar mx-auto flex w-full max-w-5xl items-center gap-1.5 overflow-x-auto overflow-y-hidden sm:flex-wrap sm:overflow-visible"
-        >
-          {filterTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
+        <div className="mx-auto flex w-full max-w-5xl flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div
+            role="tablist"
+            aria-label="গণিত শর্টকাট বিষয় ফিল্টার"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto overflow-y-hidden sm:flex-wrap sm:overflow-visible"
+          >
+            {filterTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    active
+                      ? 'border-emerald-deep bg-emerald-deep text-white shadow-xs'
+                      : 'border-line/85 bg-surface text-ink-soft hover:border-emerald-brand/45 hover:text-ink'
+                  }`}
+                >
+                  {tab.isBookmark && (
+                    <Bookmark
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        active ? 'text-[#f5d27b] fill-current' : 'text-brass'
+                      }`}
+                    />
+                  )}
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`tabular-nums text-[11px] font-medium ${
+                        active ? 'text-white/85' : 'text-ink-muted'
+                      }`}
+                    >
+                      ({toBanglaDigits(tab.count)})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full sm:w-60 shrink-0">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="সূত্র বা টপিক খুঁজুন…"
+              aria-label="ম্যাথ শর্টকাট খুঁজুন"
+              className="h-9 w-full rounded-xl border border-line bg-canvas pl-8 pr-8 text-xs font-medium text-ink placeholder:text-ink-soft focus:border-emerald-brand focus:outline-none"
+            />
+            {searchQuery && (
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                  active
-                    ? 'border-emerald-deep bg-emerald-deep text-white shadow-xs'
-                    : 'border-line/85 bg-surface text-ink-soft hover:border-emerald-brand/45 hover:text-ink'
-                }`}
+                onClick={() => setSearchQuery('')}
+                aria-label="সার্চ মুছুন"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-soft hover:text-ink cursor-pointer"
               >
-                {tab.isBookmark && (
-                  <Bookmark
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      active ? 'text-[#f5d27b] fill-current' : 'text-brass'
-                    }`}
-                  />
-                )}
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span
-                    className={`tabular-nums text-[11px] font-medium ${
-                      active ? 'text-white/85' : 'text-ink-muted'
-                    }`}
-                  >
-                    ({toBanglaDigits(tab.count)})
-                  </span>
-                )}
+                <X className="h-3.5 w-3.5" />
               </button>
-            );
-          })}
+            )}
+          </div>
         </div>
       </div>
 
@@ -562,13 +617,24 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
             </div>
           )}
 
-          {/* Loading State */}
+          {/* Loading State (Shimmer Skeletons) */}
           {loading && !hasLoaded && !loadError ? (
-            <div className="rounded-2xl border border-line bg-surface p-10 text-center text-sm text-ink-muted">
-              সূত্রগুলো লোড হচ্ছে...
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className="rounded-2xl border border-line bg-surface p-5 space-y-3"
+                >
+                  <div className="h-3.5 w-28 rounded-md skeleton-shimmer" />
+                  <div className="h-5 w-3/4 rounded-lg skeleton-shimmer" />
+                  <div className="h-14 w-full rounded-xl skeleton-shimmer" />
+                  <div className="h-4 w-5/6 rounded-md skeleton-shimmer" />
+                </div>
+              ))}
             </div>
           ) : !loadError && filtered.length === 0 ? (
             <div className="rounded-2xl border border-line bg-surface p-8 text-center space-y-3">
+              <Calculator className="mx-auto h-9 w-9 text-ink-soft" />
               {activeTab === 'bookmark' ? (
                 <>
                   <p className="text-sm font-bold text-ink">
@@ -605,9 +671,25 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
                   )}
                 </>
               ) : (
-                <p className="text-sm text-ink-muted">
-                  এই ক্যাটাগরিতে কোনো শর্টকাট পাওয়া যায়নি।
-                </p>
+                <div className="space-y-2.5">
+                  <p className="text-sm font-bold text-ink">
+                    {normalizedQuery
+                      ? `“${searchQuery.trim()}” লিখে কোনো শর্টকাট পাওয়া যায়নি।`
+                      : 'এই ক্যাটাগরিতে কোনো শর্টকাট পাওয়া যায়নি।'}
+                  </p>
+                  {(normalizedQuery || activeTab !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setActiveTab('all');
+                      }}
+                      className="btn-secondary h-9 px-4 text-xs mx-auto"
+                    >
+                      সব শর্টকাট দেখুন
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           ) : (
@@ -615,6 +697,7 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
               {filtered.map((item) => {
                 const isBookmarked = Boolean(bookmarkedIds[item.id]);
                 const isConfirmingInline = pendingDeleteId === item.id;
+                const isCopied = copiedId === item.id;
                 return (
                   <div
                     key={item.id}
@@ -622,10 +705,10 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
                       <div className="min-w-0 flex-1">
-                        <span className="inline-block rounded-md bg-emerald-tint px-2 py-0.5 text-[10.5px] font-bold text-emerald-deep">
+                        <p className="text-[11.5px] font-bold text-emerald-brand dark:text-[#7de0b7] truncate">
                           {item.topic}
-                        </span>
-                        <h4 className="mt-1.5 text-base font-bold text-ink break-words">
+                        </p>
+                        <h4 className="mt-1 text-base font-bold text-ink break-words">
                           {item.title}
                         </h4>
                       </div>
@@ -633,8 +716,24 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
+                          onClick={() => void handleCopyShortcut(item)}
+                          aria-label="সূত্র কপি করুন"
+                          title="সূত্র কপি করুন"
+                          className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                            isCopied
+                              ? 'border-ok-line bg-ok-bg text-ok'
+                              : 'border-line bg-canvas text-ink-soft hover:text-ink'
+                          }`}
+                        >
+                          {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span className="hidden min-[420px]:inline">
+                            {isCopied ? 'কপিড' : 'কপি'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => toggleBookmark(item.id)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                          className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                             isBookmarked
                               ? 'border-brass bg-brass-tint text-warn shadow-xs'
                               : 'border-line bg-canvas text-ink-soft hover:text-ink'
@@ -692,7 +791,7 @@ export const MathShortcutModal: React.FC<MathShortcutModalProps> = ({
                       </div>
                     )}
 
-                    <div className="flex items-start gap-2 rounded-xl border border-emerald-brand/30 bg-emerald-tint/25 p-3 text-xs sm:text-sm font-semibold text-emerald-deep whitespace-pre-wrap break-words">
+                    <div className="flex items-start gap-2 rounded-xl border border-emerald-brand/30 bg-emerald-tint/30 p-3 text-xs sm:text-sm font-semibold text-emerald-deep dark:text-[#7de0b7] whitespace-pre-wrap break-words">
                       <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-emerald-brand" />
                       <span>শর্টকাট ট্রিকস: {item.shortcut}</span>
                     </div>

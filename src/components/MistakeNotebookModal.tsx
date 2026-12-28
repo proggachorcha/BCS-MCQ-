@@ -50,6 +50,7 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
   onClearAll,
 }) => {
   const [activeTab, setActiveTab] = useState<MistakeTab>('due');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const wasOpenRef = useRef(false);
 
@@ -100,6 +101,7 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
       } else {
         setActiveTab('all');
       }
+      setSubjectFilter('all');
       setVisibleLimit(PAGE_STEP);
       window.scrollTo({ top: 0 });
     }
@@ -108,15 +110,29 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
 
   const handleTabChange = (tab: MistakeTab) => {
     setActiveTab(tab);
+    setSubjectFilter('all');
     setVisibleLimit(PAGE_STEP);
     window.scrollTo({ top: 0 });
   };
 
-  const visibleQuestions = useMemo(() => {
+  const tabQuestions = useMemo(() => {
     if (activeTab === 'due') return dueQuestions;
     if (activeTab === 'upcoming') return upcomingQuestions;
     return mistakeQuestions;
   }, [activeTab, dueQuestions, upcomingQuestions, mistakeQuestions]);
+
+  const subjectCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    tabQuestions.forEach((q) => {
+      counts.set(q.cat, (counts.get(q.cat) || 0) + 1);
+    });
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [tabQuestions]);
+
+  const visibleQuestions = useMemo(() => {
+    if (subjectFilter === 'all') return tabQuestions;
+    return tabQuestions.filter((q) => q.cat === subjectFilter);
+  }, [tabQuestions, subjectFilter]);
 
   const renderedQuestions = useMemo(
     () => visibleQuestions.slice(0, visibleLimit),
@@ -128,16 +144,18 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
   if (!open) return null;
 
   const startTarget =
-    activeTab === 'due' && dueQuestions.length > 0
-      ? dueQuestions
-      : dueQuestions.length > 0
+    subjectFilter !== 'all' && visibleQuestions.length > 0
+      ? visibleQuestions
+      : activeTab === 'due' && dueQuestions.length > 0
         ? dueQuestions
-        : visibleQuestions.length > 0
-          ? visibleQuestions
-          : mistakeQuestions;
+        : dueQuestions.length > 0
+          ? dueQuestions
+          : visibleQuestions.length > 0
+            ? visibleQuestions
+            : mistakeQuestions;
 
   const isStartingDue =
-    activeTab === 'due' ? dueQuestions.length > 0 : dueQuestions.length > 0;
+    subjectFilter === 'all' && dueQuestions.length > 0;
 
   return (
     <div className="space-y-4 pb-8">
@@ -189,15 +207,17 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
             >
               <Play className="h-4 w-4 fill-current" />
               <span>
-                {dueQuestions.length > 0
-                  ? `রিভিশন শুরু (${toBanglaDigits(dueQuestions.length)})`
-                  : `সব প্রশ্নে পরীক্ষা (${toBanglaDigits(startTarget.length)})`}
+                {subjectFilter !== 'all'
+                  ? `এই বিষয়ে অনুশীলন (${toBanglaDigits(startTarget.length)})`
+                  : dueQuestions.length > 0
+                    ? `রিভিশন শুরু (${toBanglaDigits(dueQuestions.length)})`
+                    : `সব প্রশ্নে পরীক্ষা (${toBanglaDigits(startTarget.length)})`}
               </span>
             </button>
           )}
         </div>
 
-        {/* Spaced Repetition Segment Bar */}
+        {/* Spaced Repetition Segment Bar + Subject Filters */}
         {mistakeQuestions.length > 0 && (
           <div className="relative mt-4 pt-4 border-t border-brass-line/70 space-y-2.5">
             <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -248,6 +268,38 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
                 </span>
               </button>
             </div>
+
+            {/* Subject Quick Filter Bar */}
+            {subjectCounts.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <button
+                  type="button"
+                  onClick={() => setSubjectFilter('all')}
+                  className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    subjectFilter === 'all'
+                      ? 'border-emerald-brand bg-emerald-tint text-emerald-deep dark:text-[#7de0b7]'
+                      : 'border-line bg-surface text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  সকল বিষয় ({toBanglaDigits(tabQuestions.length)})
+                </button>
+                {subjectCounts.map(([cat, count]) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSubjectFilter(cat)}
+                    className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      subjectFilter === cat
+                        ? 'border-emerald-brand bg-emerald-tint text-emerald-deep dark:text-[#7de0b7]'
+                        : 'border-line bg-surface text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {cat} ({toBanglaDigits(count)})
+                  </button>
+                ))}
+              </div>
+            )}
+
             <p className="text-[12.5px] text-ink-muted leading-relaxed">
               রিভিশন সূচি: ভুল প্রশ্ন প্রথমবার আজ, এরপর সঠিক হলে স্বয়ংক্রিয়ভাবে ৩ দিন, ৭ দিন ও ১৪ দিন পর সামনে আসবে।
             </p>
@@ -257,10 +309,38 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
 
       {/* Native Full-Page Question List (zero nested scroll box) */}
       {mistakeQuestions.length === 0 ? (
-        <section className="editorial-banner rounded-3xl p-10 text-center space-y-2.5">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-surface text-emerald-brand border border-emerald-brand/20 shadow-xs">
-            <BookOpenCheck className="h-6 w-6" />
-          </div>
+        <section className="editorial-banner rounded-3xl p-10 text-center space-y-3">
+          <svg
+            viewBox="0 0 88 88"
+            className="mx-auto h-16 w-16 text-emerald-brand"
+            aria-hidden="true"
+          >
+            <rect
+              x="16"
+              y="12"
+              width="56"
+              height="64"
+              rx="12"
+              fill="var(--color-surface)"
+              stroke="var(--color-emerald-brand)"
+              strokeWidth="2.5"
+            />
+            <path
+              d="M28 32h32M28 44h20"
+              stroke="var(--color-line-strong)"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+            <circle cx="58" cy="56" r="14" fill="var(--color-emerald-tint)" stroke="var(--color-emerald-brand)" strokeWidth="2.5" />
+            <path
+              d="M52 56l4 4 8-8"
+              fill="none"
+              stroke="var(--color-emerald-brand)"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
           <p className="text-base font-bold text-emerald-deep dark:text-ink">
             আপনার ভুল খাতা এখন ফাঁকা
           </p>
@@ -270,10 +350,10 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="btn-secondary mt-4 h-10 rounded-full px-5 text-sm mx-auto"
+            className="btn-primary mt-3 h-10 rounded-full px-5 text-sm mx-auto"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>ফিরে যান</span>
+            <span>প্রশ্নব্যাংকে ফিরুন</span>
           </button>
         </section>
       ) : visibleQuestions.length === 0 ? (
@@ -282,7 +362,7 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
           <p className="text-base font-bold text-ink">
             {activeTab === 'due'
               ? 'আজকের সব রিভিশন সম্পন্ন হয়েছে'
-              : 'পরবর্তী সূচিতে এখনো কোনো প্রশ্ন নেই'}
+              : 'এই বিষয়ে বা সূচিতে কোনো প্রশ্ন নেই'}
           </p>
           <p className="text-sm text-ink-muted max-w-md mx-auto leading-relaxed">
             {activeTab === 'due' && upcomingQuestions.length > 0
@@ -337,7 +417,7 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
                       <button
                         type="button"
                         onClick={() => onAdvanceMistake(q.id)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-brand/35 bg-emerald-tint/65 px-3 text-xs font-bold text-emerald-deep hover:bg-emerald-tint transition-colors cursor-pointer whitespace-nowrap"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-brand/35 bg-emerald-tint/65 px-3 text-xs font-bold text-emerald-deep hover:bg-emerald-tint transition-colors cursor-pointer whitespace-nowrap dark:text-[#7de0b7]"
                         title={
                           nextStepDays
                             ? `সঠিক মনে আছে — ${toBanglaDigits(nextStepDays)} দিন পর আবার আসবে`
@@ -355,7 +435,7 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveMistake(q.id)}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-ok-line/60 px-2.5 text-xs font-semibold text-ok hover:bg-ok-bg transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                      className="inline-flex h-9 items-center gap-1 rounded-xl border border-ok-line/60 px-3 text-xs font-semibold text-ok hover:bg-ok-bg transition-colors shrink-0 cursor-pointer whitespace-nowrap"
                     >
                       <Check className="h-3.5 w-3.5" />
                       <span>সরান</span>
@@ -445,4 +525,3 @@ export const MistakeNotebookModal: React.FC<MistakeNotebookModalProps> = ({
     </div>
   );
 };
-

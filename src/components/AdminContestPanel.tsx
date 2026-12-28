@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Award,
   Check,
+  ChevronDown,
   Copy,
   Download,
   Eye,
@@ -109,6 +110,10 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
   onToast,
 }) => {
   const [subTab, setSubTab] = useState<AdminSubTab>('list');
+  const [listFilter, setListFilter] = useState<'all' | 'published' | 'draft' | 'live' | 'ended'>('all');
+  const [listSearch, setListSearch] = useState('');
+  const [autoMenuOpen, setAutoMenuOpen] = useState(false);
+  const [editorStep, setEditorStep] = useState<'info' | 'questions' | 'review'>('info');
   const [pendingContestAction, setPendingContestAction] = useState<{
     mode: 'trash' | 'permanent_delete';
     contest: Contest;
@@ -716,83 +721,198 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
     <div className="space-y-4">
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="inline-flex rounded-xl border border-line bg-canvas p-0.5">
           <button
             type="button"
             onClick={() => setSubTab('list')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-              subTab === 'list'
-                ? 'bg-[var(--color-emerald-brand)] text-white'
-                : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]'
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'list' || subTab === 'editor' || subTab === 'manage'
+                ? 'bg-emerald-deep text-white shadow-xs'
+                : 'text-ink-muted hover:text-ink'
             }`}
           >
-            সকল প্রতিযোগিতা ({toBanglaDigits(activeContests.length)})
+            সকল ({toBanglaDigits(activeContests.length)})
           </button>
           <button
             type="button"
             onClick={() => setSubTab('trash')}
-            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold ${
+            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
               subTab === 'trash'
-                ? 'bg-[var(--color-bad)] text-white'
-                : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)] hover:text-[var(--color-bad)]'
+                ? 'bg-[var(--color-bad)] text-white shadow-xs'
+                : 'text-ink-muted hover:text-[var(--color-bad)]'
             }`}
           >
             <Trash2 className="h-3.5 w-3.5" />
             ট্র্যাশ ({toBanglaDigits(trashedContests.length)})
           </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={openNewEditor}
-            className="btn-primary"
+            onClick={() => {
+              setEditorStep('info');
+              openNewEditor();
+            }}
+            className="btn-primary !min-h-0 h-9 px-3 text-xs font-bold whitespace-nowrap cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            নতুন প্রতিযোগিতা
+            নতুন
           </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              disabled={autoDraftingCount !== null}
+              onClick={() => setAutoMenuOpen((v) => !v)}
+              className="btn-secondary !min-h-0 h-9 px-2.5 text-xs font-bold whitespace-nowrap cursor-pointer"
+            >
+              <Wand2 className="h-3.5 w-3.5 text-emerald-brand" />
+              <span className="hidden sm:inline">
+                {autoDraftingCount ? 'তৈরি হচ্ছে…' : 'অটো খসড়া'}
+              </span>
+              <span className="sm:hidden">
+                {autoDraftingCount ? '…' : 'অটো'}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+            </button>
+            {autoMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setAutoMenuOpen(false)}
+                />
+                <div className="absolute right-0 top-10 z-30 w-52 rounded-xl border border-line bg-surface p-1.5 shadow-lg">
+                  <button
+                    type="button"
+                    disabled={autoDraftingCount !== null}
+                    onClick={() => {
+                      setAutoMenuOpen(false);
+                      void handleAutoCreateContestDraft(30);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-ink hover:bg-emerald-tint/60 cursor-pointer"
+                  >
+                    <Wand2 className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
+                    <span>৩০ প্রশ্নের অটো খসড়া</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={autoDraftingCount !== null}
+                    onClick={() => {
+                      setAutoMenuOpen(false);
+                      void handleAutoCreateContestDraft(50);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-ink hover:bg-brass-tint/60 cursor-pointer"
+                  >
+                    <Wand2 className="h-3.5 w-3.5 text-brass shrink-0" />
+                    <span>৫০ প্রশ্নের মডেল খসড়া</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
           <button
             type="button"
-            disabled={autoDraftingCount !== null}
-            onClick={() => void handleAutoCreateContestDraft(30)}
-            className="btn-secondary"
-            title="প্রশ্নব্যাংক থেকে সব বিষয় মিলিয়ে ৩০ প্রশ্নের অটো কনটেস্ট খসড়া তৈরি করুন"
+            onClick={() => void onRefreshContests()}
+            title="রিফ্রেশ"
+            aria-label="রিফ্রেশ"
+            className="btn-secondary !min-h-0 h-9 w-9 !px-0 shrink-0 cursor-pointer"
           >
-            <Wand2 className="h-3.5 w-3.5 text-emerald-brand" />
-            {autoDraftingCount === 30 ? 'রেডি হচ্ছে…' : 'অটো খসড়া (৩০)'}
-          </button>
-          <button
-            type="button"
-            disabled={autoDraftingCount !== null}
-            onClick={() => void handleAutoCreateContestDraft(50)}
-            className="btn-secondary"
-            title="প্রশ্নব্যাংক থেকে সব বিষয় মিলিয়ে ৫০ প্রশ্নের অটো মডেল কনটেস্ট খসড়া তৈরি করুন"
-          >
-            <Wand2 className="h-3.5 w-3.5 text-brass" />
-            {autoDraftingCount === 50 ? 'রেডি হচ্ছে…' : 'অটো খসড়া (৫০)'}
+            <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
-        <button
-          type="button"
-          onClick={() => void onRefreshContests()}
-          className="btn-secondary"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          রিফ্রেশ
-        </button>
       </div>
 
       {/* LIST VIEW */}
-      {subTab === 'list' && (
-        <div className="space-y-3">
-          {activeContests.length === 0 ? (
-            <div className="surface-card rounded-2xl p-8 text-center text-sm text-[var(--color-ink-muted)]">
-              এখনো কোনো সক্রিয় প্রতিযোগিতা তৈরি করা হয়নি।
-            </div>
-          ) : (
-            activeContests.map((c) => {
-              const started = Date.now() >= c.startAtMs && c.status === 'published';
-              return (
-                <div key={c.id} className="surface-card rounded-2xl p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
+      {subTab === 'list' && (() => {
+        const now = Date.now();
+        const qTerm = listSearch.trim().toLowerCase();
+        const counts = {
+          all: activeContests.length,
+          published: activeContests.filter((c) => c.status === 'published').length,
+          draft: activeContests.filter((c) => c.status !== 'published').length,
+          live: activeContests.filter((c) => c.status === 'published' && now >= c.startAtMs && now <= c.endAtMs).length,
+          ended: activeContests.filter((c) => c.status === 'published' && now > c.endAtMs).length,
+        };
+        const visibleContests = activeContests
+          .filter((c) => {
+            if (listFilter === 'published') return c.status === 'published';
+            if (listFilter === 'draft') return c.status !== 'published';
+            if (listFilter === 'live') return c.status === 'published' && now >= c.startAtMs && now <= c.endAtMs;
+            if (listFilter === 'ended') return c.status === 'published' && now > c.endAtMs;
+            return true;
+          })
+          .filter((c) => !qTerm || c.title.toLowerCase().includes(qTerm));
+
+        return (
+          <div className="space-y-3">
+            {/* Search & Status Filter */}
+            {activeContests.length > 0 && (
+              <div className="surface-card rounded-2xl p-2.5 sm:p-3 space-y-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
+                  <input
+                    value={listSearch}
+                    onChange={(e) => setListSearch(e.target.value)}
+                    placeholder="প্রতিযোগিতার নাম খুঁজুন..."
+                    className="w-full rounded-xl border border-line bg-canvas pl-8 pr-8 py-1.5 text-xs text-ink placeholder:text-ink-soft"
+                  />
+                  {listSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setListSearch('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-soft hover:text-ink cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {(
+                    [
+                      { id: 'all', label: 'সব' },
+                      { id: 'published', label: 'প্রকাশিত' },
+                      { id: 'draft', label: 'খসড়া' },
+                      { id: 'live', label: 'চলমান' },
+                      { id: 'ended', label: 'শেষ' },
+                    ] as const
+                  ).map((f) => {
+                    const active = listFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setListFilter(f.id)}
+                        className={`flex min-h-[36px] flex-col sm:flex-row items-center justify-center gap-0 sm:gap-1 rounded-lg px-1 py-1 text-[10px] sm:text-[11px] font-bold leading-tight transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-deep text-white'
+                            : 'bg-canvas text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <span className="truncate max-w-full">{f.label}</span>
+                        <span className={`tabular-nums text-[9.5px] sm:text-[10px] ${active ? 'text-[#f0d07a]' : 'text-ink-soft'}`}>
+                          {toBanglaDigits(counts[f.id])}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {visibleContests.length === 0 ? (
+              <div className="surface-card rounded-2xl p-8 text-center text-sm text-[var(--color-ink-muted)]">
+                {activeContests.length === 0
+                  ? 'এখনো কোনো সক্রিয় প্রতিযোগিতা তৈরি করা হয়নি।'
+                  : 'এই ফিল্টারে কোনো প্রতিযোগিতা পাওয়া যায়নি।'}
+              </div>
+            ) : (
+              visibleContests.map((c) => {
+                const started = Date.now() >= c.startAtMs && c.status === 'published';
+                return (
+                  <div key={c.id} className="surface-card rounded-2xl p-4">
+                    <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-base font-bold text-[var(--color-ink)]">
                           {c.title}
@@ -822,26 +942,42 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
-                        {CONTEST_TYPE_LABELS[c.type]} • {toBanglaDigits(c.questionCount)} প্রশ্ন • সময়: {formatDurationBn(getContestDurationMinutes(c))} (গোপন: {toBanglaDigits(c.secretCount)}, ব্যাংক: {toBanglaDigits(c.bankCount)}) • শুরু: {formatDhakaDateTime(c.startAtMs)}
-                      </p>
+
+                      <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1 rounded-xl bg-canvas px-3 py-2 text-[11.5px] text-ink-muted tabular-nums">
+                        <span>
+                          <strong className="text-ink">{CONTEST_TYPE_LABELS[c.type]}</strong> · {toBanglaDigits(c.questionCount)} প্রশ্ন · {formatDurationBn(getContestDurationMinutes(c))}
+                        </span>
+                        <span>
+                          শুরু: <strong className="text-ink">{formatDhakaDateTime(c.startAtMs)}</strong>
+                        </span>
+                        <span className="sm:col-span-2 text-[11px] text-ink-soft">
+                          গোপন প্রশ্ন: {toBanglaDigits(c.secretCount)} · ব্যাংক প্রশ্ন: {toBanglaDigits(c.bankCount)}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  {/* Primary actions */}
-                  <div className="mt-3.5 flex flex-wrap gap-2">
-                    <button type="button" onClick={() => void openManageContest(c)} className="btn-primary">
-                      <Users className="h-3.5 w-3.5" />
-                      পরিচালনা ও ফলাফল
-                    </button>
-                    <button type="button" onClick={() => void openEditContest(c)} className="btn-secondary">
-                      <Eye className="h-3.5 w-3.5" />
-                      {c.status === 'published' ? 'দেখুন / লক' : 'সম্পাদনা'}
-                    </button>
-                    <button type="button" onClick={() => void handleOpenPaper(c)} className="btn-secondary">
-                      <Printer className="h-3.5 w-3.5" />
-                      প্রশ্নপত্র
-                    </button>
-                  </div>
+
+                    {/* Primary actions */}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void openManageContest(c)} className="btn-primary !min-h-0 h-9 px-3.5 text-xs">
+                        <Users className="h-3.5 w-3.5" />
+                        পরিচালনা ও ফলাফল
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditorStep('info');
+                          void openEditContest(c);
+                        }}
+                        className="btn-secondary !min-h-0 h-9 px-3 text-xs"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        {c.status === 'published' ? 'দেখুন / লক' : 'সম্পাদনা'}
+                      </button>
+                      <button type="button" onClick={() => void handleOpenPaper(c)} className="btn-secondary !min-h-0 h-9 px-3 text-xs">
+                        <Printer className="h-3.5 w-3.5" />
+                        প্রশ্নপত্র
+                      </button>
+                    </div>
 
                   {/* Clean utility bar */}
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-line)] pt-2.5">
@@ -898,8 +1034,9 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
               );
             })
           )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {/* TRASH VIEW */}
       {subTab === 'trash' && (
@@ -1008,7 +1145,34 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          {/* 3-Step Editor Tabs */}
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-canvas p-1">
+            {(
+              [
+                { id: 'info', label: '১. তথ্য ও সময়' },
+                { id: 'questions', label: `২. প্রশ্ন (${toBanglaDigits(paperItems.length)}/${toBanglaDigits(questionCount)})` },
+                { id: 'review', label: '৩. প্রিভিউ ও প্রকাশ' },
+              ] as const
+            ).map((s) => {
+              const active = editorStep === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setEditorStep(s.id)}
+                  className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[11px] sm:text-xs font-bold leading-tight text-center transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-emerald-deep text-white shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className={editorStep === 'info' ? 'grid gap-3 sm:grid-cols-2' : 'hidden'}>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-bold">প্রতিযোগিতার নাম *</label>
               <input
@@ -1143,7 +1307,7 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
 
           {/* Question Mixing Section */}
           {!isLocked && (
-            <div className="space-y-4 border-t border-[var(--color-line)] pt-4">
+            <div className={editorStep === 'questions' ? 'space-y-4' : 'hidden'}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-sm font-bold text-[var(--color-ink)]">
                   নির্বাচিত প্রশ্ন: {toBanglaDigits(paperItems.length)} / {toBanglaDigits(questionCount)}
@@ -1296,41 +1460,92 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--color-line)] pt-3">
-            {isLocked ? (
-              <button
-                type="button"
-                onClick={() => setSubTab('list')}
-                className="btn-secondary"
-              >
-                বন্ধ করুন
-              </button>
-            ) : (
-              <>
-                {!editingWasPublished && (
+          {/* Step 2 locked notice */}
+          {isLocked && editorStep === 'questions' && (
+            <div className="rounded-xl border border-line bg-canvas p-4 text-center text-xs text-ink-muted">
+              প্রকাশিত প্রতিযোগিতাটি লক করা আছে। প্রশ্ন দেখতে বা সংশোধন করতে ওপরে “জরুরি আনলক” চাপুন।
+            </div>
+          )}
+
+          {/* Step 3: Review & Publish Summary */}
+          {editorStep === 'review' && (
+            <div className="space-y-3 rounded-xl border border-line bg-canvas p-4 text-xs text-ink">
+              <h4 className="text-sm font-bold text-emerald-deep">
+                {title.trim() || 'শিরোনাম এখনো দেওয়া হয়নি'}
+              </h4>
+              <div className="grid gap-1.5 sm:grid-cols-2 tabular-nums">
+                <div><strong>ধরন:</strong> {CONTEST_TYPE_LABELS[type]}</div>
+                <div><strong>মোট প্রশ্ন:</strong> {toBanglaDigits(paperItems.length)} / {toBanglaDigits(questionCount)}</div>
+                <div><strong>সময়কাল:</strong> {formatDurationBn(durationMinutes)}</div>
+                <div><strong>মান / নেগেটিভ:</strong> {formatScoreBn(marksPerQuestion)} / -{formatScoreBn(negativeMark)}</div>
+                <div><strong>নিবন্ধন শেষ:</strong> {regInput ? regInput.replace('T', ' ') : '—'}</div>
+                <div><strong>শুরু:</strong> {startInput ? startInput.replace('T', ' ') : '—'}</div>
+                <div><strong>শেষ:</strong> {endInput ? endInput.replace('T', ' ') : '—'}</div>
+                <div><strong>ফলাফল:</strong> {resultInput ? resultInput.replace('T', ' ') : '—'}</div>
+              </div>
+              <p className="text-[11px] text-ink-muted">
+                গোপন প্রশ্ন: {toBanglaDigits(paperItems.filter((p) => p.origin === 'secret').length)}টি · ব্যাংক প্রশ্ন: {toBanglaDigits(paperItems.filter((p) => p.origin !== 'secret').length)}টি
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-line)] pt-3">
+            <div className="flex gap-2">
+              {editorStep !== 'info' && (
+                <button
+                  type="button"
+                  onClick={() => setEditorStep(editorStep === 'review' ? 'questions' : 'info')}
+                  className="btn-secondary !min-h-0 h-9 px-3 text-xs cursor-pointer"
+                >
+                  ← পূর্ববর্তী
+                </button>
+              )}
+              {editorStep !== 'review' && (
+                <button
+                  type="button"
+                  onClick={() => setEditorStep(editorStep === 'info' ? 'questions' : 'review')}
+                  className="btn-secondary !min-h-0 h-9 px-3 text-xs font-bold text-emerald-brand cursor-pointer"
+                >
+                  পরবর্তী ধাপ →
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              {isLocked ? (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('list')}
+                  className="btn-secondary !min-h-0 h-9 px-3 text-xs"
+                >
+                  বন্ধ করুন
+                </button>
+              ) : (
+                <>
+                  {!editingWasPublished && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSaveContest('draft')}
+                      className="btn-secondary !min-h-0 h-9 px-3 text-xs"
+                    >
+                      খসড়া সংরক্ষণ
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => void handleSaveContest('draft')}
-                    className="btn-secondary"
+                    onClick={() => void handleSaveContest('published')}
+                    className="btn-primary !min-h-0 h-9 px-3.5 text-xs"
                   >
-                    খসড়া সংরক্ষণ
+                    {saving
+                      ? 'সংরক্ষণ হচ্ছে...'
+                      : editingWasPublished
+                        ? 'সংশোধন সংরক্ষণ করুন'
+                        : 'প্রকাশ করুন'}
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSaveContest('published')}
-                  className="btn-primary"
-                >
-                  {saving
-                    ? 'সংরক্ষণ হচ্ছে...'
-                    : editingWasPublished
-                      ? 'সংশোধন সংরক্ষণ করুন'
-                      : 'প্রকাশ করুন'}
-                </button>
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1383,15 +1598,33 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
             </div>
           )}
 
-          {/* Manage Sub-tabs */}
-          <div className="flex flex-wrap gap-1.5 border-b border-[var(--color-line)] pb-2.5">
+          {/* Summary Tiles */}
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-line bg-canvas px-3 py-2 text-center">
+              <p className="text-lg font-bold text-ink tabular-nums leading-tight">{toBanglaDigits(registrations.length)}</p>
+              <p className="text-[10.5px] font-semibold text-ink-muted">নিবন্ধিত</p>
+            </div>
+            <div className="rounded-xl border border-line bg-canvas px-3 py-2 text-center">
+              <p className="text-lg font-bold text-emerald-deep tabular-nums leading-tight">{toBanglaDigits(attempts.length)}</p>
+              <p className="text-[10.5px] font-semibold text-ink-muted">অংশগ্রহণকারী</p>
+            </div>
+            <div className="rounded-xl border border-line bg-canvas px-3 py-2 text-center">
+              <p className="text-xs font-bold text-ink leading-tight mt-0.5">
+                {selected.resultsPublished ? 'প্রকাশিত' : 'অপেক্ষমাণ'}
+              </p>
+              <p className="text-[10.5px] font-semibold text-ink-muted mt-0.5">ফলাফল অবস্থা</p>
+            </div>
+          </div>
+
+          {/* Manage Sub-tabs (zero-scroll 3-column grid) */}
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-canvas p-1">
             <button
               type="button"
               onClick={() => setManageView('regs')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+              className={`min-h-[40px] rounded-lg px-2 py-1.5 text-[11px] sm:text-xs font-bold text-center transition-colors cursor-pointer ${
                 manageView === 'regs'
-                  ? 'bg-[var(--color-emerald-brand)] text-white'
-                  : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]'
+                  ? 'bg-emerald-deep text-white shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
               নিবন্ধন ({toBanglaDigits(registrations.length)})
@@ -1399,24 +1632,24 @@ export const AdminContestPanel: React.FC<AdminContestPanelProps> = ({
             <button
               type="button"
               onClick={() => setManageView('attempts')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+              className={`min-h-[40px] rounded-lg px-2 py-1.5 text-[11px] sm:text-xs font-bold text-center transition-colors cursor-pointer ${
                 manageView === 'attempts'
-                  ? 'bg-[var(--color-emerald-brand)] text-white'
-                  : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]'
+                  ? 'bg-emerald-deep text-white shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
-              পরীক্ষা ও OMR ({toBanglaDigits(attempts.length)})
+              OMR ({toBanglaDigits(attempts.length)})
             </button>
             <button
               type="button"
               onClick={() => setManageView('results')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+              className={`min-h-[40px] rounded-lg px-2 py-1.5 text-[11px] sm:text-xs font-bold text-center transition-colors cursor-pointer ${
                 manageView === 'results'
-                  ? 'bg-[var(--color-emerald-brand)] text-white'
-                  : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]'
+                  ? 'bg-emerald-deep text-white shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
-              ফলাফল ও সনদ ({toBanglaDigits(results.length)})
+              ফলাফল ({toBanglaDigits(results.length)})
             </button>
           </div>
 

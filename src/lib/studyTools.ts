@@ -60,21 +60,52 @@ function writeJson<T>(key: string, value: T): void {
 
 // ==================== Bookmarks (Star Save — No Personal Notes) ====================
 
+const STUDY_SYNC_UID_KEY = 'proggachorcha_study_sync_uid_v1';
+
+export function getStudySyncUid(): string | null {
+  try {
+    const val = localStorage.getItem(STUDY_SYNC_UID_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStudySyncUid(uid: string | null): void {
+  try {
+    if (uid && uid.trim()) {
+      localStorage.setItem(STUDY_SYNC_UID_KEY, uid.trim());
+    } else {
+      localStorage.removeItem(STUDY_SYNC_UID_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadBookmarks(): string[] {
   const arr = readJson<unknown>(BOOKMARKS_KEY, []);
   if (!Array.isArray(arr)) return [];
-  return Array.from(new Set(arr.filter((x): x is string => typeof x === 'string' && x.length > 0)));
+  return Array.from(
+    new Set(arr.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 128)),
+  ).slice(0, 600);
 }
 
 export function saveBookmarks(ids: string[]): void {
-  writeJson(BOOKMARKS_KEY, ids.slice(0, 1000));
+  writeJson(
+    BOOKMARKS_KEY,
+    Array.from(
+      new Set(ids.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 128)),
+    ).slice(0, 600),
+  );
 }
 
 export function toggleBookmarkId(current: string[], id: string): string[] {
   const exists = current.includes(id);
   const next = exists ? current.filter((x) => x !== id) : [id, ...current];
-  saveBookmarks(next);
-  return next;
+  const capped = next.slice(0, 600);
+  saveBookmarks(capped);
+  return capped;
 }
 
 // ==================== Smart Mistake Notebook ====================
@@ -132,12 +163,15 @@ function getNextReviewAtMs(nextBox: number, nowMs = Date.now()): number {
   return getLocalDayStartMs(nowMs) + days * DAY_MS;
 }
 
-export function loadMistakeSrsMap(mistakeIds?: string[], nowMs = Date.now()): MistakeSrsMap {
-  const raw = readJson<unknown>(MISTAKE_SRS_KEY, {});
+export function sanitizeMistakeSrsMap(
+  raw: unknown,
+  mistakeIds?: string[],
+  nowMs = Date.now(),
+): MistakeSrsMap {
   const clean: MistakeSrsMap = {};
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const [id, val] of Object.entries(raw as Record<string, unknown>)) {
-      if (!id || !val || typeof val !== 'object') continue;
+      if (!id || id.length > 128 || !val || typeof val !== 'object') continue;
       const rec = val as Partial<MistakeSrsEntry>;
       const box = Math.max(0, Math.min(3, Math.floor(Number(rec.box) || 0)));
       const nextReviewAt = Number(rec.nextReviewAt);
@@ -145,8 +179,9 @@ export function loadMistakeSrsMap(mistakeIds?: string[], nowMs = Date.now()): Mi
       const correctStreak = Math.max(0, Math.floor(Number(rec.correctStreak) || 0));
       clean[id] = {
         box,
-        nextReviewAt: Number.isFinite(nextReviewAt) ? nextReviewAt : nowMs,
-        lastReviewedAt: Number.isFinite(lastReviewedAt) ? lastReviewedAt : nowMs,
+        nextReviewAt: Number.isFinite(nextReviewAt) && nextReviewAt >= 0 ? nextReviewAt : nowMs,
+        lastReviewedAt:
+          Number.isFinite(lastReviewedAt) && lastReviewedAt >= 0 ? lastReviewedAt : nowMs,
         correctStreak,
       };
     }
@@ -155,6 +190,11 @@ export function loadMistakeSrsMap(mistakeIds?: string[], nowMs = Date.now()): Mi
     return syncMistakeSrsMap(mistakeIds, clean, nowMs);
   }
   return clean;
+}
+
+export function loadMistakeSrsMap(mistakeIds?: string[], nowMs = Date.now()): MistakeSrsMap {
+  const raw = readJson<unknown>(MISTAKE_SRS_KEY, {});
+  return sanitizeMistakeSrsMap(raw, mistakeIds, nowMs);
 }
 
 export function saveMistakeSrsMap(map: MistakeSrsMap): void {

@@ -28,6 +28,7 @@ import {
   XCircle,
   ChevronDown,
   ChevronUp,
+  LayoutGrid,
 } from 'lucide-react';
 import { OPTION_LETTERS } from '../lib/constants';
 import { formatScoreBn, PUBLIC_SITE_URL, toBanglaDigits } from '../lib/bangladesh';
@@ -80,6 +81,7 @@ interface ExamViewProps {
   bookmarkedIds?: string[];
   onToggleBookmark?: (id: string) => void;
   onStartBookmarkExam?: (mode: 'practice' | 'exam') => void;
+  mistakeIds?: string[];
   mistakeCount?: number;
   dueMistakeCount?: number;
   onOpenMistakeNotebook?: () => void;
@@ -120,6 +122,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
   bookmarkedIds = [],
   onToggleBookmark,
   onStartBookmarkExam,
+  mistakeIds = [],
   mistakeCount = 0,
   dueMistakeCount = 0,
   onOpenMistakeNotebook,
@@ -155,7 +158,31 @@ export const ExamView: React.FC<ExamViewProps> = ({
     filename: string;
   } | null>(null);
   const [shareModalPayload, setShareModalPayload] = useState<SocialSharePayload | null>(null);
+  const [navFilter, setNavFilter] = useState<string>('all');
+  const [setupTab, setSetupTab] = useState<'custom' | 'ready' | 'special'>('custom');
+  const [customSource, setCustomSource] = useState<'all' | 'mistakes' | 'bookmarks'>('all');
+  const [examFontStep, setExamFontStep] = useState<0 | 1 | 2>(() => {
+    try {
+      const v = Number(localStorage.getItem('bcs_exam_font'));
+      return v === 0 || v === 2 ? v : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const [navSheetOpen, setNavSheetOpen] = useState(false);
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
+
   const bookmarkedSet = useMemo(() => new Set(bookmarkedIds), [bookmarkedIds]);
+  const mistakeSet = useMemo(() => new Set(mistakeIds), [mistakeIds]);
+
+  const setFontStep = (next: 0 | 1 | 2) => {
+    setExamFontStep(next);
+    try {
+      localStorage.setItem('bcs_exam_font', String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const catCounts = useMemo(() => countCategories(questions), [questions]);
   const catNames = useMemo(
@@ -163,14 +190,32 @@ export const ExamView: React.FC<ExamViewProps> = ({
     [catCounts],
   );
 
+  const sessionCats = useMemo(() => {
+    if (!session?.qs.length) return [];
+    return Array.from(new Set(session.qs.map((q) => q.cat)));
+  }, [session?.qs]);
+
   // Selected pool size
-  const poolCount = useMemo(() => {
+  const filteredSourceQuestions = useMemo(() => {
+    if (customSource === 'mistakes') {
+      return questions.filter((q) => mistakeSet.has(q.id));
+    }
+    if (customSource === 'bookmarks') {
+      return questions.filter((q) => bookmarkedSet.has(q.id));
+    }
     const selectedSet = new Set(setup.cats);
-    return questions.filter((q) => selectedSet.has(q.cat)).length;
-  }, [questions, setup.cats]);
+    return questions.filter((q) => selectedSet.has(q.cat));
+  }, [questions, setup.cats, customSource, mistakeSet, bookmarkedSet]);
+
+  const poolCount = filteredSourceQuestions.length;
 
   useEffect(() => {
-    if (!session) setSetupError('');
+    if (!session) {
+      setSetupError('');
+      setNavFilter('all');
+      setNavSheetOpen(false);
+      setSubmitConfirmOpen(false);
+    }
   }, [session]);
 
   useEffect(() => {
@@ -227,6 +272,134 @@ export const ExamView: React.FC<ExamViewProps> = ({
     const isLowTime = session.exam && timeLeft <= 60;
     const isMath = /গণিত|math/i.test(q.cat);
     const progressPct = ((session.i + 1) / session.qs.length) * 100;
+    const unansweredCount = session.qs.length - answeredCount;
+    const nextUnansweredIdx = (() => {
+      if (unansweredCount === 0) return -1;
+      for (let offset = 1; offset <= session.qs.length; offset++) {
+        const candidate = (session.i + offset) % session.qs.length;
+        if (session.pick[candidate] < 0) return candidate;
+      }
+      return -1;
+    })();
+    const questionTextCls =
+      examFontStep === 0
+        ? 'text-[16.5px] sm:text-[18px]'
+        : examFontStep === 2
+          ? 'text-[21px] sm:text-[24px]'
+          : 'text-[19px] sm:text-[21px]';
+    const optionTextCls =
+      examFontStep === 0
+        ? 'text-[14px]'
+        : examFontStep === 2
+          ? 'text-[17.5px]'
+          : 'text-[15.5px]';
+    const requestFinish = () => {
+      if (session.exam) {
+        setSubmitConfirmOpen(true);
+      } else {
+        onFinishSession();
+      }
+    };
+
+    const renderNavigatorBody = (closeOnPick: boolean) => (
+      <div className="space-y-3">
+        {/* Zero-scroll 3-column Status Filter */}
+        <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-canvas p-1">
+          {(
+            [
+              { id: 'all', label: `সব (${toBanglaDigits(session.qs.length)})` },
+              { id: 'unanswered', label: `বাকি (${toBanglaDigits(unansweredCount)})` },
+              { id: 'flagged', label: `রিভিউ (${toBanglaDigits(flaggedCount)})` },
+            ] as const
+          ).map((chip) => {
+            const active = navFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setNavFilter(chip.id)}
+                className={`min-h-[34px] rounded-lg px-1.5 py-1 text-[10.5px] font-bold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                  active
+                    ? 'bg-emerald-deep text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Subject Filter Select */}
+        {sessionCats.length > 1 && (
+          <select
+            value={navFilter.startsWith('cat:') ? navFilter : 'all'}
+            onChange={(e) => setNavFilter(e.target.value)}
+            aria-label="বিষয় অনুযায়ী প্রশ্ন"
+            className="w-full rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink"
+          >
+            <option value="all">সব বিষয়</option>
+            {sessionCats.map((c) => (
+              <option key={c} value={`cat:${c}`}>
+                {c}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {/* Number Grid */}
+        <div className="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-5 gap-2 max-h-64 overflow-y-auto pr-0.5">
+          {session.qs.map((itemQ, idx) => {
+            if (navFilter === 'unanswered' && session.pick[idx] >= 0) return null;
+            if (navFilter === 'flagged' && !session.flagged[idx]) return null;
+            if (navFilter.startsWith('cat:') && itemQ.cat !== navFilter.slice(4)) return null;
+            const isCurrent = idx === session.i;
+            const isAns = session.pick[idx] >= 0;
+            const fl = session.flagged[idx];
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  onNavigate(idx);
+                  if (closeOnPick) setNavSheetOpen(false);
+                }}
+                aria-label={`প্রশ্ন ${idx + 1}${isAns ? ' (উত্তর দেওয়া)' : ''}${fl ? ' (চিহ্নিত)' : ''}`}
+                className={`relative h-10 rounded-xl border font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                  isAns
+                    ? 'border-emerald-brand bg-emerald-brand text-white'
+                    : 'border-line bg-canvas/50 text-ink hover:border-line-strong'
+                } ${isCurrent ? 'ring-2 ring-brass ring-offset-1' : ''}`}
+              >
+                {idx + 1}
+                {fl && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-brass border border-white"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Legend */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2.5 border-t border-line/70 text-[11px] text-ink-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 rounded bg-emerald-brand" />
+            উত্তর দেওয়া
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 rounded border border-line bg-canvas" />
+            বাকি
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-brass" />
+            রিভিউ
+          </span>
+        </div>
+      </div>
+    );
 
     return (
       <div
@@ -237,81 +410,120 @@ export const ExamView: React.FC<ExamViewProps> = ({
         }`}
       >
         {/* Main Question Stage */}
-        <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7 shadow-sm">
-          {/* Top Metadata Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <div className="flex items-center gap-2 text-ink-muted min-w-0">
-              <span className="font-semibold text-brass truncate">{q.cat}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono text-xs tabular-nums text-ink-soft">
-                প্রশ্ন {session.i + 1} / {session.qs.length}
-              </span>
-            </div>
+        <section className="rounded-2xl border border-line bg-surface p-4 sm:p-7 shadow-sm">
+          {/* Compact Sticky Top Metadata, Timer & Progress Strip */}
+          <div className="sticky top-2 z-20 -mx-1.5 sm:-mx-2 rounded-xl border border-line/80 bg-surface/95 px-3 py-2 backdrop-blur-sm shadow-[0_4px_14px_-6px_rgba(0,0,0,0.08)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div className="flex items-center gap-2 text-ink-muted min-w-0">
+                <span className="font-semibold text-brass truncate max-w-[140px] sm:max-w-xs">{q.cat}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-xs font-bold tabular-nums text-ink shrink-0">
+                  {session.i + 1}/{session.qs.length}
+                </span>
+              </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              {session.exam && (
-                <div
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-mono font-semibold tabular-nums ${
-                    isLowTime
-                      ? 'border-bad-line bg-bad-bg text-bad'
-                      : 'border-brass-line bg-brass-tint text-warn'
-                  }`}
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>{formatDuration(timeLeft)}</span>
-                  {isLowTime && <span className="font-sans">কম সময়</span>}
-                </div>
-              )}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {session.exam && (
+                  <div
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-mono font-semibold tabular-nums ${
+                      isLowTime
+                        ? 'border-bad-line bg-bad-bg text-bad'
+                        : 'border-brass-line bg-brass-tint text-warn'
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    <span>{formatDuration(timeLeft)}</span>
+                    {isLowTime && <span className="font-sans hidden sm:inline">কম সময়</span>}
+                  </div>
+                )}
 
-              {onToggleBookmark && (
+                {onToggleBookmark && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleBookmark(q.id)}
+                    aria-pressed={bookmarkedSet.has(q.id)}
+                    aria-label={bookmarkedSet.has(q.id) ? 'বুকমার্ক সরান' : 'বুকমার্ক করুন'}
+                    className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 sm:px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      bookmarkedSet.has(q.id)
+                        ? 'border-brass bg-brass-tint text-warn'
+                        : 'border-line bg-surface text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <Bookmark
+                      className={`h-3.5 w-3.5 ${
+                        bookmarkedSet.has(q.id) ? 'fill-current text-brass' : ''
+                      }`}
+                    />
+                    <span className="hidden sm:inline">
+                      {bookmarkedSet.has(q.id) ? 'বুকমার্কড' : 'বুকমার্ক'}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => onToggleBookmark(q.id)}
-                  aria-pressed={bookmarkedSet.has(q.id)}
-                  aria-label={bookmarkedSet.has(q.id) ? 'বুকমার্ক সরান' : 'বুকমার্ক করুন'}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    bookmarkedSet.has(q.id)
+                  onClick={onToggleFlag}
+                  aria-pressed={isFlagged}
+                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 sm:px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    isFlagged
                       ? 'border-brass bg-brass-tint text-warn'
                       : 'border-line bg-surface text-ink-muted hover:text-ink'
                   }`}
                 >
-                  <Bookmark
-                    className={`h-3.5 w-3.5 ${
-                      bookmarkedSet.has(q.id) ? 'fill-current text-brass' : ''
-                    }`}
-                  />
-                  <span className="hidden sm:inline">
-                    {bookmarkedSet.has(q.id) ? 'বুকমার্কড' : 'বুকমার্ক'}
+                  <Flag className="h-3.5 w-3.5" />
+                  <span className="hidden min-[380px]:inline">
+                    {isFlagged ? 'চিহ্নিত' : 'রিভিউ'}
                   </span>
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={onToggleFlag}
-                aria-pressed={isFlagged}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  isFlagged
-                    ? 'border-brass bg-brass-tint text-warn'
-                    : 'border-line bg-surface text-ink-muted hover:text-ink'
-                }`}
-              >
-                <Flag className="h-3.5 w-3.5" />
-                {isFlagged ? 'চিহ্নিত' : 'রিভিউ'}
-              </button>
+                {/* Compact Font Size Toggle */}
+                <div className="hidden min-[420px]:inline-flex h-8 items-center rounded-lg border border-line bg-canvas p-0.5">
+                  <button
+                    type="button"
+                    disabled={examFontStep === 0}
+                    onClick={() => setFontStep(examFontStep === 2 ? 1 : 0)}
+                    aria-label="লেখা ছোট করুন"
+                    className="h-full rounded px-1.5 text-[11px] font-bold text-ink-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+                  >
+                    A−
+                  </button>
+                  <button
+                    type="button"
+                    disabled={examFontStep === 2}
+                    onClick={() => setFontStep(examFontStep === 0 ? 1 : 2)}
+                    aria-label="লেখা বড় করুন"
+                    className="h-full rounded px-1.5 text-[11px] font-bold text-ink-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+                  >
+                    A+
+                  </button>
+                </div>
+
+                {/* Mobile Navigator Sheet Trigger */}
+                {session.exam && (
+                  <button
+                    type="button"
+                    onClick={() => setNavSheetOpen(true)}
+                    aria-label="প্রশ্ন তালিকা খুলুন"
+                    className="lg:hidden inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-brand/35 bg-emerald-tint/65 px-2 text-xs font-bold text-emerald-deep cursor-pointer"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span className="hidden min-[460px]:inline">তালিকা</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Hairline Progress Bar */}
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+              <div
+                className="h-full rounded-full bg-emerald-brand transition-transform duration-300 origin-left"
+                style={{ transform: `scaleX(${progressPct / 100})` }}
+              />
             </div>
           </div>
 
-          {/* Hairline Progress Bar */}
-          <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-            <div
-              className="h-full rounded-full bg-emerald-brand transition-transform duration-300 origin-left"
-              style={{ transform: `scaleX(${progressPct / 100})` }}
-            />
-          </div>
-
           {/* Question Text */}
-          <h2 className="mt-6 text-[19px] sm:text-[21px] font-semibold leading-relaxed text-ink whitespace-pre-wrap">
+          <h2 className={`mt-6 ${questionTextCls} font-semibold leading-relaxed text-ink whitespace-pre-wrap`}>
             <MathText text={q.q} cat={q.cat} />
           </h2>
 
@@ -357,7 +569,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
                   >
                     {OPTION_LETTERS[idx]}
                   </span>
-                  <span className="flex-1 min-w-0 text-[15.5px] leading-[1.6]">
+                  <span className={`flex-1 min-w-0 ${optionTextCls} leading-[1.6]`}>
                     <MathText text={opt} cat={q.cat} />
                   </span>
                   {reveal && idx === q.ans && (
@@ -495,22 +707,34 @@ export const ExamView: React.FC<ExamViewProps> = ({
           </div>
 
           {/* Navigation Controls */}
-          <div className="mt-6 flex items-center justify-between gap-3">
-            <button
-              type="button"
-              disabled={session.i === 0}
-              onClick={() => onNavigate(session.i - 1)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:bg-surface-subtle disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              আগের
-            </button>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={session.i === 0}
+                onClick={() => onNavigate(session.i - 1)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:bg-surface-subtle disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                আগের
+              </button>
+
+              {session.exam && unansweredCount > 0 && nextUnansweredIdx >= 0 && nextUnansweredIdx !== session.i && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(nextUnansweredIdx)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-brass-line bg-brass-tint/60 px-3 py-2.5 text-xs font-bold text-warn hover:bg-brass-tint transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  পরের খালি ({toBanglaDigits(unansweredCount)})
+                </button>
+              )}
+            </div>
 
             {isLast ? (
               <button
                 type="button"
-                onClick={onFinishSession}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-deep px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-hover transition-colors whitespace-nowrap"
+                onClick={requestFinish}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-deep px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-hover transition-colors whitespace-nowrap cursor-pointer"
               >
                 {session.exam ? 'জমা দিন (Submit)' : 'শেষ করুন (Finish)'}
               </button>
@@ -518,7 +742,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(session.i + 1)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-hover transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-hover transition-colors whitespace-nowrap cursor-pointer"
               >
                 {!session.exam && picked < 0 ? 'বাদ দিন (Skip)' : 'পরের'}
                 <ArrowRight className="h-4 w-4" />
@@ -529,78 +753,30 @@ export const ExamView: React.FC<ExamViewProps> = ({
 
         {/* Exam Mode Sticky Navigator Palette OR Practice Quit Action */}
         {session.exam ? (
-          <aside className="lg:sticky lg:top-6 rounded-2xl border border-line bg-surface p-5 shadow-sm space-y-4">
+          <aside className="hidden lg:block lg:sticky lg:top-6 rounded-2xl border border-line bg-surface p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-ink">প্রশ্ন ন্যাভিগেটর</h3>
                 <p className="text-xs text-ink-muted tabular-nums mt-0.5">
-                  {answeredCount} / {session.qs.length} উত্তর দেওয়া
-                  {flaggedCount > 0 ? ` · ${flaggedCount} চিহ্নিত` : ''}
+                  {toBanglaDigits(answeredCount)} / {toBanglaDigits(session.qs.length)} উত্তর দেওয়া
+                  {flaggedCount > 0 ? ` · ${toBanglaDigits(flaggedCount)} রিভিউ` : ''}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={onFinishSession}
-                className="rounded-xl bg-emerald-deep px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-hover transition-colors whitespace-nowrap"
+                onClick={requestFinish}
+                className="rounded-xl bg-emerald-deep px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-hover transition-colors whitespace-nowrap cursor-pointer"
               >
                 জমা দিন
               </button>
             </div>
 
-            {/* Number Grid */}
-            <div className="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-5 gap-2">
-              {session.qs.map((_, idx) => {
-                const isCurrent = idx === session.i;
-                const isAns = session.pick[idx] >= 0;
-                const fl = session.flagged[idx];
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => onNavigate(idx)}
-                    aria-label={`প্রশ্ন ${idx + 1}${isAns ? ' (উত্তর দেওয়া)' : ''}${fl ? ' (চিহ্নিত)' : ''}`}
-                    className={`relative h-10 rounded-xl border font-mono text-xs font-semibold tabular-nums transition-colors ${
-                      isAns
-                        ? 'border-emerald-brand bg-emerald-brand text-white'
-                        : 'border-line bg-canvas/50 text-ink hover:border-line-strong'
-                    } ${
-                      isCurrent
-                        ? 'ring-2 ring-brass ring-offset-1'
-                        : ''
-                    }`}
-                  >
-                    {idx + 1}
-                    {fl && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-brass border border-white"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Explicit Legend */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-line/70 text-[11.5px] text-ink-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-3 w-3 rounded bg-emerald-brand" />
-                উত্তর দেওয়া
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-3 w-3 rounded border border-line bg-canvas" />
-                বাকি
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-brass" />
-                রিভিউ
-              </span>
-            </div>
+            {renderNavigatorBody(false)}
 
             <button
               type="button"
               onClick={onQuitSession}
-              className="w-full rounded-xl border border-bad-line bg-surface py-2 text-xs font-semibold text-bad hover:bg-bad-bg transition-colors"
+              className="w-full rounded-xl border border-bad-line bg-surface py-2 text-xs font-semibold text-bad hover:bg-bad-bg transition-colors cursor-pointer"
             >
               পরীক্ষা বাতিল করুন
             </button>
@@ -610,11 +786,132 @@ export const ExamView: React.FC<ExamViewProps> = ({
             <button
               type="button"
               onClick={onQuitSession}
-              className="rounded-xl border border-bad-line bg-surface px-4 py-2 text-xs font-semibold text-bad hover:bg-bad-bg transition-colors"
+              className="rounded-xl border border-bad-line bg-surface px-4 py-2 text-xs font-semibold text-bad hover:bg-bad-bg transition-colors cursor-pointer"
             >
               সেশন বন্ধ করুন (End session)
             </button>
           </div>
+        )}
+
+        {/* Mobile Exam Navigator Bottom Sheet */}
+        {session.exam && navSheetOpen && typeof document !== 'undefined' && createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setNavSheetOpen(false);
+            }}
+          >
+            <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-4 shadow-xl space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-ink">প্রশ্ন তালিকা</h3>
+                  <p className="text-xs text-ink-muted tabular-nums">
+                    {toBanglaDigits(answeredCount)} / {toBanglaDigits(session.qs.length)} উত্তর · {toBanglaDigits(unansweredCount)} বাকি
+                    {flaggedCount > 0 ? ` · ${toBanglaDigits(flaggedCount)} রিভিউ` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNavSheetOpen(false)}
+                  aria-label="বন্ধ করুন"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {renderNavigatorBody(true)}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNavSheetOpen(false);
+                    onQuitSession();
+                  }}
+                  className="rounded-xl border border-bad-line bg-surface py-2 text-xs font-semibold text-bad hover:bg-bad-bg cursor-pointer"
+                >
+                  পরীক্ষা বাতিল
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNavSheetOpen(false);
+                    requestFinish();
+                  }}
+                  className="rounded-xl bg-emerald-deep py-2 text-xs font-bold text-white hover:bg-emerald-hover cursor-pointer"
+                >
+                  জমা দিন
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+        {/* Submit Confirmation Dialog */}
+        {session.exam && submitConfirmOpen && typeof document !== 'undefined' && createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSubmitConfirmOpen(false);
+            }}
+          >
+            <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-5 shadow-xl space-y-4">
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-ink">পরীক্ষা জমা দেবেন?</h3>
+                <p className="text-xs text-ink-muted">
+                  জমা দেওয়ার আগে নিচের সারাংশ দেখে নিন।
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl border border-ok-line bg-ok-bg px-2 py-2.5">
+                  <p className="text-lg font-bold text-ok tabular-nums">{toBanglaDigits(answeredCount)}</p>
+                  <p className="text-[10.5px] font-semibold text-ok">উত্তর দেওয়া</p>
+                </div>
+                <div className="rounded-xl border border-line bg-canvas px-2 py-2.5">
+                  <p className="text-lg font-bold text-ink tabular-nums">{toBanglaDigits(unansweredCount)}</p>
+                  <p className="text-[10.5px] font-semibold text-ink-muted">বাকি আছে</p>
+                </div>
+                <div className="rounded-xl border border-brass-line bg-brass-tint px-2 py-2.5">
+                  <p className="text-lg font-bold text-warn tabular-nums">{toBanglaDigits(flaggedCount)}</p>
+                  <p className="text-[10.5px] font-semibold text-warn">রিভিউ চিহ্ন</p>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2">
+                {unansweredCount > 0 && nextUnansweredIdx >= 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmitConfirmOpen(false);
+                      onNavigate(nextUnansweredIdx);
+                    }}
+                    className="w-full rounded-xl border border-brass-line bg-brass-tint/70 py-2.5 text-xs font-bold text-warn hover:bg-brass-tint cursor-pointer"
+                  >
+                    বাকি প্রশ্নগুলোতে যান ({toBanglaDigits(unansweredCount)}টি)
+                  </button>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSubmitConfirmOpen(false)}
+                    className="btn-secondary !min-h-0 h-10 text-xs font-semibold cursor-pointer"
+                  >
+                    ফিরে যান
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmitConfirmOpen(false);
+                      onFinishSession();
+                    }}
+                    className="btn-primary !min-h-0 h-10 text-xs font-bold cursor-pointer"
+                  >
+                    নিশ্চিত জমা দিন
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
         )}
       </div>
     );
@@ -773,46 +1070,94 @@ export const ExamView: React.FC<ExamViewProps> = ({
           </section>
         )}
 
-        {/* Summary Card */}
-        <section className="rounded-2xl border border-line bg-surface p-6 sm:p-8 shadow-sm">
+        {/* Summary Card with SVG Accuracy Ring */}
+        <section className="rounded-2xl border border-line bg-surface p-5 sm:p-8 shadow-sm">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div>
-              <p className="text-xs font-semibold text-ink-muted">
-                {session.exam ? 'মডেল টেস্টের ফলাফল' : 'অনুশীলনের ফলাফল'}
-              </p>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-5xl font-bold tracking-tight text-emerald-deep tabular-nums">
-                  {Number(session.score.toFixed(2))}
-                </span>
-                <span className="text-xl font-medium text-ink-soft tabular-nums">
-                  / {session.max}
-                </span>
+            <div className="flex items-center gap-4 sm:gap-5">
+              {/* Crisp Circular SVG Accuracy Ring */}
+              {(() => {
+                const r = 42;
+                const circ = 2 * Math.PI * r;
+                const offset = circ - (Math.min(100, Math.max(0, pct)) / 100) * circ;
+                const strokeColor =
+                  pct >= 75
+                    ? 'var(--color-emerald-brand)'
+                    : pct >= 45
+                      ? 'var(--color-brass)'
+                      : 'var(--color-bad)';
+                return (
+                  <div className="relative flex h-24 w-24 sm:h-28 sm:w-28 shrink-0 items-center justify-center">
+                    <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden="true">
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r={r}
+                        fill="none"
+                        stroke="var(--color-surface-subtle)"
+                        strokeWidth="8.5"
+                      />
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r={r}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth="8.5"
+                        strokeLinecap="round"
+                        strokeDasharray={circ}
+                        strokeDashoffset={offset}
+                      />
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="text-lg sm:text-xl font-extrabold text-ink tabular-nums leading-none">
+                        {toBanglaDigits(pct)}%
+                      </span>
+                      <span className="mt-0.5 text-[10px] font-semibold text-ink-soft">
+                        নির্ভুলতা
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink-muted">
+                  {session.exam ? 'মডেল টেস্টের ফলাফল' : 'অনুশীলনের ফলাফল'}
+                </p>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="text-4xl sm:text-5xl font-bold tracking-tight text-emerald-deep tabular-nums">
+                    {formatScoreBn(Number(session.score.toFixed(2)))}
+                  </span>
+                  <span className="text-lg sm:text-xl font-medium text-ink-soft tabular-nums">
+                    / {toBanglaDigits(session.max)}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs sm:text-sm text-ink-muted tabular-nums">
+                  সময় {formatDuration(session.secs)}
+                  {session.neg > 0 ? ` · প্রতি ভুলে −${formatScoreBn(session.neg)}` : ''}
+                </p>
               </div>
-              <p className="mt-2 text-sm text-ink-muted tabular-nums">
-                {pct}% নির্ভুলতা · সময় {formatDuration(session.secs)}
-                {session.neg > 0 ? ` · প্রতি ভুলে −${session.neg}` : ''}
-              </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 sm:min-w-[330px]">
-              <div className="rounded-xl border border-ok-line bg-ok-bg px-3 py-3.5 text-center">
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3 sm:min-w-[320px]">
+              <div className="rounded-xl border border-ok-line bg-ok-bg px-3 py-3 text-center">
                 <CheckCircle2 className="mx-auto h-4 w-4 text-ok mb-1" />
-                <div className="text-2xl font-bold text-ok tabular-nums">
-                  {session.c}
+                <div className="text-xl sm:text-2xl font-bold text-ok tabular-nums">
+                  {toBanglaDigits(session.c)}
                 </div>
                 <div className="text-xs font-medium text-ok">সঠিক</div>
               </div>
-              <div className="rounded-xl border border-bad-line bg-bad-bg px-3 py-3.5 text-center">
+              <div className="rounded-xl border border-bad-line bg-bad-bg px-3 py-3 text-center">
                 <XCircle className="mx-auto h-4 w-4 text-bad mb-1" />
-                <div className="text-2xl font-bold text-bad tabular-nums">
-                  {session.w}
+                <div className="text-xl sm:text-2xl font-bold text-bad tabular-nums">
+                  {toBanglaDigits(session.w)}
                 </div>
                 <div className="text-xs font-medium text-bad">ভুল</div>
               </div>
-              <div className="rounded-xl border border-warn-line bg-warn-bg px-3 py-3.5 text-center">
+              <div className="rounded-xl border border-warn-line bg-warn-bg px-3 py-3 text-center">
                 <MinusCircle className="mx-auto h-4 w-4 text-warn mb-1" />
-                <div className="text-2xl font-bold text-warn tabular-nums">
-                  {session.s}
+                <div className="text-xl sm:text-2xl font-bold text-warn tabular-nums">
+                  {toBanglaDigits(session.s)}
                 </div>
                 <div className="text-xs font-medium text-warn">বাদ</div>
               </div>
@@ -891,28 +1236,54 @@ export const ExamView: React.FC<ExamViewProps> = ({
         <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <h3 className="text-lg font-bold text-ink">প্রশ্ন ধরে ধরে পর্যালোচনা</h3>
-            <div className="flex flex-wrap gap-1 rounded-xl bg-surface-subtle p-1">
-              {(
-                [
-                  ['all', `সব (${session.qs.length})`],
-                  ['wrong', `ভুল (${session.w})`],
-                  ['skipped', `বাদ (${session.s})`],
-                  ['correct', `সঠিক (${session.c})`],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setReviewFilter(key)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
-                    reviewFilter === key
-                      ? 'bg-surface text-ink shadow-xs'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              {(() => {
+                const reviewWithExp = filteredReview.filter(({ q }) => Boolean(cleanExplanationText(q.exp)));
+                if (!reviewWithExp.length) return null;
+                const allOpen = reviewWithExp.every(({ q }) => Boolean(openReviewExp[q.id]));
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (allOpen) {
+                        setOpenReviewExp({});
+                      } else {
+                        const next: Record<string, boolean> = {};
+                        reviewWithExp.forEach(({ q }) => {
+                          next[q.id] = true;
+                        });
+                        setOpenReviewExp(next);
+                      }
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-emerald-brand/30 bg-emerald-tint/50 px-3 text-[11.5px] font-bold text-emerald-deep hover:bg-emerald-tint transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {allOpen ? 'সব ব্যাখ্যা বন্ধ করুন' : 'সব ব্যাখ্যা খুলুন'}
+                  </button>
+                );
+              })()}
+              <div className="flex flex-wrap gap-1 rounded-xl bg-surface-subtle p-1">
+                {(
+                  [
+                    ['all', `সব (${session.qs.length})`],
+                    ['wrong', `ভুল (${session.w})`],
+                    ['skipped', `বাদ (${session.s})`],
+                    ['correct', `সঠিক (${session.c})`],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setReviewFilter(key)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                      reviewFilter === key
+                        ? 'bg-surface text-ink shadow-xs'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1082,7 +1453,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
         {/* Result Card Preview Modal */}
         {cardPreview && typeof document !== 'undefined' && createPortal(
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-2.5 sm:p-5 backdrop-blur-[2px]"
+            className="modal-sheet-backdrop z-[80] bg-black/70"
             role="dialog"
             aria-modal="true"
             aria-label="রেজাল্ট কার্ড প্রিভিউ"
@@ -1090,7 +1461,8 @@ export const ExamView: React.FC<ExamViewProps> = ({
               if (e.target === e.currentTarget) setCardPreview(null);
             }}
           >
-            <div className="animate-modal-enter surface-card flex max-h-[calc(100dvh-20px)] sm:max-h-[calc(100dvh-40px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl">
+            <div className="modal-sheet-panel surface-card flex max-h-[calc(100dvh-20px)] sm:max-h-[calc(100dvh-40px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl">
+              <div className="modal-sheet-handle shrink-0" />
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3">
                 <div className="min-w-0">
                   <h4 className="truncate text-sm font-bold text-ink">
@@ -1164,22 +1536,57 @@ export const ExamView: React.FC<ExamViewProps> = ({
 
   const handleLaunch = () => {
     if (!poolCount) {
-      setSetupError('অন্তত একটি বিষয় (Category) নির্বাচন করুন।');
+      setSetupError(
+        customSource === 'mistakes'
+          ? 'ভুল খাতায় কোনো প্রশ্ন নেই।'
+          : customSource === 'bookmarks'
+            ? 'কোনো বুকমার্ক করা প্রশ্ন নেই।'
+            : 'অন্তত একটি বিষয় (Category) নির্বাচন করুন।',
+      );
       return;
     }
     setSetupError('');
-    onStartSession();
+    if (customSource === 'all') {
+      onStartSession();
+      return;
+    }
+    // Shuffle filtered mistake/bookmark pool and respect numeric limit
+    const shuffled = [...filteredSourceQuestions].sort(() => Math.random() - 0.5);
+    const limit = parseInt(setup.n, 10);
+    const chosen = Number.isFinite(limit) && limit > 0 ? shuffled.slice(0, limit) : shuffled;
+    onStartSession(chosen);
   };
 
+  const targetCountDisplay = (() => {
+    const parsed = parseInt(setup.n, 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(parsed, poolCount);
+    }
+    return poolCount;
+  })();
+
+  const hasReadyTab = Boolean(onStartReadyModelTest && readyModelTests.length > 0);
+  const hasSpecialTab = Boolean(
+    (onStartBcs200Mock && questions.length > 0) ||
+    (onOpenSquadRoom && questions.length >= 5) ||
+    (onOpenOmr && questions.length > 0),
+  );
+  const effectiveTab =
+    setupTab === 'ready' && !hasReadyTab
+      ? 'custom'
+      : setupTab === 'special' && !hasSpecialTab
+        ? 'custom'
+        : setupTab;
+
   return (
-    <div className="animate-soft-enter max-w-4xl space-y-6">
+    <div className="animate-soft-enter max-w-4xl space-y-5">
       <section className="surface-card rounded-3xl overflow-hidden">
         <div className="editorial-banner relative overflow-hidden p-5 sm:p-6 space-y-4 border-0 border-b border-brass-line/70 rounded-none">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -right-10 -top-12 h-36 w-36 rounded-full bg-brass/12 dark:bg-brass/14"
           />
-          <div className="relative space-y-2">
+          <div className="relative space-y-1.5">
             <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep dark:text-[#7de0b7]">
               <ClipboardCheck className="h-3.5 w-3.5 text-emerald-brand dark:text-[#7de0b7] shrink-0" />
               <span>বিসিএস ও প্রিলিমিনারি পরীক্ষা</span>
@@ -1191,23 +1598,20 @@ export const ExamView: React.FC<ExamViewProps> = ({
               <span className="editorial-underline" />
             </div>
             <p className="text-xs sm:text-[13px] text-ink-muted max-w-xl">
-              বিষয়, প্রশ্নের সংখ্যা ও সময় নির্ধারণ করে নিজের মতো অনুশীলন বা মডেল টেস্ট দিন
+              নিজের মতো কাস্টম পরীক্ষা, রেডি মডেল টেস্ট অথবা বিশেষ OMR ও গ্রুপ রুম বেছে নিন
             </p>
           </div>
 
-          <div className={`relative grid w-full ${onOpenSyllabus ? 'grid-cols-2 sm:flex' : 'grid-cols-3 sm:flex'} gap-2 sm:w-auto sm:flex-wrap sm:items-center pt-1`}>
+          <div className={`relative grid w-full ${onOpenSyllabus ? 'grid-cols-2 sm:flex' : 'grid-cols-3 sm:flex'} gap-2 sm:w-auto sm:flex-wrap sm:items-center pt-0.5`}>
             {onStartBookmarkExam && (
               <button
                 type="button"
                 onClick={() => onStartBookmarkExam(setup.mode)}
-                className="flex min-h-[40px] flex-row items-center justify-center gap-1.5 rounded-full border border-brass-line/80 bg-brass-tint/65 px-3.5 py-2 text-ink transition-all hover:border-brass hover:bg-surface active:scale-[0.97] cursor-pointer dark:bg-brass/15 dark:border-brass/35 dark:hover:bg-brass/25"
+                className="flex min-h-[38px] flex-row items-center justify-center gap-1.5 rounded-full border border-brass-line/80 bg-brass-tint/65 px-3 py-1.5 text-ink transition-all hover:border-brass hover:bg-surface active:scale-[0.97] cursor-pointer dark:bg-brass/15 dark:border-brass/35 dark:hover:bg-brass/25"
               >
                 <Bookmark className={`h-3.5 w-3.5 text-brass shrink-0 ${bookmarkedIds.length ? 'fill-current' : ''}`} />
-                <span className="truncate text-[12px] font-semibold leading-tight">
-                  বুকমার্ক
-                  <span className="ml-1 text-[11px] font-medium text-ink-muted tabular-nums">
-                    ({toBanglaDigits(bookmarkedIds.length)})
-                  </span>
+                <span className="truncate text-[12px] font-semibold leading-tight tabular-nums">
+                  বুকমার্ক ({toBanglaDigits(bookmarkedIds.length)})
                 </span>
               </button>
             )}
@@ -1215,16 +1619,11 @@ export const ExamView: React.FC<ExamViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenMistakeNotebook}
-                className="flex min-h-[40px] flex-row items-center justify-center gap-1.5 rounded-full border border-bad/25 bg-surface/90 px-3.5 py-2 text-ink transition-all hover:border-bad/55 hover:bg-bad-bg/60 active:scale-[0.97] cursor-pointer dark:bg-surface"
+                className="flex min-h-[38px] flex-row items-center justify-center gap-1.5 rounded-full border border-bad/25 bg-surface/90 px-3 py-1.5 text-ink transition-all hover:border-bad/55 hover:bg-bad-bg/60 active:scale-[0.97] cursor-pointer dark:bg-surface"
               >
                 <BookOpenCheck className="h-3.5 w-3.5 text-bad shrink-0" />
-                <span className="truncate text-[12px] font-semibold leading-tight">
-                  ভুল খাতা
-                  <span className="ml-1 text-[11px] font-medium text-ink-muted tabular-nums">
-                    {dueMistakeCount > 0
-                      ? `(আজ ${toBanglaDigits(dueMistakeCount)})`
-                      : `(${toBanglaDigits(mistakeCount)})`}
-                  </span>
+                <span className="truncate text-[12px] font-semibold leading-tight tabular-nums">
+                  ভুল খাতা {dueMistakeCount > 0 ? `(আজ ${toBanglaDigits(dueMistakeCount)})` : `(${toBanglaDigits(mistakeCount)})`}
                 </span>
               </button>
             )}
@@ -1232,10 +1631,10 @@ export const ExamView: React.FC<ExamViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenChallengeModal}
-                className="flex min-h-[40px] flex-row items-center justify-center gap-1.5 rounded-full border border-brass-line/80 bg-brass-tint/65 px-3.5 py-2 text-ink transition-all hover:border-brass hover:bg-surface active:scale-[0.97] cursor-pointer dark:bg-brass/15 dark:border-brass/35 dark:hover:bg-brass/25"
+                className="flex min-h-[38px] flex-row items-center justify-center gap-1.5 rounded-full border border-brass-line/80 bg-brass-tint/65 px-3 py-1.5 text-ink transition-all hover:border-brass hover:bg-surface active:scale-[0.97] cursor-pointer dark:bg-brass/15 dark:border-brass/35 dark:hover:bg-brass/25"
               >
                 <Swords className="h-3.5 w-3.5 text-brass shrink-0" />
-                <span className="truncate text-[12px] font-semibold leading-tight sm:whitespace-nowrap">
+                <span className="truncate text-[12px] font-semibold leading-tight">
                   <span className="sm:hidden">চ্যালেঞ্জ</span>
                   <span className="hidden sm:inline">লাইভ চ্যালেঞ্জ</span>
                 </span>
@@ -1245,7 +1644,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenSyllabus}
-                className="flex min-h-[40px] flex-row items-center justify-center gap-1.5 rounded-full border border-emerald-brand/25 bg-surface/90 px-3.5 py-2 text-ink transition-all hover:border-emerald-brand/60 hover:bg-emerald-tint/60 active:scale-[0.97] cursor-pointer dark:bg-surface"
+                className="flex min-h-[38px] flex-row items-center justify-center gap-1.5 rounded-full border border-emerald-brand/25 bg-surface/90 px-3 py-1.5 text-ink transition-all hover:border-emerald-brand/60 hover:bg-emerald-tint/60 active:scale-[0.97] cursor-pointer dark:bg-surface"
               >
                 <ClipboardCheck className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
                 <span className="truncate text-[12px] font-semibold leading-tight">সিলেবাস</span>
@@ -1254,398 +1653,465 @@ export const ExamView: React.FC<ExamViewProps> = ({
           </div>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5 sm:space-y-6">
-        {/* Full 200-Mark BCS Prelim Mock Test Card */}
-        {onStartBcs200Mock && questions.length > 0 && (
-          <div className="hero-surface relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-2xl p-4 sm:p-5 text-white">
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/12 ring-1 ring-white/18">
-                <Award className="h-5 w-5 text-[#f0d07a]" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[14.5px] sm:text-[15.5px] font-bold text-white leading-snug">
-                  ২০০ নম্বরের পূর্ণাঙ্গ বিসিএস প্রিলি মক
-                </div>
-                <p className="mt-0.5 text-xs text-white/80 tabular-nums">
-                  {toBanglaDigits(Math.min(200, questions.length))} প্রশ্ন · ১২০ মিনিট · নেগেটিভ ০.৫০
-                </p>
-              </div>
-            </div>
+        {/* 3-Tab Switcher: Custom Exam · Ready Mocks · Special Modes */}
+        <div className="px-4 sm:px-6 pt-4">
+          <nav
+            aria-label="পরীক্ষার ধরন"
+            className="grid grid-cols-3 gap-1 rounded-2xl border border-line bg-canvas p-1"
+          >
             <button
               type="button"
-              onClick={onStartBcs200Mock}
-              className="btn-brass w-full sm:w-auto min-h-[42px] px-5 text-xs sm:text-[13px] font-bold shrink-0"
+              onClick={() => setSetupTab('custom')}
+              className={`min-h-[40px] rounded-xl px-2 py-1.5 text-[11.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+                effectiveTab === 'custom'
+                  ? 'bg-emerald-deep text-white shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
             >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              মক শুরু করুন
+              কাস্টম পরীক্ষা
             </button>
-          </div>
-        )}
-
-        {/* Kahoot-style Squad Quiz Room Card (4-10 players) */}
-        {onOpenSquadRoom && questions.length >= 5 && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-2xl border-2 border-emerald-brand/30 bg-gradient-to-br from-emerald-tint/75 via-surface to-surface p-4 sm:p-5 text-ink shadow-xs">
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#ffd95a]">
-                <Users className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[14.5px] sm:text-[15.5px] font-extrabold leading-snug text-emerald-deep dark:text-ink">
-                    স্কোয়াড / গ্রুপ কুইজ রুম (৪–১০ জন)
-                  </span>
-                  <span className="rounded-md bg-brass-tint border border-brass-line px-2 py-0.5 text-[10.5px] font-bold text-warn">
-                    ৪-ডিজিট লাইভ কোড
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-ink-muted leading-snug">
-                  বন্ধু, ব্যাচ বা হোস্টেলের সবাইকে ৪ সংখ্যার রুম কোড দিয়ে একসাথে ফাস্ট-ফিঙ্গার লাইভ ম্যাচ খেলুন ও পোডিয়াম কার্ড শেয়ার করুন
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenSquadRoom}
-              className="btn-primary w-full sm:w-auto min-h-[42px] px-5 text-xs sm:text-[13px] font-bold shrink-0"
-            >
-              <Users className="h-4 w-4" />
-              স্কোয়াড রুম খুলুন
-            </button>
-          </div>
-        )}
-
-        {/* Full-Page Official BCS OMR Practice Mode */}
-        {onOpenOmr && questions.length > 0 && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-2xl border-2 border-[#cbb988] bg-[#fbf6e6] p-4 sm:p-5 text-[#1d231e] shadow-xs dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2]">
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#16271f] text-[#f7f2e3] dark:bg-[#38c18c] dark:text-[#0c1a13]">
-                <FileCheck2 className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[14.5px] sm:text-[15.5px] font-extrabold leading-snug">
-                    অফিশিয়াল BCS OMR শিট প্র্যাকটিস মোড
-                  </span>
-                  <span className="rounded-md bg-[#16271f]/10 px-2 py-0.5 text-[10.5px] font-bold dark:bg-[#38c18c]/20">
-                    ফুল-পেজ ভিউ
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs opacity-80 leading-snug">
-                  প্রশ্নপত্র ও OMR বৃত্ত পাশাপাশি দেখে আসল বলপেন লক ও সেট কোডসহ অনুশীলন করুন
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenOmr}
-              className="inline-flex w-full sm:w-auto min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#16271f] px-5 text-xs sm:text-[13px] font-bold text-[#fbf6e6] transition hover:brightness-110 dark:bg-[#38c18c] dark:text-[#0c1a13] shrink-0 cursor-pointer"
-            >
-              <FileCheck2 className="h-4 w-4" />
-              OMR মোড খুলুন
-            </button>
-          </div>
-        )}
-
-        {/* Automatic Mixed Ready Model Tests (AI-Free, Bank-Verified) */}
-        {onStartReadyModelTest && readyModelTests.length > 0 && (
-          <div className="space-y-3.5 rounded-2xl border border-brass-line/80 bg-gradient-to-br from-brass-tint/55 via-surface to-surface p-4 sm:p-5 dark:from-brass/10 dark:via-surface dark:to-surface dark:border-brass/25">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="text-sm font-bold text-emerald-deep dark:text-ink">
-                  অটো রেডি মডেল টেস্ট
-                </h3>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  প্রতিদিন সব বিষয় মিলিয়ে ডুপ্লিকেট-মুক্ত মিক্সড সেট স্বয়ংক্রিয়ভাবে প্রস্তুত থাকে
-                </p>
-              </div>
+            {hasReadyTab && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = readyShuffleSeed + 1;
-                  setReadyShuffleSeed(next);
-                  saveReadyTestShuffleSeed(next);
-                  onToast?.('নতুন মিক্সড মডেল টেস্ট সেট তৈরি হয়েছে!');
-                }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-emerald-brand/25 bg-surface px-3.5 text-xs font-semibold text-emerald-deep dark:text-ink-soft hover:border-emerald-brand/60 hover:bg-emerald-tint/40 transition cursor-pointer whitespace-nowrap shrink-0"
+                onClick={() => setSetupTab('ready')}
+                className={`min-h-[40px] rounded-xl px-2 py-1.5 text-[11.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+                  effectiveTab === 'ready'
+                    ? 'bg-emerald-deep text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
               >
-                <RefreshCw className="h-3.5 w-3.5 text-emerald-brand" />
-                নতুন মিক্স
+                রেডি মক ({toBanglaDigits(readyModelTests.length)})
               </button>
-            </div>
+            )}
+            {hasSpecialTab && (
+              <button
+                type="button"
+                onClick={() => setSetupTab('special')}
+                className={`min-h-[40px] rounded-xl px-2 py-1.5 text-[11.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+                  effectiveTab === 'special'
+                    ? 'bg-emerald-deep text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                বিশেষ মোড
+              </button>
+            )}
+          </nav>
+        </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {readyModelTests.map((set) => {
-                const done = readyCompletions[set.id];
-                return (
-                  <div
-                    key={set.id}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-surface p-4 transition hover:border-emerald-brand/45 hover:shadow-xs"
+        <div className="p-4 sm:p-6 space-y-5">
+          {/* TAB 1: CUSTOM EXAM */}
+          {effectiveTab === 'custom' && (
+            <>
+              {/* Mode Selection */}
+              <div>
+                <label className="block text-xs font-semibold text-ink-muted mb-2">
+                  মোড নির্বাচন করুন
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onSetupChange({ ...setup, mode: 'practice' })}
+                    className={`rounded-2xl border-2 px-3 py-3 text-left transition-all duration-150 cursor-pointer ${
+                      setup.mode === 'practice'
+                        ? 'border-emerald-brand bg-emerald-tint/60 shadow-[0_6px_18px_-8px_rgba(4,108,78,0.28)]'
+                        : 'border-line bg-surface hover:border-line-strong'
+                    }`}
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <h4 className="text-[13.5px] font-bold text-ink leading-snug">
-                          {set.title}
-                        </h4>
-                        {done && (
-                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-ok tabular-nums">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            {formatScoreBn(done.score)}/{toBanglaDigits(done.max)}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11.5px] text-ink-muted leading-snug">
-                        {set.subtitle}
-                      </p>
-                      <p className="text-[11px] font-semibold text-emerald-brand tabular-nums">
-                        {toBanglaDigits(set.questionCount)} প্রশ্ন · {toBanglaDigits(set.durationMin)} মি. · {set.subjectsSummary}
-                      </p>
+                    <div className="flex items-center gap-2 text-xs sm:text-[14px] font-bold text-ink">
+                      <BookOpenCheck className={`h-4 w-4 shrink-0 ${setup.mode === 'practice' ? 'text-emerald-brand' : 'text-ink-soft'}`} />
+                      <span>অনুশীলন</span>
                     </div>
+                  </button>
 
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onSetupChange({ ...setup, mode: 'exam' })}
+                    className={`rounded-2xl border-2 px-3 py-3 text-left transition-all duration-150 cursor-pointer ${
+                      setup.mode === 'exam'
+                        ? 'border-emerald-brand bg-emerald-tint/60 shadow-[0_6px_18px_-8px_rgba(4,108,78,0.28)]'
+                        : 'border-line bg-surface hover:border-line-strong'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 text-xs sm:text-[14px] font-bold text-ink">
+                      <Timer className={`h-4 w-4 shrink-0 ${setup.mode === 'exam' ? 'text-emerald-brand' : 'text-ink-soft'}`} />
+                      <span>মডেল টেস্ট</span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Question Source Filter: All Subjects · Mistakes · Bookmarks */}
+              <div>
+                <label className="block text-xs font-semibold text-ink-muted mb-2">
+                  প্রশ্নের উৎস
+                </label>
+                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-line bg-canvas p-1">
+                  {(
+                    [
+                      { id: 'all', label: 'বিষয়ভিত্তিক' },
+                      { id: 'mistakes', label: `ভুল প্রশ্ন (${toBanglaDigits(mistakeIds.length)})` },
+                      { id: 'bookmarks', label: `বুকমার্ক (${toBanglaDigits(bookmarkedIds.length)})` },
+                    ] as const
+                  ).map((src) => {
+                    const active = customSource === src.id;
+                    return (
                       <button
+                        key={src.id}
                         type="button"
-                        onClick={() => onStartReadyModelTest(set, 'practice')}
-                        className="btn-secondary h-9 px-3 text-xs"
+                        onClick={() => {
+                          setCustomSource(src.id);
+                          setSetupError('');
+                        }}
+                        className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[11px] sm:text-xs font-bold leading-tight text-center transition-colors tabular-nums cursor-pointer ${
+                          active
+                            ? 'bg-emerald-deep text-white shadow-xs'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
                       >
-                        অনুশীলন
+                        {src.label}
                       </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Categories (only for subject-based source) */}
+              {customSource === 'all' && (
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                    <label className="text-xs font-semibold text-ink-muted tabular-nums">
+                      বিষয়সমূহ (নির্বাচিত: {toBanglaDigits(poolCount)}টি প্রশ্ন)
+                    </label>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => onStartReadyModelTest(set, 'exam')}
-                        className="btn-primary h-9 px-3 text-xs"
+                        onClick={() => onSetupChange({ ...setup, cats: catNames })}
+                        className="text-xs font-semibold text-emerald-brand hover:underline cursor-pointer"
                       >
-                        <Play className="h-3 w-3 fill-current" />
-                        পরীক্ষা দিন
+                        সব বাছুন
+                      </button>
+                      <span aria-hidden="true" className="text-line-strong">·</span>
+                      <button
+                        type="button"
+                        onClick={() => onSetupChange({ ...setup, cats: [] })}
+                        className="text-xs font-semibold text-ink-muted hover:text-ink hover:underline cursor-pointer"
+                      >
+                        সব বাদ
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
 
-        {/* Dedicated Bookmark Exam Card */}
-        {onStartBookmarkExam && bookmarkedIds.length > 0 && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-brass-line bg-brass-tint/45 p-4">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-sm font-bold text-ink">
-                <Bookmark className="h-4 w-4 text-brass fill-current shrink-0" />
-                <span>বুকমার্ক করা {toBanglaDigits(bookmarkedIds.length)}টি প্রশ্ন</span>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => onStartBookmarkExam('practice')}
-                className="btn-secondary w-full sm:w-auto min-h-[40px] px-3.5 text-xs sm:text-[13px]"
-              >
-                <BookOpenCheck className="h-4 w-4 text-emerald-brand shrink-0" />
-                অনুশীলন
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartBookmarkExam('exam')}
-                className="btn-primary w-full sm:w-auto min-h-[40px] px-4 text-xs sm:text-[13px]"
-              >
-                <Timer className="h-4 w-4 shrink-0" />
-                পরীক্ষা দিন
-              </button>
-            </div>
-          </div>
-        )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {catNames.map((name) => {
+                      const checked = setup.cats.includes(name);
+                      return (
+                        <label
+                          key={name}
+                          className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-emerald-brand/40 bg-emerald-tint/40'
+                              : 'border-line bg-surface hover:bg-canvas'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleCat(name)}
+                            className="h-4 w-4 accent-emerald-brand shrink-0"
+                          />
+                          <span className="flex-1 min-w-0 truncate text-sm font-medium text-ink">
+                            {name}
+                          </span>
+                          <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                            {toBanglaDigits(catCounts[name])}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-        {/* Mode Selection */}
-        <div>
-          <label className="block text-xs font-semibold text-ink-muted mb-2.5">
-            মোড নির্বাচন করুন
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <button
-              type="button"
-              onClick={() => onSetupChange({ ...setup, mode: 'practice' })}
-              className={`rounded-2xl border-2 px-4 py-3.5 sm:p-4 text-left transition-all duration-150 cursor-pointer ${
-                setup.mode === 'practice'
-                  ? 'border-emerald-brand bg-emerald-tint/60 shadow-[0_6px_18px_-8px_rgba(4,108,78,0.28)]'
-                  : 'border-line bg-surface hover:border-line-strong hover:shadow-[var(--shadow-card)]'
-              }`}
-            >
-              <div className="flex items-center gap-2 text-[15px] font-bold text-ink">
-                <BookOpenCheck
-                  className={`h-4 w-4 ${
-                    setup.mode === 'practice'
-                      ? 'text-emerald-brand'
-                      : 'text-ink-soft'
-                  }`}
-                />
-                Practice · অনুশীলন
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSetupChange({ ...setup, mode: 'exam' })}
-              className={`rounded-2xl border-2 px-4 py-3.5 sm:p-4 text-left transition-all duration-150 cursor-pointer ${
-                setup.mode === 'exam'
-                  ? 'border-emerald-brand bg-emerald-tint/60 shadow-[0_6px_18px_-8px_rgba(4,108,78,0.28)]'
-                  : 'border-line bg-surface hover:border-line-strong hover:shadow-[var(--shadow-card)]'
-              }`}
-            >
-              <div className="flex items-center gap-2 text-[15px] font-bold text-ink">
-                <Timer
-                  className={`h-4 w-4 ${
-                    setup.mode === 'exam' ? 'text-emerald-brand' : 'text-ink-soft'
-                  }`}
-                />
-                Exam · মডেল টেস্ট
-              </div>
-            </button>
-          </div>
-        </div>
-
-        {/* Categories */}
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <label className="text-xs font-semibold text-ink-muted">
-              বিষয়সমূহ (নির্বাচিত: {poolCount}টি প্রশ্ন)
-            </label>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onSetupChange({ ...setup, cats: catNames })}
-                className="text-xs font-semibold text-emerald-brand hover:underline"
-              >
-                সব বাছুন
-              </button>
-              <span aria-hidden="true" className="text-line-strong">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={() => onSetupChange({ ...setup, cats: [] })}
-                className="text-xs font-semibold text-ink-muted hover:text-ink hover:underline"
-              >
-                সব বাদ
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {catNames.map((name) => {
-              const checked = setup.cats.includes(name);
-              return (
+              {/* Quick Question Count Presets */}
+              <div className="space-y-2">
                 <label
-                  key={name}
-                  className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 cursor-pointer transition-colors ${
-                    checked
-                      ? 'border-emerald-brand/40 bg-emerald-tint/40'
-                      : 'border-line bg-surface hover:bg-canvas'
-                  }`}
+                  htmlFor="exam-n"
+                  className="block text-xs font-semibold text-ink-muted"
                 >
+                  প্রশ্ন সংখ্যা (এক ট্যাপে বাছাই অথবা লিখুন)
+                </label>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {(['10', '25', '50', '100', ''] as const).map((val) => {
+                    const active = setup.n === val;
+                    return (
+                      <button
+                        key={val || 'all'}
+                        type="button"
+                        onClick={() => onSetupChange({ ...setup, n: val })}
+                        className={`min-h-[38px] rounded-xl border text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                          active
+                            ? 'border-emerald-deep bg-emerald-deep text-white'
+                            : 'border-line bg-canvas text-ink-muted hover:border-emerald-brand/50 hover:text-ink'
+                        }`}
+                      >
+                        {val ? toBanglaDigits(Number(val)) : 'সব'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Numeric Settings */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="exam-n"
+                    className="block text-xs font-semibold text-ink-muted mb-1"
+                  >
+                    নিজস্ব সংখ্যা (খালি = সব)
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleCat(name)}
-                    className="h-4 w-4 accent-emerald-brand shrink-0"
+                    id="exam-n"
+                    type="number"
+                    min={1}
+                    max={poolCount || undefined}
+                    placeholder={String(poolCount || 'সব')}
+                    value={setup.n}
+                    onChange={(e) => onSetupChange({ ...setup, n: e.target.value })}
+                    className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] tabular-nums text-ink focus:border-emerald-brand focus:outline-none"
                   />
-                  <span className="flex-1 min-w-0 truncate text-sm font-medium text-ink">
-                    {name}
-                  </span>
-                  <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
-                    {catCounts[name]}
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
+                </div>
 
-        {/* Numeric Settings */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label
-              htmlFor="exam-n"
-              className="block text-xs font-semibold text-ink-muted mb-1.5"
-            >
-              প্রশ্ন সংখ্যা (খালি = সব)
-            </label>
-            <input
-              id="exam-n"
-              type="number"
-              min={1}
-              max={poolCount || undefined}
-              placeholder={String(poolCount || 'সব')}
-              value={setup.n}
-              onChange={(e) => onSetupChange({ ...setup, n: e.target.value })}
-              className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] tabular-nums text-ink focus:border-emerald-brand focus:outline-none"
-            />
-          </div>
+                {setup.mode === 'exam' && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="exam-min"
+                        className="block text-xs font-semibold text-ink-muted mb-1"
+                      >
+                        সময়সীমা (মিনিট)
+                      </label>
+                      <input
+                        id="exam-min"
+                        type="number"
+                        min={1}
+                        placeholder="প্রশ্ন×১"
+                        value={setup.min}
+                        onChange={(e) => onSetupChange({ ...setup, min: e.target.value })}
+                        className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] tabular-nums text-ink focus:border-emerald-brand focus:outline-none"
+                      />
+                    </div>
 
-          {setup.mode === 'exam' && (
-            <>
-              <div>
-                <label
-                  htmlFor="exam-min"
-                  className="block text-xs font-semibold text-ink-muted mb-1.5"
-                >
-                  সময়সীমা (মিনিট, খালি = প্রশ্ন×১)
-                </label>
-                <input
-                  id="exam-min"
-                  type="number"
-                  min={1}
-                  placeholder="যেমন: 25"
-                  value={setup.min}
-                  onChange={(e) =>
-                    onSetupChange({ ...setup, min: e.target.value })
-                  }
-                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] tabular-nums text-ink focus:border-emerald-brand focus:outline-none"
-                />
+                    <div>
+                      <label
+                        htmlFor="exam-neg"
+                        className="block text-xs font-semibold text-ink-muted mb-1"
+                      >
+                        নেগেটিভ মার্ক (প্রতি ভুলে)
+                      </label>
+                      <input
+                        id="exam-neg"
+                        type="number"
+                        min={0}
+                        step={0.05}
+                        value={setup.neg}
+                        onChange={(e) => onSetupChange({ ...setup, neg: e.target.value })}
+                        className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] tabular-nums text-ink focus:border-emerald-brand focus:outline-none"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="exam-neg"
-                  className="block text-xs font-semibold text-ink-muted mb-1.5"
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-brand">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>প্রশ্ন ও অপশন স্বয়ংক্রিয়ভাবে এলোমেলো থাকে।</span>
+              </div>
+
+              {setupError && (
+                <p className="rounded-xl border border-bad-line bg-bad-bg px-4 py-2.5 text-sm font-medium text-bad">
+                  {setupError}
+                </p>
+              )}
+
+              {/* Sticky Bottom Launch Bar */}
+              <div className="sticky bottom-2 z-10 -mx-1 rounded-2xl border border-emerald-brand/25 bg-surface/95 p-2.5 shadow-lg backdrop-blur-sm">
+                <button
+                  type="button"
+                  onClick={handleLaunch}
+                  className="btn-primary h-12 w-full px-5 text-sm sm:text-base font-bold cursor-pointer"
                 >
-                  নেগেটিভ মার্ক (প্রতি ভুলে)
-                </label>
-                <input
-                  id="exam-neg"
-                  type="number"
-                  min={0}
-                  step={0.05}
-                  value={setup.neg}
-                  onChange={(e) =>
-                    onSetupChange({ ...setup, neg: e.target.value })
-                  }
-                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] tabular-nums text-ink focus:border-emerald-brand focus:outline-none"
-                />
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>
+                    এখনই শুরু করুন ({toBanglaDigits(targetCountDisplay)} প্রশ্ন)
+                  </span>
+                </button>
               </div>
             </>
           )}
-        </div>
 
-        {/* Always-on shuffle policy notice */}
-        <div className="flex items-center gap-2 text-xs font-medium text-emerald-brand">
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-          <span>প্রশ্ন ও অপশন স্বয়ংক্রিয়ভাবে এলোমেলো থাকে।</span>
-        </div>
+          {/* TAB 2: READY MIXED MODEL TESTS */}
+          {effectiveTab === 'ready' && onStartReadyModelTest && readyModelTests.length > 0 && (
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-emerald-deep dark:text-ink">
+                    অটো রেডি মডেল টেস্ট
+                  </h3>
+                  <p className="mt-0.5 text-xs text-ink-muted">
+                    প্রতিদিন সব বিষয় মিলিয়ে ডুপ্লিকেট-মুক্ত মিক্সড সেট স্বয়ংক্রিয়ভাবে প্রস্তুত থাকে
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = readyShuffleSeed + 1;
+                    setReadyShuffleSeed(next);
+                    saveReadyTestShuffleSeed(next);
+                    onToast?.('নতুন মিক্সড মডেল টেস্ট সেট তৈরি হয়েছে!');
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-emerald-brand/25 bg-surface px-3.5 text-xs font-semibold text-emerald-deep dark:text-ink-soft hover:border-emerald-brand/60 hover:bg-emerald-tint/40 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-emerald-brand" />
+                  নতুন মিক্স
+                </button>
+              </div>
 
-        {setupError && (
-          <p className="rounded-xl border border-bad-line bg-bad-bg px-4 py-2.5 text-sm font-medium text-bad">
-            {setupError}
-          </p>
-        )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {readyModelTests.map((set) => {
+                  const done = readyCompletions[set.id];
+                  return (
+                    <div
+                      key={set.id}
+                      className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-canvas/55 p-4 transition hover:border-emerald-brand/45 hover:bg-surface"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h4 className="text-[13.5px] font-bold text-ink leading-snug">
+                            {set.title}
+                          </h4>
+                          {done && (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-ok tabular-nums">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {formatScoreBn(done.score)}/{toBanglaDigits(done.max)}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11.5px] text-ink-muted leading-snug">
+                          {set.subtitle}
+                        </p>
+                        <p className="text-[11px] font-semibold text-emerald-brand tabular-nums">
+                          {toBanglaDigits(set.questionCount)} প্রশ্ন · {toBanglaDigits(set.durationMin)} মি. · {set.subjectsSummary}
+                        </p>
+                      </div>
 
-        <button
-          type="button"
-          onClick={handleLaunch}
-          className="btn-primary h-14 w-full px-6 text-base font-bold"
-        >
-          <Play className="h-4 w-4 fill-current" />
-          এখনই শুরু করুন · Start Now
-        </button>
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onStartReadyModelTest(set, 'practice')}
+                          className="btn-secondary h-9 px-3 text-xs cursor-pointer"
+                        >
+                          অনুশীলন
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onStartReadyModelTest(set, 'exam')}
+                          className="btn-primary h-9 px-3 text-xs cursor-pointer"
+                        >
+                          <Play className="h-3 w-3 fill-current" />
+                          পরীক্ষা দিন
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: SPECIAL MODES GRID */}
+          {effectiveTab === 'special' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {onStartBcs200Mock && questions.length > 0 && (
+                <div className="hero-surface flex flex-col justify-between gap-4 rounded-2xl p-4 text-white">
+                  <div className="space-y-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/12 ring-1 ring-white/18">
+                      <Award className="h-5 w-5 text-[#f0d07a]" />
+                    </div>
+                    <div>
+                      <h3 className="text-[14.5px] font-bold text-white leading-snug">
+                        ২০০ নম্বরের পূর্ণাঙ্গ বিসিএস প্রিলি মক
+                      </h3>
+                      <p className="mt-1 text-xs text-white/80 tabular-nums">
+                        {toBanglaDigits(Math.min(200, questions.length))} প্রশ্ন · ১২০ মিনিট · নেগেটিভ ০.৫০
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onStartBcs200Mock}
+                    className="btn-brass w-full min-h-[40px] px-4 text-xs font-bold cursor-pointer"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    মক শুরু করুন
+                  </button>
+                </div>
+              )}
+
+              {onOpenOmr && questions.length > 0 && (
+                <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#cbb988] bg-[#fbf6e6] p-4 text-[#1d231e] shadow-xs dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2]">
+                  <div className="space-y-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#16271f] text-[#f7f2e3] dark:bg-[#38c18c] dark:text-[#0c1a13]">
+                      <FileCheck2 className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-[14.5px] font-extrabold leading-snug">
+                        অফিশিয়াল BCS OMR শিট প্র্যাকটিস
+                      </h3>
+                      <p className="mt-1 text-xs opacity-80 leading-snug">
+                        প্রশ্নপত্র ও OMR বৃত্ত পাশাপাশি দেখে বলপেন লকসহ অনুশীলন করুন
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenOmr}
+                    className="inline-flex w-full min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#16271f] px-4 text-xs font-bold text-[#fbf6e6] transition hover:brightness-110 dark:bg-[#38c18c] dark:text-[#0c1a13] cursor-pointer"
+                  >
+                    <FileCheck2 className="h-4 w-4" />
+                    OMR মোড খুলুন
+                  </button>
+                </div>
+              )}
+
+              {onOpenSquadRoom && questions.length >= 5 && (
+                <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-emerald-brand/30 bg-gradient-to-br from-emerald-tint/75 via-surface to-surface p-4 text-ink shadow-xs">
+                  <div className="space-y-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-deep text-[#ffd95a]">
+                      <Users className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-[14.5px] font-extrabold leading-snug text-emerald-deep dark:text-ink">
+                        স্কোয়াড / গ্রুপ কুইজ রুম (৪–১০ জন)
+                      </h3>
+                      <p className="mt-1 text-xs text-ink-muted leading-snug">
+                        ৪ সংখ্যার লাইভ কোডে বন্ধুদের সাথে একসাথে ফাস্ট-ফিঙ্গার ম্যাচ খেলুন
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenSquadRoom}
+                    className="btn-primary w-full min-h-[40px] px-4 text-xs font-bold cursor-pointer"
+                  >
+                    <Users className="h-4 w-4" />
+                    স্কোয়াড রুম খুলুন
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </section>
     </div>

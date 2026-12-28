@@ -131,10 +131,17 @@ export const SubmitQuestionModal: React.FC<SubmitQuestionModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px]">
-      <div className="animate-modal-enter surface-card flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl">
+    <div
+      className="modal-sheet-backdrop z-50 bg-black/50"
+      role="dialog"
+      aria-modal="true"
+      aria-label="প্রশ্ন জমা দিন"
+    >
+      <div className="modal-sheet-panel surface-card flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl">
         {/* Header */}
-        <div className="hero-surface flex items-center justify-between gap-3 px-4 py-3.5 text-white sm:px-5">
+        <div className="hero-surface shrink-0 px-4 pb-3.5 pt-2 sm:px-5 sm:pt-3.5 text-white">
+          <div className="modal-sheet-handle !mb-2 !mt-0 !bg-white/35" />
+          <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15">
               <FilePlus2 className="h-5 w-5" />
@@ -149,11 +156,12 @@ export const SubmitQuestionModal: React.FC<SubmitQuestionModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+            className="flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
             aria-label="বন্ধ করুন"
           >
             <X className="h-4 w-4" />
           </button>
+          </div>
         </div>
 
         {/* Sub-nav */}

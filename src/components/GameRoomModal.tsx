@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Dices,
   Download,
   Eye,
   EyeOff,
@@ -68,6 +69,7 @@ interface GameRoomModalProps {
   onClose: () => void;
   onToast: (msg: string) => void;
   isAdmin?: boolean;
+  onOpenLudo?: () => void;
 }
 
 type SortMode = 'order' | 'favorites' | 'popular' | 'newest';
@@ -100,6 +102,7 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
   onClose,
   onToast,
   isAdmin = false,
+  onOpenLudo,
 }) => {
   const [items, setItems] = useState<GameMetaItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -912,6 +915,33 @@ export const GameRoomModal: React.FC<GameRoomModalProps> = ({
           )}
         </div>
       </section>
+
+      {/* Built-in Featured Game: Pragga Ludo */}
+      {onOpenLudo && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-brand/30 bg-gradient-to-br from-emerald-tint/75 via-surface to-brass-tint/40 px-4 py-3.5 shadow-xs dark:from-emerald-brand/15 dark:via-surface dark:to-brass/12 dark:border-emerald-brand/35">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#f0d07a] border border-emerald-brand/30 shadow-xs">
+              <Dices className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-bold text-ink">
+                প্রজ্ঞা লুডু — বনাম স্মার্ট বট
+              </h3>
+              <p className="truncate text-[11.5px] text-ink-muted">
+                বিসিএস MCQ প্রশ্নোত্তরভিত্তিক ইন্টারেক্টিভ লুডু বোর্ড গেম
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenLudo}
+            className="btn-brass !min-h-0 h-9 shrink-0 rounded-xl px-4 text-xs font-bold whitespace-nowrap cursor-pointer"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+            <span>খেলুন</span>
+          </button>
+        </section>
+      )}
 
       {/* Error State */}
       {loadError && (

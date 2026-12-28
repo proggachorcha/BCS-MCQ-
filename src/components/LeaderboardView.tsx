@@ -441,8 +441,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <p className="text-[11px] text-ink-muted truncate">{scopeMeta.subtitle}</p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-ok-line bg-emerald-tint px-2.5 py-1 text-[11px] font-bold text-emerald-deep tabular-nums shrink-0">
-          <Users className="h-3 w-3" />
+        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-deep tabular-nums shrink-0">
+          <Users className="h-3.5 w-3.5 text-emerald-brand" />
           {toBanglaDigits(activeEntries.length)} জন অংশগ্রহণকারী
         </span>
       </div>
@@ -600,14 +600,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </section>
           )}
 
-          {/* Your Current Position Highlight Bar */}
-          <section className="rounded-2xl border border-ok-line bg-gradient-to-r from-[#dff6e9] via-[#ecfbf2] to-[#d6f2e2] dark:from-[#123328] dark:via-[#153a2d] dark:to-[#102c22] px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
+          {/* Sticky Your Current Position Highlight Bar */}
+          <section className="sticky bottom-[70px] md:bottom-4 z-20 rounded-2xl border border-ok-line bg-[#e4f7ec]/95 dark:bg-[#123328]/95 backdrop-blur-md px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-3 shadow-[0_8px_24px_-6px_rgba(6,78,59,0.28)]">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-warn-bg border border-warn-line text-brass">
                 <Trophy className="h-4.5 w-4.5" />
               </span>
               <div className="min-w-0">
-                <p className="text-sm font-extrabold text-emerald-deep dark:text-ink truncate">
+                <p className="text-[13px] sm:text-sm font-extrabold text-emerald-deep dark:text-ink truncate">
                   আপনার অবস্থান · {scopeMeta.rankLabel}
                 </p>
                 <p className="text-[11px] text-ink-muted truncate tabular-nums">
@@ -625,7 +625,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </div>
 
             {myRank ? (
-              <span className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-emerald-deep px-4 text-sm font-black text-white tabular-nums shadow">
+              <span className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1 rounded-full bg-emerald-deep px-3.5 sm:px-4 text-sm font-black text-white tabular-nums shadow">
                 #{toBanglaDigits(myRank)}
                 <ChevronUp className="h-4 w-4 text-[#ffd451]" />
               </span>
