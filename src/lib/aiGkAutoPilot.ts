@@ -20,7 +20,8 @@ const AI_GK_META_COLLECTION = 'aiGkMeta';
 const AI_GK_META_DOC_ID = 'main';
 const AI_GK_PENDING_COLLECTION = 'aiGkPending';
 
-const AUTO_AUDIT_BATCH_SIZE = 25;
+const AUTO_AUDIT_BATCH_SIZE = 20;
+const MANUAL_AUDIT_BATCH_SIZE = 12;
 const AUTO_RECHECK_TTL_MS = 7 * 24 * 60 * 60 * 1000; // Re-audit a question after 7 days
 const AUTO_SWEEP_COOLDOWN_MS = 4 * 60 * 60 * 1000; // Avoid re-triggering auto-sweep within 4 hours
 const MAX_CHECKED_MAP_ENTRIES = 580; // Keep Firestore meta doc compact (< 600 rule limit)
@@ -79,7 +80,7 @@ export interface AiGkLiveProgress {
 }
 
 const TIME_SENSITIVE_RE =
-  /(সাম্প্রতিক|বর্তমান|সর্বশেষ|বাজেট|পুরস্কার|নোবেল|অস্কার|নির্বাচন|সূচক|জিডিপি|অর্থনৈতিক\s*সমীক্ষা|প্রধানমন্ত্রী|রাষ্ট্রপতি|গভর্নর|মহাপরিচালক|মহাসচিব|প্রধান\s*বিচারপতি|চেয়ারম্যান|অধিনায়ক|চ্যাম্পিয়ন|২০২[৩-৯]|২০৩[0-9]|সম্মেলন|সদস্য\s*দেশ|রাজধানী|মুদ্রা)/i;
+  /(সাম্প্রতিক|বর্তমান|বর্তমানে|এখন|চলতি|সর্বশেষ|বাজেট|পুরস্কার|নোবেল|অস্কার|নির্বাচন|সূচক|জিডিপি|অর্থনৈতিক\s*সমীক্ষা|জনসংখ্যা|জনশুমারি|মাথাপিছু\s*আয়|ব্যাংক\s*রেট|রেপো|প্রধানমন্ত্রী|রাষ্ট্রপতি|গভর্নর|মহাপরিচালক|মহাসচিব|প্রধান\s*বিচারপতি|চেয়ারম্যান|মন্ত্রণালয়|সচিব|আইজিপি|কমিশনার|মেয়র|উপাচার্য|সংসদ|র‍্যাংকিং|তালিকা|সর্বোচ্চ|দীর্ঘতম|বৃহত্তম|কততম|অধিনায়ক|চ্যাম্পিয়ন|২০১[৫-৯]|২০২[০-৯]|২০৩[০-৯]|202[0-9]|203[0-9]|সালের|সম্মেলন|সদস্য\s*দেশ|রাজধানী|মুদ্রা)/i;
 
 const GK_CATEGORY_RE =
   /(সাম্প্রতিক|সাধারণ\s*জ্ঞান|বাংলাদেশ|আন্তর্জাতিক|ভূগোল|পরিবেশ|অর্থনীতি|gk|affairs|bangladesh|international|current)/i;
@@ -621,6 +622,33 @@ export async function removeAiGkUpdateProposal(proposal: Pick<AiUpdateProposal, 
   }
 }
 
+/** Permanently deletes multiple update proposals from Firestore in one atomic batch. */
+export async function removeAllAiGkUpdateProposals(
+  proposals: Array<Pick<AiUpdateProposal, 'id' | 'docId'>>,
+): Promise<void> {
+  const docIds = proposals.map((p) => p.docId || makeUpdateDocId(p.id));
+  const idSet = new Set(proposals.map((p) => p.id));
+  const docIdSet = new Set(docIds);
+  stateCache = {
+    ...stateCache,
+    updates: stateCache.updates.filter((u) => !idSet.has(u.id) && !(u.docId && docIdSet.has(u.docId))),
+  };
+  emitUpdated();
+
+  const user = auth.currentUser;
+  if (!user || !isOwnerAdmin(user) || docIds.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const id of docIds.slice(0, 450)) {
+      batch.delete(doc(db, AI_GK_PENDING_COLLECTION, id));
+    }
+    await batch.commit();
+  } catch (err) {
+    console.warn('Failed to batch-delete aiGkPending update docs:', err);
+    handleFirestoreError(err, OperationType.DELETE, AI_GK_PENDING_COLLECTION);
+  }
+}
+
 /** Permanently deletes a single new-question draft from Firestore (after accept OR dismiss). */
 export async function removeAiGkNewProposal(draftId: string): Promise<void> {
   stateCache = {
@@ -664,7 +692,7 @@ export async function removeAllAiGkNewProposals(draftIds: string[]): Promise<voi
 
 export function getTimeSensitivePool(questions: Question[]): Question[] {
   const matched = questions.filter(
-    (q) => GK_CATEGORY_RE.test(q.cat || '') || TIME_SENSITIVE_RE.test(q.q || ''),
+    (q) => GK_CATEGORY_RE.test(q.cat || '') || TIME_SENSITIVE_RE.test(`${q.q || ''} ${q.exp || ''}`),
   );
   return matched.length ? matched : questions;
 }
@@ -673,9 +701,15 @@ function pickNextAuditBatch(
   questions: Question[],
   checkedAtById: Record<string, number>,
   pendingUpdateIds: Set<string>,
-  limit = AUTO_AUDIT_BATCH_SIZE,
-): Question[] {
-  const pool = getTimeSensitivePool(questions).filter((q) => !pendingUpdateIds.has(q.id));
+  limit = MANUAL_AUDIT_BATCH_SIZE,
+  options?: {
+    forceRecheck?: boolean;
+    sessionVisitedIds?: Set<string>;
+  },
+): { batch: Question[]; eligibleRemaining: number } {
+  const pool = getTimeSensitivePool(questions).filter(
+    (q) => !pendingUpdateIds.has(q.id) && !options?.sessionVisitedIds?.has(q.id),
+  );
   const now = Date.now();
 
   const scored = pool.map((q) => {
@@ -685,15 +719,18 @@ function pickNextAuditBatch(
     return { q, checkedAt, isFresh, isHot };
   });
 
-  const unchecked = scored.filter((item) => !item.isFresh);
-  if (!unchecked.length) return [];
+  const candidates = options?.forceRecheck ? scored : scored.filter((item) => !item.isFresh);
+  if (!candidates.length) return { batch: [], eligibleRemaining: 0 };
 
-  unchecked.sort((a, b) => {
+  candidates.sort((a, b) => {
     if (b.isHot !== a.isHot) return b.isHot - a.isHot;
     return a.checkedAt - b.checkedAt;
   });
 
-  return unchecked.slice(0, limit).map((x) => x.q);
+  return {
+    batch: candidates.slice(0, limit).map((x) => x.q),
+    eligibleRemaining: candidates.length,
+  };
 }
 
 let liveProgress: AiGkLiveProgress = {
@@ -746,7 +783,7 @@ async function postOwnerAiJson<T>(url: string, body: unknown): Promise<T> {
   return data;
 }
 
-let activeSweepPromise: Promise<{ newUpdates: number; newQuestions: number } | null> | null =
+let activeSweepPromise: Promise<{ newUpdates: number; newQuestions: number; scannedCount: number } | null> | null =
   null;
 let abortRequested = false;
 
@@ -758,11 +795,14 @@ export async function runAutonomousAiGkSweep(
   allQuestions: Question[],
   options: {
     mode: 'auto' | 'manual';
+    auditOnly?: boolean;
+    forceRecheck?: boolean;
+    maxBatches?: number;
     customFocus?: string;
     customCategory?: string;
     customCount?: number;
   },
-): Promise<{ newUpdates: number; newQuestions: number } | null> {
+): Promise<{ newUpdates: number; newQuestions: number; scannedCount: number } | null> {
   const user = auth.currentUser;
   if (!user || !isOwnerAdmin(user) || !allQuestions.length) {
     return null;
@@ -788,31 +828,47 @@ export async function runAutonomousAiGkSweep(
   activeSweepPromise = (async () => {
     let addedUpdates = 0;
     let addedNewQuestions = 0;
+    let scannedCount = 0;
 
     try {
       const todayKey = getBangladeshDateKey();
-      const maxAuditBatches = options.mode === 'manual' ? 2 : 1;
+      const batchLimit = options.mode === 'manual' ? MANUAL_AUDIT_BATCH_SIZE : AUTO_AUDIT_BATCH_SIZE;
+      const maxAuditBatches =
+        options.maxBatches ??
+        (options.mode === 'manual' ? (options.forceRecheck ? 8 : 6) : 1);
+      const sessionVisitedIds = new Set<string>();
 
       setAiGkError(undefined);
 
-      // Step 1: Audit unchecked time-sensitive GK questions automatically
+      // Step 1: Audit time-sensitive App + Google Sheet questions with live Google Search
       if (!options.customFocus) {
+        let targetTotalForRun = 0;
+
         for (let step = 0; step < maxAuditBatches; step++) {
           if (abortRequested) break;
           const latestState = loadAiGkQueueState();
           const pendingIds = new Set(latestState.updates.map((u) => u.id));
-          const batch = pickNextAuditBatch(
+          const { batch, eligibleRemaining } = pickNextAuditBatch(
             allQuestions,
             latestState.checkedAtById,
             pendingIds,
-            AUTO_AUDIT_BATCH_SIZE,
+            batchLimit,
+            {
+              forceRecheck: options.forceRecheck,
+              sessionVisitedIds,
+            },
           );
           if (!batch.length) break;
+
+          if (step === 0) {
+            targetTotalForRun = Math.min(eligibleRemaining, maxAuditBatches * batchLimit);
+          }
+          batch.forEach((q) => sessionVisitedIds.add(q.id));
 
           setLiveProgress({
             running: true,
             phase: 'auditing',
-            message: `প্রশ্নব্যাংকের সাম্প্রতিক তথ্য যাচাই হচ্ছে (${batch.length}টি)...`,
+            message: `Google Search ও সোর্সসহ পরিবর্তনযোগ্য প্রশ্ন যাচাই চলছে (${scannedCount}/${targetTotalForRun}টি)...`,
           });
 
           const data = await postOwnerAiJson<{
@@ -867,6 +923,7 @@ export async function runAutonomousAiGkSweep(
             })
             .filter((x): x is AiUpdateProposal => x !== null);
 
+          scannedCount += batch.length;
           addedUpdates += proposals.length;
 
           const nextChecked = { ...latestState.checkedAtById };
@@ -874,9 +931,9 @@ export async function runAutonomousAiGkSweep(
             nextChecked[q.id] = checkedNow;
           });
           const nextSummary =
-            proposals.length > 0
-              ? `${proposals.length}টি প্রশ্নে সাম্প্রতিক তথ্য পরিবর্তন শনাক্ত হয়েছে।`
-              : `সর্বশেষ যাচাইকৃত প্রশ্নগুলোর তথ্য ঠিক আছে।`;
+            addedUpdates > 0
+              ? `${scannedCount}টি প্রশ্ন যাচাইয়ে ${addedUpdates}টিতে সাম্প্রতিক পরিবর্তনের প্রস্তাব পাওয়া গেছে (অনুমোদনের অপেক্ষায়)।`
+              : `সর্বশেষ যাচাইকৃত ${scannedCount}টি প্রশ্নের তথ্য সোর্স অনুযায়ী ঠিক আছে।`;
 
           const writeB = writeBatch(db);
           for (const prop of proposals) {
@@ -903,12 +960,11 @@ export async function runAutonomousAiGkSweep(
         }
       }
 
-      // Step 2: Automatically prepare fresh Current Affairs MCQs if due or requested
-      if (!abortRequested) {
+      // Step 2: Optionally generate fresh Current Affairs MCQs (skipped when auditOnly is true)
+      if (!abortRequested && !options.auditOnly) {
         const curState = loadAiGkQueueState();
         const shouldGenerate =
           Boolean(options.customFocus) ||
-          (options.mode === 'manual' && curState.newQuestions.length < 5) ||
           (options.mode === 'auto' &&
             curState.lastGeneratedDay !== todayKey &&
             curState.newQuestions.length < 3);
@@ -917,7 +973,7 @@ export async function runAutonomousAiGkSweep(
           setLiveProgress({
             running: true,
             phase: 'generating',
-            message: 'সাম্প্রতিক সাধারণ জ্ঞানের নতুন প্রশ্ন তৈরি ও যাচাই হচ্ছে...',
+            message: 'সাম্প্রতিক সাধারণ জ্ঞানের নতুন প্রশ্ন তৈরি ও সোর্স যাচাই হচ্ছে...',
           });
 
           const daySeed = Number(todayKey.replace(/\D/g, '')) || 0;
@@ -995,7 +1051,7 @@ export async function runAutonomousAiGkSweep(
         await saveMetaToFirestore(nextMetaState);
       }
 
-      return { newUpdates: addedUpdates, newQuestions: addedNewQuestions };
+      return { newUpdates: addedUpdates, newQuestions: addedNewQuestions, scannedCount };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AI স্ক্যান করতে সমস্যা হয়েছে।';
       if (options.mode === 'manual') {
@@ -1010,4 +1066,18 @@ export async function runAutonomousAiGkSweep(
   })();
 
   return activeSweepPromise;
+}
+
+/** Manual helper to generate fresh verified Current Affairs MCQs on a specific topic (approval-first). */
+export async function generateCustomAiGkQuestions(
+  allQuestions: Question[],
+  options: { focus: string; category?: string; count?: number },
+): Promise<{ newQuestions: number } | null> {
+  const res = await runAutonomousAiGkSweep(allQuestions, {
+    mode: 'manual',
+    customFocus: options.focus,
+    customCategory: options.category || 'সাম্প্রতিক সাধারণ জ্ঞান',
+    customCount: options.count || 5,
+  });
+  return res ? { newQuestions: res.newQuestions } : null;
 }

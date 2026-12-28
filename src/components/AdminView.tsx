@@ -695,6 +695,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* AI Current Affairs Monitor & Admin Confirmation Queue */}
       <AdminAiGkSection
         questions={questions}
+        sheetsConnected={sheetsConnected}
+        hasEditSheet={Boolean(extractSpreadsheetId(editSheetUrl))}
+        onConnectSheets={() => onConnectSheets(editSheetUrl)}
         onApplyQuestionUpdate={onApplyAiQuestionUpdate}
         onApproveNewQuestions={onApproveAiQuestions}
         onToast={onToast}

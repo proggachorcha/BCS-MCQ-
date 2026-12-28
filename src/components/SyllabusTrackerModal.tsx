@@ -146,15 +146,12 @@ export const SyllabusTrackerModal: React.FC<SyllabusTrackerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex flex-col bg-canvas"
       role="dialog"
       aria-modal="true"
       aria-label="বিসিএস সিলেবাস ও স্টাডি ট্র্যাকার"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
-      <div className="animate-modal-enter surface-card flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl">
+      <div className="flex h-full w-full flex-col overflow-hidden">
         {/* Header */}
         <div className="hero-surface flex items-center justify-between gap-3 px-5 py-4 text-white">
           <div className="flex items-center gap-2.5 min-w-0">

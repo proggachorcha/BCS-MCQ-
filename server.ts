@@ -6,7 +6,8 @@ import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
 const OWNER_ADMIN_EMAIL = 'nafitheqa@gmail.com';
-const PRIMARY_MODEL = 'gemini-helium';
+const PRIMARY_MODEL = 'gemini-4-hydrogen';
+const SECONDARY_MODEL = 'gemini-helium';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 interface FirebaseConfigSubset {
@@ -212,55 +213,167 @@ function extractMeaningfulTokens(text: string): string[] {
   return tokens;
 }
 
-function pickRelevantSourcesForItem(
-  headlines: NewsHeadlineItem[],
-  selectedIndices: unknown,
-  targetText: string,
-): Array<{ url: string; title: string }> {
-  if (!headlines.length || !Array.isArray(selectedIndices) || selectedIndices.length === 0) {
-    return [];
+interface GroundedSourceEntry {
+  url: string;
+  title: string;
+}
+
+function safeHostname(urlStr: string): string {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./, '');
+  } catch {
+    return 'web-source';
   }
-  const targetTokens = new Set(extractMeaningfulTokens(targetText));
-  if (targetTokens.size === 0) return [];
-  const isWeatherQuestion = WEATHER_TOPIC_RE.test(targetText);
+}
 
-  const uniqueIndices = new Set<number>();
-  for (const raw of selectedIndices) {
-    const idx = Math.floor(Number(raw));
-    if (idx >= 1 && idx <= headlines.length) {
-      uniqueIndices.add(idx - 1);
-    }
-  }
+function extractGroundedWebSources(interaction: NonStreamInteraction): GroundedSourceEntry[] {
+  const byUrl = new Map<string, GroundedSourceEntry>();
+  const steps = Array.isArray((interaction as { steps?: unknown[] }).steps)
+    ? ((interaction as { steps?: Array<Record<string, unknown>> }).steps || [])
+    : [];
 
-  const matched: Array<{ url: string; title: string; score: number }> = [];
-  for (const idx of uniqueIndices) {
-    const h = headlines[idx];
-    if (!h || !h.url.startsWith('https://')) continue;
-    if (!isWeatherQuestion && NOISE_HEADLINE_RE.test(h.title)) continue;
-
-    // Strip trailing publication suffix (" - BBC", " - Anandabazar Patrika") before matching
-    const cleanTitle = h.title.replace(/\s+[-–|]\s+[^-–|]{2,40}$/, '').trim();
-    const titleTokens = extractMeaningfulTokens(cleanTitle);
-    let overlapCount = 0;
-    let strongOverlap = false;
-    for (const tok of titleTokens) {
-      if (targetTokens.has(tok)) {
-        overlapCount += 1;
-        if (tok.length >= 8) strongOverlap = true;
+  for (const step of steps) {
+    if (!step || typeof step !== 'object') continue;
+    if (step.type === 'model_output' && Array.isArray(step.content)) {
+      for (const block of step.content as Array<Record<string, unknown>>) {
+        if (block?.type === 'text' && Array.isArray(block.annotations)) {
+          for (const ann of block.annotations as Array<Record<string, unknown>>) {
+            const rawUrl = typeof ann?.url === 'string' ? ann.url.trim() : '';
+            if (ann?.type === 'url_citation' && rawUrl.startsWith('https://')) {
+              const title =
+                String(ann.title || '').trim().slice(0, 180) || safeHostname(rawUrl);
+              if (!byUrl.has(rawUrl)) {
+                byUrl.set(rawUrl, { url: rawUrl.slice(0, 500), title });
+              }
+            }
+          }
+        }
+      }
+    } else if (step.type === 'google_search_result' && Array.isArray(step.result)) {
+      for (const resItem of step.result as Array<Record<string, unknown>>) {
+        const rawUrl = typeof resItem?.url === 'string' ? resItem.url.trim() : '';
+        if (rawUrl.startsWith('https://') && !byUrl.has(rawUrl)) {
+          const title =
+            String(resItem.title || '').trim().slice(0, 180) || safeHostname(rawUrl);
+          byUrl.set(rawUrl, { url: rawUrl.slice(0, 500), title });
+        }
       }
     }
+  }
 
-    if (overlapCount >= 2 || (overlapCount >= 1 && strongOverlap)) {
-      matched.push({
-        url: h.url.slice(0, 500),
-        title: h.title.slice(0, 180),
-        score: overlapCount + (strongOverlap ? 1 : 0),
-      });
+  return Array.from(byUrl.values());
+}
+
+function pickRelevantSourcesForItem(
+  headlines: NewsHeadlineItem[],
+  groundedSources: GroundedSourceEntry[],
+  selectedIndices: unknown,
+  claimedUrls: unknown,
+  claimedKeywords: unknown,
+  targetText: string,
+): Array<{ url: string; title: string }> {
+  const targetTokens = new Set(extractMeaningfulTokens(targetText));
+  if (Array.isArray(claimedKeywords)) {
+    for (const kw of claimedKeywords) {
+      for (const t of extractMeaningfulTokens(String(kw || ''))) {
+        targetTokens.add(t);
+      }
+    }
+  }
+  const isWeatherQuestion = WEATHER_TOPIC_RE.test(targetText);
+
+  const selected = new Map<string, { url: string; title: string; score: number }>();
+
+  // Build verified URL lookup from both Google Search grounding & RSS headlines
+  const verifiedUrlLookup = new Map<string, GroundedSourceEntry>();
+  for (const gs of groundedSources) {
+    verifiedUrlLookup.set(gs.url, gs);
+  }
+  for (const h of headlines) {
+    if (h.url.startsWith('https://') && !verifiedUrlLookup.has(h.url)) {
+      verifiedUrlLookup.set(h.url, { url: h.url, title: h.title });
     }
   }
 
-  matched.sort((a, b) => b.score - a.score);
-  return matched.slice(0, 3).map(({ url, title }) => ({ url, title }));
+  // 1. Direct URLs returned by the model ONLY if present in verified grounded/RSS URLs
+  if (Array.isArray(claimedUrls)) {
+    for (const raw of claimedUrls) {
+      const u = typeof raw === 'string' ? raw.trim() : '';
+      if (!u.startsWith('https://')) continue;
+      const verified = verifiedUrlLookup.get(u);
+      if (verified) {
+        selected.set(verified.url, { ...verified, score: 100 });
+      }
+    }
+  }
+
+  // 2. Grounded Google Search sources matching question/topic tokens
+  if (groundedSources.length > 0 && targetTokens.size > 0) {
+    for (const gs of groundedSources) {
+      if (selected.has(gs.url)) continue;
+      if (!isWeatherQuestion && NOISE_HEADLINE_RE.test(gs.title)) continue;
+      const titleTokens = extractMeaningfulTokens(gs.title);
+      let overlap = 0;
+      let strong = false;
+      for (const tok of titleTokens) {
+        if (targetTokens.has(tok)) {
+          overlap += 1;
+          if (tok.length >= 6) strong = true;
+        }
+      }
+      if (overlap >= 2 || (overlap >= 1 && strong)) {
+        selected.set(gs.url, {
+          url: gs.url,
+          title: gs.title,
+          score: 20 + overlap + (strong ? 2 : 0),
+        });
+      }
+    }
+  }
+
+  // 3. RSS headline indices cited by the model that pass token overlap
+  if (headlines.length > 0 && Array.isArray(selectedIndices) && targetTokens.size > 0) {
+    for (const raw of selectedIndices) {
+      const idx = Math.floor(Number(raw));
+      if (idx < 1 || idx > headlines.length) continue;
+      const h = headlines[idx - 1];
+      if (!h || !h.url.startsWith('https://') || selected.has(h.url)) continue;
+      if (!isWeatherQuestion && NOISE_HEADLINE_RE.test(h.title)) continue;
+
+      const cleanTitle = h.title.replace(/\s+[-–|]\s+[^-–|]{2,40}$/, '').trim();
+      const titleTokens = extractMeaningfulTokens(cleanTitle);
+      let overlapCount = 0;
+      let strongOverlap = false;
+      for (const tok of titleTokens) {
+        if (targetTokens.has(tok)) {
+          overlapCount += 1;
+          if (tok.length >= 7) strongOverlap = true;
+        }
+      }
+
+      if (overlapCount >= 2 || (overlapCount >= 1 && strongOverlap)) {
+        selected.set(h.url, {
+          url: h.url.slice(0, 500),
+          title: h.title.slice(0, 180),
+          score: overlapCount + (strongOverlap ? 1 : 0),
+        });
+      }
+    }
+  }
+
+  // 4. If a grounded search happened for a small batch and returned very few high-signal citations
+  // without clean Bengali title overlap (e.g. English Wikipedia/official portal citations), keep up to 2 top citations
+  if (selected.size === 0 && groundedSources.length > 0 && groundedSources.length <= 4) {
+    for (const gs of groundedSources.slice(0, 2)) {
+      if (!isWeatherQuestion && NOISE_HEADLINE_RE.test(gs.title)) continue;
+      selected.set(gs.url, { ...gs, score: 1 });
+    }
+  }
+
+  return Array.from(selected.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(({ url, title }) => ({ url, title }));
 }
 
 function parseJsonSafe<T>(rawText: string, fallback: T): T {
@@ -299,32 +412,47 @@ async function runInteractionFastWithFallback(
   ai: GoogleGenAI,
   params: Omit<Parameters<GoogleGenAI['interactions']['create']>[0], 'model' | 'stream'>,
 ): Promise<NonStreamInteraction> {
-  try {
-    return (await ai.interactions.create({
-      ...params,
-      model: PRIMARY_MODEL,
-      generation_config: { thinking_level: 'low' },
-      stream: false,
-    })) as NonStreamInteraction;
-  } catch (primaryErr) {
-    const status = Number((primaryErr as { status?: number })?.status) || 0;
-    const msg = String((primaryErr as { message?: string })?.message || primaryErr || '');
-    // Fallback immediately to gemini-3.5-flash-lite if rate-limited or transient server error
-    if (
-      status === 429 ||
-      status === 503 ||
-      status === 500 ||
-      /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|too_many_requests/i.test(msg)
-    ) {
-      console.log(`Model ${PRIMARY_MODEL} busy, routing to ${FALLBACK_MODEL}`);
-      return (await ai.interactions.create({
+  const attempts: Array<{ model: string; thinkingLow?: boolean; keepTools: boolean }> = [
+    { model: PRIMARY_MODEL, thinkingLow: true, keepTools: true },
+    { model: SECONDARY_MODEL, thinkingLow: true, keepTools: true },
+    { model: FALLBACK_MODEL, thinkingLow: false, keepTools: true },
+    { model: FALLBACK_MODEL, thinkingLow: false, keepTools: false },
+  ];
+
+  let lastErr: unknown = null;
+  for (let i = 0; i < attempts.length; i++) {
+    const att = attempts[i];
+    try {
+      const payload: Parameters<GoogleGenAI['interactions']['create']>[0] = {
         ...params,
-        model: FALLBACK_MODEL,
+        model: att.model,
         stream: false,
-      })) as NonStreamInteraction;
+      };
+      if (!att.keepTools) {
+        delete payload.tools;
+      }
+      if (att.thinkingLow) {
+        payload.generation_config = { thinking_level: 'low' };
+      }
+      return (await ai.interactions.create(payload)) as NonStreamInteraction;
+    } catch (err) {
+      lastErr = err;
+      const status = Number((err as { status?: number })?.status) || 0;
+      const msg = String((err as { message?: string })?.message || err || '');
+      const isRetryable =
+        status === 429 ||
+        status === 503 ||
+        status === 500 ||
+        status === 404 ||
+        (status === 400 && Boolean(params.tools)) ||
+        /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|too_many_requests|NOT_FOUND/i.test(msg);
+      if (!isRetryable || i === attempts.length - 1) {
+        throw err;
+      }
+      console.log(`Model ${att.model} unavailable/busy (${status}), trying next fallback`);
     }
-    throw primaryErr;
   }
+  throw lastErr;
 }
 
 function mapGeminiErrorMessage(err: unknown): { status: number; message: string } {
@@ -367,7 +495,7 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, aiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()) });
   });
 
-  // 1. Audit existing Current Affairs / GK questions using live news headlines + Gemini knowledge
+  // 1. Audit existing App + Google Sheet questions using Google Search Grounding + live news headlines
   app.post('/api/ai/gk-audit', requireOwnerAdmin, async (req: AuthedAdminRequest, res: Response) => {
     const ai = getGeminiClient();
     if (!ai) {
@@ -377,19 +505,23 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const rawQuestions = Array.isArray(req.body?.questions) ? req.body.questions : [];
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const rawQuestions = Array.isArray(rawBody.questions) ? rawBody.questions : [];
     const batch: AuditInputQuestion[] = rawQuestions
-      .slice(0, 25)
-      .map((item: Record<string, unknown>) => ({
-        id: String(item?.id || '').slice(0, 128),
-        cat: String(item?.cat || '').slice(0, 120),
-        q: String(item?.q || '').slice(0, 1200),
-        opts: Array.isArray(item?.opts)
-          ? item.opts.slice(0, 4).map((o) => String(o ?? '').slice(0, 300))
-          : [],
-        ans: Math.max(0, Math.min(3, Math.floor(Number(item?.ans) || 0))),
-        exp: String(item?.exp || '').slice(0, 1500),
-      }))
+      .slice(0, 20)
+      .map((item: unknown) => {
+        const rec = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+        return {
+          id: String(rec.id || '').slice(0, 128),
+          cat: String(rec.cat || '').slice(0, 120),
+          q: String(rec.q || '').slice(0, 1200),
+          opts: Array.isArray(rec.opts)
+            ? rec.opts.slice(0, 4).map((o) => String(o ?? '').slice(0, 300))
+            : [],
+          ans: Math.max(0, Math.min(3, Math.floor(Number(rec.ans) || 0))),
+          exp: String(rec.exp || '').slice(0, 1500),
+        };
+      })
       .filter((q: AuditInputQuestion) => q.id && q.q && q.opts.length >= 2);
 
     if (batch.length === 0) {
@@ -399,64 +531,40 @@ async function startServer(): Promise<void> {
 
     const todayIso = new Date().toISOString().slice(0, 10);
     const liveHeadlines = await fetchLiveCurrentAffairsNews();
-    const newsDigest = liveHeadlines
-      .slice(0, 14)
+    const digestHeadlines = liveHeadlines.slice(0, 14);
+    const newsDigest = digestHeadlines
       .map((h, i) => `[S${i + 1}] ${h.title} (${h.pubDate || todayIso})`)
       .join('\n');
 
     const systemInstruction = [
-      `Today's date is ${todayIso}. You are an expert Bangladesh BCS & competitive exam editor.`,
-      'Verify each provided MCQ against current verified facts and the numbered live news digest ([S1], [S2], ...).',
-      'Flag `needsUpdate: true` ONLY when a factual answer, current officeholder/leader, latest statistic/budget, award winner, member count, or time-sensitive current affair has actually changed or is factually wrong.',
+      `Today's date is ${todayIso}. You are an expert Bangladesh BCS & competitive exam fact-checker and editor.`,
+      'Use Google Search (`google_search` tool) to actively verify time-sensitive facts (current officeholders, Bangladesh & world leaders, latest economic survey/GDP/budget stats, award winners, member counts, rankings, capital/currency/treaty updates, latest sports/summits) against live authoritative web sources as of today.',
+      'Flag `needsUpdate: true` ONLY when a factual answer, statistic, current officeholder, or time-sensitive current affair has actually changed, become outdated, or is factually incorrect.',
       'Keep static historical facts unchanged (`needsUpdate: false`).',
-      'Whenever `needsUpdate: true`, write natural, crystal-clear Bengali for `reason`, `updatedQuestion`, `updatedOpts` (4 distinct options), `updatedAns` (0-3), and `updatedExp` (concise verified explanation with date/year context).',
-      'For `sourceIndices`, include ONLY the 1-based headline numbers [S#] that are DIRECTLY about the exact same fact, institution, person, or event as THAT specific question. NEVER attach unrelated news (politics, weather, crime, sports) just to have a source. Return [] if no headline directly matches that question.',
+      'For every item where `needsUpdate: true`, provide natural, crisp Bengali in `reason` (clearly stating what changed and the verified source name/date), `updatedCat`, `updatedQuestion`, `updatedOpts` (exactly 4 distinct options), `updatedAns` (0-3 integer matching the correct option in `updatedOpts`), and `updatedExp` (concise explanation with year/source note).',
+      'Also include `sourceKeywords` (array of 2-4 English/Bengali search keywords identifying the verified page), `sourceUrls` (exact https:// URLs found via Google Search if visible), and `sourceIndices` (only matching [S#] headline numbers, or []). NEVER fabricate URLs.',
+      'CRITICAL: Return ONLY a valid JSON object matching this exact schema (no extra commentary outside JSON):',
+      '{"items":[{"id":"...","needsUpdate":true|false,"reason":"...","updatedCat":"...","updatedQuestion":"...","updatedOpts":["...","...","...","..."],"updatedAns":0,"updatedExp":"...","sourceKeywords":["..."],"sourceUrls":["https://..."],"sourceIndices":[1]}]}',
     ].join(' ');
 
     try {
       const interaction = await runInteractionFastWithFallback(ai, {
         input:
-          `Check these ${batch.length} BCS GK questions as of ${todayIso}.\n` +
+          `Verify these ${batch.length} BCS GK questions as of ${todayIso}. Use Google Search for any fact that can change over time.\n` +
           (newsDigest ? `Recent numbered news headlines:\n${newsDigest}\n\n` : '') +
           `Questions JSON:\n${JSON.stringify(batch)}`,
         system_instruction: systemInstruction,
+        tools: [{ type: 'google_search' }],
         store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              items: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'string' },
-                    needsUpdate: { type: 'boolean' },
-                    reason: { type: 'string' },
-                    updatedCat: { type: 'string' },
-                    updatedQuestion: { type: 'string' },
-                    updatedOpts: { type: 'array', items: { type: 'string' } },
-                    updatedAns: { type: 'integer' },
-                    updatedExp: { type: 'string' },
-                    sourceIndices: { type: 'array', items: { type: 'integer' } },
-                  },
-                  required: ['id', 'needsUpdate', 'reason'],
-                },
-              },
-            },
-            required: ['items'],
-          },
-        },
       });
 
+      const groundedSources = extractGroundedWebSources(interaction);
       const parsed = parseJsonSafe<{ items?: Array<Record<string, unknown>> }>(
         interaction.output_text || '',
         { items: [] },
       );
+
       const byId = new Map(batch.map((q) => [q.id, q]));
-      const digestHeadlines = liveHeadlines.slice(0, 14);
       const updates = (Array.isArray(parsed.items) ? parsed.items : [])
         .map((row) => {
           const orig = byId.get(String(row?.id || ''));
@@ -476,7 +584,10 @@ async function startServer(): Promise<void> {
           const reason = String(row.reason || 'সাম্প্রতিক তথ্য পরিবর্তন হয়েছে').slice(0, 500);
           const itemSources = pickRelevantSourcesForItem(
             digestHeadlines,
+            groundedSources,
             row.sourceIndices,
+            row.sourceUrls,
+            row.sourceKeywords,
             `${orig.q} ${updatedQuestion} ${reason} ${updatedExp}`,
           );
           return {
@@ -495,7 +606,7 @@ async function startServer(): Promise<void> {
       res.json({
         checkedCount: batch.length,
         updates,
-        sources: [],
+        sources: groundedSources.slice(0, 6),
         checkedAtMs: Date.now(),
       });
     } catch (err) {
@@ -515,11 +626,12 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const count = Math.max(1, Math.min(8, Math.floor(Number(req.body?.count) || 5)));
-    const focus = String(req.body?.focus || 'বাংলাদেশ ও আন্তর্জাতিক সর্বশেষ সাম্প্রতিক সাধারণ জ্ঞান').trim().slice(0, 200);
-    const category = String(req.body?.category || 'সাম্প্রতিক সাধারণ জ্ঞান').trim().slice(0, 100) || 'সাম্প্রতিক সাধারণ জ্ঞান';
-    const existingSample = Array.isArray(req.body?.existingSample)
-      ? req.body.existingSample.slice(0, 25).map((s: unknown) => String(s || '').slice(0, 200))
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const count = Math.max(1, Math.min(8, Math.floor(Number(rawBody.count) || 5)));
+    const focus = String(rawBody.focus || 'বাংলাদেশ ও আন্তর্জাতিক সর্বশেষ সাম্প্রতিক সাধারণ জ্ঞান').trim().slice(0, 200);
+    const category = String(rawBody.category || 'সাম্প্রতিক সাধারণ জ্ঞান').trim().slice(0, 100) || 'সাম্প্রতিক সাধারণ জ্ঞান';
+    const existingSample = Array.isArray(rawBody.existingSample)
+      ? rawBody.existingSample.slice(0, 25).map((s: unknown) => String(s || '').slice(0, 200))
       : [];
 
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -531,17 +643,19 @@ async function startServer(): Promise<void> {
 
     const systemInstruction = [
       `Today's date is ${todayIso}. You are an expert Bangladesh BCS Preliminary exam question setter.`,
-      'Use the provided numbered recent news digest ([S1], [S2], ...) plus your verified knowledge of Bangladesh & international current affairs (appointments, summits, economy, budget, awards, sports, indices, treaties).',
+      'Use Google Search (`google_search` tool) and the provided numbered recent news digest ([S1], [S2], ...) to verify the latest facts in Bangladesh & international current affairs (appointments, summits, economy, budget, awards, sports, indices, treaties).',
       'Create high-yield, unambiguous BCS-standard MCQs in crisp Bengali.',
-      'Each MCQ MUST have exactly 4 distinct options, a valid zero-based correct answer index (0 to 3), and a concise verified explanation mentioning the relevant date/year.',
-      'For `sourceIndices`, include ONLY the 1-based headline numbers [S#] that DIRECTLY support THAT exact MCQ. NEVER attach unrelated news (weather, politics, crime, local gossip) just to fill a source list. Return [] if no headline directly matches that specific MCQ.',
+      'Each MCQ MUST have exactly 4 distinct options, a valid zero-based correct answer index (0 to 3), and a concise verified explanation mentioning the relevant date/year and source.',
+      'Also include `sourceKeywords`, `sourceUrls` (only exact https:// URLs from search if visible), and `sourceIndices` (matching [S#] or []). NEVER fabricate URLs.',
       'Do NOT repeat or paraphrase any question from the provided existingSample list.',
+      'CRITICAL: Return ONLY a valid JSON object matching this exact schema:',
+      '{"questions":[{"cat":"...","q":"...","opts":["...","...","...","..."],"ans":0,"exp":"...","sourceKeywords":["..."],"sourceUrls":["https://..."],"sourceIndices":[1]}]}',
     ].join(' ');
 
     try {
       const interaction = await runInteractionFastWithFallback(ai, {
         input:
-          `Generate ${count} fresh BCS-standard Current Affairs MCQs in Bengali as of ${todayIso}.` +
+          `Generate ${count} fresh BCS-standard Current Affairs MCQs in Bengali as of ${todayIso} using Google Search.` +
           `\nTopic focus: ${focus}` +
           `\nCategory label: ${category}` +
           (newsDigest ? `\n\nNumbered recent news headlines for grounding:\n${newsDigest}` : '') +
@@ -549,34 +663,11 @@ async function startServer(): Promise<void> {
             ? `\n\nAvoid duplicating these existing questions:\n${existingSample.join('\n')}`
             : ''),
         system_instruction: systemInstruction,
+        tools: [{ type: 'google_search' }],
         store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              questions: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    cat: { type: 'string' },
-                    q: { type: 'string' },
-                    opts: { type: 'array', items: { type: 'string' } },
-                    ans: { type: 'integer' },
-                    exp: { type: 'string' },
-                    sourceIndices: { type: 'array', items: { type: 'integer' } },
-                  },
-                  required: ['cat', 'q', 'opts', 'ans', 'exp'],
-                },
-              },
-            },
-            required: ['questions'],
-          },
-        },
       });
 
+      const groundedSources = extractGroundedWebSources(interaction);
       const parsed = parseJsonSafe<{ questions?: Array<Record<string, unknown>> }>(
         interaction.output_text || '',
         { questions: [] },
@@ -595,7 +686,10 @@ async function startServer(): Promise<void> {
           const exp = String(item?.exp || '').trim().slice(0, 4000);
           const itemSources = pickRelevantSourcesForItem(
             digestHeadlines,
+            groundedSources,
             item.sourceIndices,
+            item.sourceUrls,
+            item.sourceKeywords,
             `${qText} ${opts[ans] || ''} ${exp}`,
           );
           return {
@@ -612,7 +706,7 @@ async function startServer(): Promise<void> {
 
       res.json({
         questions: generated,
-        sources: [],
+        sources: groundedSources.slice(0, 6),
         generatedAtMs: Date.now(),
       });
     } catch (err) {
