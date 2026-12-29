@@ -96,8 +96,7 @@ export function saveReplyToStudyNotes(params: {
 
 // Default Cloud Run backend URL for deployment / static CDN hosts (like GitHub Pages)
 export const CLOUD_RUN_BACKEND_URL =
-  'https://ais-pre-g7oevdpblgp4dz3nfymkkm-496822244345.asia-northeast1.run.app';
-
+'https://pragyacharcha-ai.nafitheqa.workers.dev';
 export function getAiBackendOrigin(): string {
   if (typeof window === 'undefined') return '';
   try {
