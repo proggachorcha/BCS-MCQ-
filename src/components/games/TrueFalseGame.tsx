@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Flame, Play, RotateCcw, Timer, Trophy, X, Zap } from 'lucide-react';
 import { toBanglaDigits } from '../../lib/bangladesh';
-import { shuffleArray } from '../../lib/parser';
+import { buildTrueFalseDeck, type BankTfStatement } from '../../lib/questionBankGames';
+import type { Question } from '../../types';
 
 interface TfStatement {
   text: string;
@@ -37,9 +38,17 @@ function readBest(): number {
   }
 }
 
-export const TrueFalseGame: React.FC = () => {
+export interface TrueFalseGameProps {
+  questions?: Question[];
+}
+
+export const TrueFalseGame: React.FC<TrueFalseGameProps> = ({ questions = [] }) => {
+  const initialBuild = useMemo(
+    () => buildTrueFalseDeck(questions, STATEMENTS, 16),
+    [questions],
+  );
   const [phase, setPhase] = useState<'ready' | 'playing' | 'done'>('ready');
-  const [deck, setDeck] = useState<TfStatement[]>(() => shuffleArray(STATEMENTS));
+  const [deck, setDeck] = useState<BankTfStatement[]>(() => initialBuild.deck);
   const [idx, setIdx] = useState(0);
   const [secsLeft, setSecsLeft] = useState(SECS_PER_Q);
   const [streak, setStreak] = useState(0);
@@ -106,8 +115,15 @@ export const TrueFalseGame: React.FC = () => {
     return stopTimer;
   }, [phase, idx, feedback, handleAnswer, stopTimer]);
 
+  useEffect(() => {
+    if (phase === 'ready') {
+      setDeck(initialBuild.deck);
+    }
+  }, [initialBuild, phase]);
+
   const startGame = () => {
-    setDeck(shuffleArray(STATEMENTS));
+    const fresh = buildTrueFalseDeck(questions, STATEMENTS, 16);
+    setDeck(fresh.deck);
     setIdx(0);
     setScore(0);
     setStreak(0);
@@ -143,6 +159,11 @@ export const TrueFalseGame: React.FC = () => {
             <p className="text-xs font-bold text-brass tabular-nums">
               সর্বোচ্চ স্কোর: {toBanglaDigits(bestScore)}
             </p>
+            <p className="text-[11px] font-semibold text-ink-soft">
+              {initialBuild.usingBank
+                ? `প্রশ্নব্যাংক থেকে ${toBanglaDigits(initialBuild.bankPoolSize)}টি প্রশ্ন প্রস্তুত`
+                : 'প্রশ্নব্যাংকে পর্যাপ্ত প্রশ্ন না থাকায় নমুনা সেট চালু আছে'}
+            </p>
           </div>
           <button type="button" onClick={startGame} className="btn-primary h-11 px-6 text-sm">
             <Play className="h-4 w-4" />
@@ -177,6 +198,7 @@ export const TrueFalseGame: React.FC = () => {
           <div className="surface-card rounded-3xl p-6 text-center space-y-5">
             <p className="text-[11px] font-bold text-ink-soft tabular-nums">
               বিবৃতি {toBanglaDigits(idx + 1)} / {toBanglaDigits(deck.length)}
+              {current.category ? ` · ${current.category}` : current.fromBank ? ' · প্রশ্নব্যাংক' : ' · নমুনা'}
             </p>
             <h4 className="text-base sm:text-xl font-bold text-ink leading-relaxed">
               “{current.text}”

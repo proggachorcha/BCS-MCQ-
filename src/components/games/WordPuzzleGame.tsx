@@ -2,15 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { HelpCircle, Heart, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { toBanglaDigits } from '../../lib/bangladesh';
 import { shuffleArray } from '../../lib/parser';
+import {
+  buildWordPuzzleBank,
+  type BankWordPuzzleItem,
+} from '../../lib/questionBankGames';
+import type { Question } from '../../types';
 
-interface WordPuzzleItem {
-  id: string;
-  word: string;
-  lang: 'en' | 'bn';
-  category: string;
-  clue: string;
-  fact: string;
-}
+type WordPuzzleItem = Omit<BankWordPuzzleItem, 'fromBank'>;
 
 const WORD_BANK: WordPuzzleItem[] = [
   // English Vocabulary & BCS Favorites
@@ -199,7 +197,11 @@ function saveBest(val: number): void {
   }
 }
 
-export const WordPuzzleGame: React.FC = () => {
+export interface WordPuzzleGameProps {
+  questions?: Question[];
+}
+
+export const WordPuzzleGame: React.FC<WordPuzzleGameProps> = ({ questions = [] }) => {
   const [mode, setMode] = useState<'en' | 'bn'>('en');
   const [deckIdx, setDeckIdx] = useState(0);
   const [score, setScore] = useState(0);
@@ -214,14 +216,18 @@ export const WordPuzzleGame: React.FC = () => {
   const [bnInput, setBnInput] = useState('');
   const [bnStatus, setBnStatus] = useState<'idle' | 'won' | 'lost'>('idle');
 
-  const enDeck = useMemo(
-    () => shuffleArray(WORD_BANK.filter((w) => w.lang === 'en')),
+  const fallbackWithFlag = useMemo<BankWordPuzzleItem[]>(
+    () => WORD_BANK.map((w) => ({ ...w, fromBank: false })),
     [],
   );
-  const bnDeck = useMemo(
-    () => shuffleArray(WORD_BANK.filter((w) => w.lang === 'bn')),
-    [],
+
+  const built = useMemo(
+    () => buildWordPuzzleBank(questions, fallbackWithFlag),
+    [questions, fallbackWithFlag],
   );
+
+  const enDeck = built.enDeck;
+  const bnDeck = built.bnDeck;
 
   const activeList = mode === 'en' ? enDeck : bnDeck;
   const current = activeList[deckIdx % activeList.length];
@@ -310,10 +316,14 @@ export const WordPuzzleGame: React.FC = () => {
 
   const bnChoices = useMemo(() => {
     if (mode !== 'bn') return [];
-    const others = WORD_BANK.filter((w) => w.lang === 'bn' && w.id !== current.id)
+    if (current.distractors && current.distractors.length >= 2) {
+      return shuffleArray([current.word, ...current.distractors.slice(0, 3)]);
+    }
+    const others = bnDeck
+      .filter((w) => w.id !== current.id)
       .map((w) => w.word);
     return shuffleArray([current.word, ...shuffleArray(others).slice(0, 3)]);
-  }, [mode, current]);
+  }, [mode, current, bnDeck]);
 
   const maxLives = mode === 'en' ? MAX_TRIES : 3;
   const livesLeft = Math.max(0, maxLives - wrongCount);
@@ -360,7 +370,7 @@ export const WordPuzzleGame: React.FC = () => {
       <div className="surface-card rounded-2xl p-4 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="rounded-lg border border-ok-line bg-emerald-tint px-2.5 py-1 text-[11px] font-bold text-emerald-deep">
-            {current.category}
+            {current.category} · {current.fromBank ? 'প্রশ্নব্যাংক' : 'নমুনা'}
           </span>
           <button
             type="button"

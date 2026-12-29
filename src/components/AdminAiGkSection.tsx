@@ -52,6 +52,7 @@ interface AdminAiGkSectionProps {
   onApplyQuestionUpdate: (id: string, updated: Question) => Promise<void>;
   onApproveNewQuestions: (items: Question[]) => Promise<void>;
   onToast: (msg: string) => void;
+  prefillRequest?: { token: number; focus: string; category: string } | null;
 }
 
 interface UpdateDraftEdits {
@@ -75,6 +76,7 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
   onApplyQuestionUpdate,
   onApproveNewQuestions,
   onToast,
+  prefillRequest,
 }) => {
   const [open, setOpen] = useState(true);
   const [queueState, setQueueState] = useState<AiGkQueueState>(() =>
@@ -87,10 +89,19 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
   });
   const [customOpen, setCustomOpen] = useState(false);
   const [customTopic, setCustomTopic] = useState('');
+  const [customCategory, setCustomCategory] = useState('সাম্প্রতিক সাধারণ জ্ঞান');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftEditsById, setDraftEditsById] = useState<Record<string, UpdateDraftEdits>>({});
+
+  useEffect(() => {
+    if (!prefillRequest?.focus) return;
+    setOpen(true);
+    setCustomOpen(true);
+    setCustomTopic(prefillRequest.focus);
+    setCustomCategory(prefillRequest.category || 'সাম্প্রতিক সাধারণ জ্ঞান');
+  }, [prefillRequest]);
 
   useEffect(() => {
     const syncState = () => setQueueState(loadAiGkQueueState());
@@ -160,14 +171,15 @@ export const AdminAiGkSection: React.FC<AdminAiGkSectionProps> = ({
     try {
       const res = await generateCustomAiGkQuestions(questions, {
         focus: trimmed,
-        category: 'সাম্প্রতিক সাধারণ জ্ঞান',
+        category: customCategory.trim() || 'সাম্প্রতিক সাধারণ জ্ঞান',
         count: 5,
       });
       if (!res) return;
       setCustomTopic('');
+      setCustomCategory('সাম্প্রতিক সাধারণ জ্ঞান');
       if (res.newQuestions > 0) {
         onToast(
-          `${toBanglaDigits(res.newQuestions)}টি নতুন সাম্প্রতিক প্রশ্ন সোর্সসহ অনুমোদনের জন্য রেডি।`,
+          `${toBanglaDigits(res.newQuestions)}টি নতুন প্রশ্ন সোর্সসহ অনুমোদনের জন্য রেডি।`,
         );
       } else {
         onToast('কোনো নতুন প্রশ্ন তৈরি করা যায়নি। অন্য বিষয় লিখে চেষ্টা করুন।');

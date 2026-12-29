@@ -221,6 +221,77 @@ export const ExamView: React.FC<ExamViewProps> = ({
     }
   }, [session]);
 
+  // Desktop keyboard shortcuts during active practice/exam sessions
+  useEffect(() => {
+    if (!session || session.done || submitConfirmOpen || navSheetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const currentQ = session.qs[session.i];
+      if (!currentQ) return;
+      const pickedNow = session.pick[session.i];
+      const revealedNow = !session.exam && pickedNow >= 0;
+
+      const key = e.key.toLowerCase();
+      if (key >= '1' && key <= '4') {
+        const idx = Number(key) - 1;
+        if (idx < currentQ.opts.length && !revealedNow) {
+          e.preventDefault();
+          onPickOption(idx);
+        }
+        return;
+      }
+      if (key === 'n' || e.key === 'ArrowRight') {
+        if (session.i < session.qs.length - 1) {
+          e.preventDefault();
+          onNavigate(session.i + 1);
+        }
+        return;
+      }
+      if (key === 'p' || e.key === 'ArrowLeft') {
+        if (session.i > 0) {
+          e.preventDefault();
+          onNavigate(session.i - 1);
+        }
+        return;
+      }
+      if (key === 'b' && onToggleBookmark) {
+        e.preventDefault();
+        onToggleBookmark(currentQ.id);
+        return;
+      }
+      if (key === 'f') {
+        e.preventDefault();
+        onToggleFlag();
+        return;
+      }
+      if (e.key === 'Enter' && revealedNow && session.i < session.qs.length - 1) {
+        e.preventDefault();
+        onNavigate(session.i + 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    session,
+    submitConfirmOpen,
+    navSheetOpen,
+    onPickOption,
+    onNavigate,
+    onToggleBookmark,
+    onToggleFlag,
+  ]);
+
   useEffect(() => {
     if (session?.done) {
       setReviewFilter('all');
@@ -519,14 +590,14 @@ export const ExamView: React.FC<ExamViewProps> = ({
             {/* Hairline Progress Bar */}
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
               <div
-                className="h-full rounded-full bg-emerald-brand transition-transform duration-300 origin-left"
+                className="h-full rounded-full bg-gradient-to-r from-emerald-brand via-brass to-emerald-brand transition-transform duration-300 origin-left"
                 style={{ transform: `scaleX(${progressPct / 100})` }}
               />
             </div>
           </div>
 
           {/* Question Text */}
-          <h2 className={`mt-6 ${questionTextCls} font-semibold leading-relaxed text-ink whitespace-pre-wrap`}>
+          <h2 className={`exam-question-prose mt-6 ${questionTextCls} font-semibold text-ink whitespace-pre-wrap`}>
             <MathText text={q.q} cat={q.cat} />
           </h2>
 
@@ -752,6 +823,10 @@ export const ExamView: React.FC<ExamViewProps> = ({
               </button>
             )}
           </div>
+
+          <p className="hidden lg:block mt-4 pt-3 border-t border-line/60 text-center text-[11px] font-medium text-ink-soft">
+            দ্রুত অনুশীলন কিবোর্ড: ১–৪ উত্তর · N পরের · P আগের · B বুকমার্ক · F রিভিউ
+          </p>
         </section>
 
         {/* Exam Mode Sticky Navigator Palette OR Practice Quit Action */}

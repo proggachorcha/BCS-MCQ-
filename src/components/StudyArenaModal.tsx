@@ -191,10 +191,10 @@ export const StudyArenaModal: React.FC<StudyArenaModalProps> = ({
         <div className="mx-auto max-w-4xl">
           {mode === 'spin' && <DailySpinGame questions={questions} onToast={onToast} onSaveSession={onSaveSession} />}
           {mode === 'sprint' && <RapidSprintGame questions={questions} onToast={onToast} onSaveSession={onSaveSession} />}
-          {mode === 'word' && <WordPuzzleGame />}
-          {mode === 'memory' && <MemoryMatchGame />}
-          {mode === 'timeline' && <TimelineSortGame />}
-          {mode === 'tf' && <TrueFalseGame />}
+          {mode === 'word' && <WordPuzzleGame questions={questions} />}
+          {mode === 'memory' && <MemoryMatchGame questions={questions} />}
+          {mode === 'timeline' && <TimelineSortGame questions={questions} />}
+          {mode === 'tf' && <TrueFalseGame questions={questions} />}
           {mode === 'ghost' && (
             <GhostDuelGame questions={questions} history={history} onToast={onToast} />
           )}

@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { toBanglaDigits } from '../../lib/bangladesh';
 import { shuffleArray } from '../../lib/parser';
+import { buildMemoryPacks, type BankMemoryPack } from '../../lib/questionBankGames';
+import type { Question } from '../../types';
 
-type PackId = 'history' | 'authors' | 'science';
+type PackId = string;
 
 interface PairDef {
   id: string;
@@ -11,10 +13,12 @@ interface PairDef {
   right: string;
 }
 
-const PACKS: Record<PackId, { label: string; desc: string; pairs: PairDef[] }> = {
-  history: {
+const FALLBACK_PACKS: BankMemoryPack[] = [
+  {
+    id: 'history',
     label: 'সাল ও ঘটনা',
     desc: 'বাংলাদেশ ও ইতিহাসের গুরুত্বপূর্ণ সাল মিলিয়ে নিন',
+    fromBank: false,
     pairs: [
       { id: 'h1', left: '১৯৫২', right: 'ভাষা আন্দোলন' },
       { id: 'h2', left: '১৯৫৪', right: 'যুক্তফ্রন্ট নির্বাচন' },
@@ -24,9 +28,11 @@ const PACKS: Record<PackId, { label: string; desc: string; pairs: PairDef[] }> =
       { id: 'h6', left: '১৯৭২', right: 'সংবিধান কার্যকর' },
     ],
   },
-  authors: {
+  {
+    id: 'authors',
     label: 'লেখক ও রচনা',
     desc: 'জনপ্রিয় লেখক ও তাঁদের কালজয়ী বইয়ের জোড়া খুঁজুন',
+    fromBank: false,
     pairs: [
       { id: 'a1', left: 'রবীন্দ্রনাথ ঠাকুর', right: 'গীতাঞ্জলি' },
       { id: 'a2', left: 'কাজী নজরুল ইসলাম', right: 'অগ্নিবীণা' },
@@ -36,9 +42,11 @@ const PACKS: Record<PackId, { label: string; desc: string; pairs: PairDef[] }> =
       { id: 'a6', left: 'মানিক বন্দ্যোপাধ্যায়', right: 'পদ্মা নদীর মাঝি' },
     ],
   },
-  science: {
+  {
+    id: 'science',
     label: 'আবিষ্কার ও বিজ্ঞানী',
     desc: 'বিজ্ঞানের গুরুত্বপূর্ণ আবিষ্কারের জোড়া মিলান',
+    fromBank: false,
     pairs: [
       { id: 's1', left: 'পেনিসিলিন', right: 'আলেকজান্ডার ফ্লেমিং' },
       { id: 's2', left: 'আপেক্ষিকতা তত্ত্ব', right: 'আলবার্ট আইনস্টাইন' },
@@ -48,7 +56,7 @@ const PACKS: Record<PackId, { label: string; desc: string; pairs: PairDef[] }> =
       { id: 's6', left: 'বৈদ্যুতিক বাল্ব', right: 'টমাস এডিসন' },
     ],
   },
-};
+];
 
 interface CardNode {
   cardId: string;
@@ -79,9 +87,19 @@ function saveBestMoves(pack: PackId, moves: number): void {
   }
 }
 
-export const MemoryMatchGame: React.FC = () => {
-  const [pack, setPack] = useState<PackId>('history');
+export interface MemoryMatchGameProps {
+  questions?: Question[];
+}
+
+export const MemoryMatchGame: React.FC<MemoryMatchGameProps> = ({ questions = [] }) => {
   const [seed, setSeed] = useState(0);
+  const packData = useMemo(
+    () => buildMemoryPacks(questions, FALLBACK_PACKS),
+    // Rebuild fresh bank pairs when questions change or player shuffles
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [questions, seed],
+  );
+  const [pack, setPack] = useState<PackId>(() => packData.packs[0]?.id || 'history');
   const [flipped, setFlipped] = useState<string[]>([]);
   const [matched, setMatched] = useState<string[]>([]);
   const [moves, setMoves] = useState(0);
@@ -90,18 +108,28 @@ export const MemoryMatchGame: React.FC = () => {
   const [bestMoves, setBestMoves] = useState<Partial<Record<PackId, number>>>(() => readBestMoves());
   const lockRef = useRef(false);
 
+  const activePack = useMemo(
+    () => packData.packs.find((p) => p.id === pack) || packData.packs[0],
+    [packData.packs, pack],
+  );
+
+  useEffect(() => {
+    if (!packData.packs.some((p) => p.id === pack) && packData.packs[0]) {
+      setPack(packData.packs[0].id);
+    }
+  }, [packData.packs, pack]);
+
   const cards = useMemo<CardNode[]>(() => {
     const list: CardNode[] = [];
-    PACKS[pack].pairs.forEach((p) => {
+    (activePack?.pairs || []).forEach((p: PairDef) => {
       list.push({ cardId: `${p.id}-L`, pairId: p.id, label: p.left, kind: 'left' });
       list.push({ cardId: `${p.id}-R`, pairId: p.id, label: p.right, kind: 'right' });
     });
     return shuffleArray(list);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pack, seed]);
+  }, [activePack]);
 
-  const totalPairs = PACKS[pack].pairs.length;
-  const completed = matched.length === totalPairs;
+  const totalPairs = activePack?.pairs.length || 0;
+  const completed = totalPairs > 0 && matched.length === totalPairs;
 
   useEffect(() => {
     if (!started || completed) return;
@@ -158,18 +186,18 @@ export const MemoryMatchGame: React.FC = () => {
       {/* Pack Selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {(Object.keys(PACKS) as PackId[]).map((id) => (
+          {packData.packs.map((item) => (
             <button
-              key={id}
+              key={item.id}
               type="button"
-              onClick={() => resetBoard(id)}
+              onClick={() => resetBoard(item.id)}
               className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                pack === id
+                activePack?.id === item.id
                   ? 'border-ok-line bg-emerald-deep text-white'
                   : 'border-line bg-canvas text-ink-muted hover:text-ink'
               }`}
             >
-              {PACKS[id].label}
+              {item.label}
             </button>
           ))}
         </div>
@@ -180,16 +208,23 @@ export const MemoryMatchGame: React.FC = () => {
             {toBanglaDigits(elapsed)} সে.
           </span>
           <span>চাল: {toBanglaDigits(moves)}</span>
-          {bestMoves[pack] ? (
+          {activePack && bestMoves[activePack.id] ? (
             <span className="inline-flex items-center gap-1 text-brass">
               <Trophy className="h-3.5 w-3.5" />
-              সেরা: {toBanglaDigits(bestMoves[pack]!)} চাল
+              সেরা: {toBanglaDigits(bestMoves[activePack.id]!)} চাল
             </span>
           ) : null}
         </div>
       </div>
 
-      <p className="text-xs text-ink-muted">{PACKS[pack].desc}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-ink-muted">{activePack?.desc}</p>
+        <span className="text-[11px] font-semibold text-ink-soft">
+          {activePack?.fromBank
+            ? `প্রশ্নব্যাংক (${toBanglaDigits(packData.bankPairsTotal)}টি জোড়া থেকে বাছাই)`
+            : 'নমুনা প্যাক'}
+        </span>
+      </div>
 
       {/* Cards Grid */}
       <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3">

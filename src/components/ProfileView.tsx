@@ -38,7 +38,9 @@ import type { User } from 'firebase/auth';
 import type { HistoryEntry } from '../types';
 import { GoogleIcon } from './GoogleIcon';
 import { MembershipCertificateModal } from './MembershipCertificateModal';
-import { StudyInsightsSection } from './StudyInsightsSection';
+import { StudyInsightsSection, type StudyInsightsSummary } from './StudyInsightsSection';
+import { MilestonePosterModal } from './MilestonePosterModal';
+import { SocialShareModal, type SocialSharePayload } from './SocialShareModal';
 import { StreakFreezeBadgesCard } from './StreakFreezeBadgesCard';
 import { FramedAvatar, TitleBadge } from './FramedAvatar';
 import { XpShopModal } from './XpShopModal';
@@ -100,6 +102,8 @@ interface ProfileViewProps {
   onUpdateAvatarUrl?: (nextAvatarUrl: string) => Promise<void>;
   rewardsState?: UserRewardsState;
   onUpdateRewardsState?: (next: UserRewardsState) => Promise<void>;
+  isAdmin?: boolean;
+  onGoAdmin?: () => void;
   onToast?: (msg: string) => void;
 }
 
@@ -155,6 +159,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onUpdateAvatarUrl,
   rewardsState,
   onUpdateRewardsState,
+  isAdmin = false,
+  onGoAdmin,
   onToast,
 }) => {
   const effectiveRewards = rewardsState || getDefaultRewardsState();
@@ -184,6 +190,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [pwBusy, setPwBusy] = useState(false);
   const [certOpen, setCertOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
+  const [posterSummary, setPosterSummary] = useState<StudyInsightsSummary | null>(null);
+  const [milestoneShare, setMilestoneShare] = useState<SocialSharePayload | null>(null);
   const [showAllSubjects, setShowAllSubjects] = useState(false);
   const [profileTab, setProfileTab] = useState<'performance' | 'rewards' | 'certificate' | 'account'>(
     'performance',
@@ -693,7 +701,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           {/* Primary Action */}
-          <div className="shrink-0 sm:self-center">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 sm:self-center">
+            {isAdmin && onGoAdmin && (
+              <button
+                type="button"
+                onClick={onGoAdmin}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#f0d07a]/60 bg-[#f0d07a] px-4 text-xs sm:text-[13px] font-extrabold text-[#11221c] shadow-sm hover:brightness-95 transition-all cursor-pointer"
+              >
+                <Shield className="h-4 w-4" />
+                Admin প্যানেল
+              </button>
+            )}
             {user ? (
               <button
                 type="button"
@@ -1103,11 +1121,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </section>
       </div>
 
-      {/* 90-day Study Heatmap & Negative Mark Radar */}
+      {/* 90-day Study Heatmap, BCS Readiness Meter & Negative Mark Radar */}
       <StudyInsightsSection
         history={history}
+        stats={stats}
+        syllabusPct={syllabusCoverage?.pct || 0}
+        userRank={userRank}
         onGoExam={onGoExam}
         onStartSubjectPractice={onStartSubjectPractice}
+        onOpenMilestonePoster={(summary) => setPosterSummary(summary)}
       />
 
       {/* Daily Secret Badges & Streak Freeze */}
@@ -1530,6 +1552,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           onToast={onToast}
         />
       )}
+
+      <MilestonePosterModal
+        open={Boolean(posterSummary)}
+        data={{
+          displayName,
+          username,
+          level: stats.level,
+          levelTitle: stats.levelTitle,
+          readinessPct: posterSummary?.readinessPct ?? 0,
+          streak: stats.streak,
+          accuracy: stats.accuracy,
+          solvedQuestions: stats.attemptedTotal,
+          sessionsCount: stats.sessionsCount,
+          rank: userRank,
+          activeDays90: posterSummary?.activeDays90 ?? 0,
+        }}
+        onClose={() => setPosterSummary(null)}
+        onShare={(payload) => {
+          setPosterSummary(null);
+          setMilestoneShare(payload);
+        }}
+        onToast={onToast}
+      />
+
+      <SocialShareModal
+        open={Boolean(milestoneShare)}
+        payload={milestoneShare}
+        onClose={() => {
+          if (milestoneShare?.imagePreviewUrl?.startsWith('blob:')) {
+            URL.revokeObjectURL(milestoneShare.imagePreviewUrl);
+          }
+          setMilestoneShare(null);
+        }}
+        onToast={onToast}
+      />
     </>
   );
 };

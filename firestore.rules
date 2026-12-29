@@ -851,6 +851,144 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStoreCoverUrl(url) {
+      return url is string && (
+        url == ''
+        || (url.size() <= 1000 && url.matches('^https://.*'))
+        || (url.size() <= 70000 && (
+          url.matches('^data:image/webp;base64,.*')
+          || url.matches('^data:image/jpeg;base64,.*')
+        ))
+      );
+    }
+
+    function isValidStoreHttpsUrl(url) {
+      return url is string && (
+        url == ''
+        || (url.size() <= 1000 && url.matches('^https://.*'))
+      );
+    }
+
+    function isValidPaymentAccountType(val) {
+      return val is string && (val in ['personal', 'merchant', 'agent']);
+    }
+
+    function isValidStoreConfig(data) {
+      return data.keys().hasAll([
+          'storeEnabled', 'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
+          'rocketNumber', 'rocketType', 'paymentInstructions', 'supportContact',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeEnabled', 'storeVisible', 'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
+          'rocketNumber', 'rocketType', 'paymentInstructions', 'supportContact',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.storeEnabled is bool
+        && (!('storeVisible' in data) || data.storeVisible is bool)
+        && data.bkashNumber is string && data.bkashNumber.size() <= 24
+        && isValidPaymentAccountType(data.bkashType)
+        && data.nagadNumber is string && data.nagadNumber.size() <= 24
+        && isValidPaymentAccountType(data.nagadType)
+        && data.rocketNumber is string && data.rocketNumber.size() <= 24
+        && isValidPaymentAccountType(data.rocketType)
+        && data.paymentInstructions is string && data.paymentInstructions.size() <= 1200
+        && data.supportContact is string && data.supportContact.size() <= 160
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreProduct(data) {
+      return data.keys().hasAll([
+          'title', 'type', 'topic', 'description', 'highlights',
+          'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
+          'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
+          'status', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'type', 'topic', 'description', 'highlights',
+          'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
+          'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
+          'status', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.type is string && (data.type in ['animation_bundle', 'pdf'])
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80
+        && data.description is string && data.description.size() <= 1200
+        && data.highlights is list && data.highlights.size() <= 8
+        && (data.highlights.size() == 0 || data.highlights[0] is string)
+        && data.priceBdt is number && data.priceBdt >= 0 && data.priceBdt <= 100000
+        && data.originalPriceBdt is number && data.originalPriceBdt >= 0 && data.originalPriceBdt <= 100000
+        && isValidStoreCoverUrl(data.coverUrl)
+        && data.animationIds is list && data.animationIds.size() <= 60
+        && (data.animationIds.size() == 0 || data.animationIds[0] is string)
+        && data.pageCount is number && data.pageCount >= 0 && data.pageCount <= 5000
+        && data.fileSizeLabel is string && data.fileSizeLabel.size() <= 40
+        && isValidStoreHttpsUrl(data.previewUrl)
+        && data.featured is bool
+        && data.status is string && (data.status in ['draft', 'published'])
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreDelivery(data) {
+      return data.keys().hasAll(['downloadUrl', 'accessNote', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['downloadUrl', 'accessNote', 'updatedBy', 'updatedAt'])
+        && isValidStoreHttpsUrl(data.downloadUrl)
+        && data.accessNote is string && data.accessNote.size() <= 1200
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreOrder(data) {
+      return data.keys().hasAll([
+          'uid', 'buyerName', 'buyerEmail', 'productId', 'productTitle',
+          'productType', 'amountBdt', 'paymentMethod', 'senderNumber',
+          'trxId', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'buyerName', 'buyerEmail', 'productId', 'productTitle',
+          'productType', 'amountBdt', 'paymentMethod', 'senderNumber',
+          'trxId', 'status', 'adminNote', 'createdAt', 'updatedAt', 'reviewedAt'
+        ])
+        && data.uid is string && isValidId(data.uid)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120
+        && data.buyerEmail is string && data.buyerEmail.size() <= 160
+        && data.productId is string && isValidId(data.productId)
+        && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 140
+        && data.productType is string && (data.productType in ['animation_bundle', 'pdf'])
+        && data.amountBdt is number && data.amountBdt > 0 && data.amountBdt <= 100000
+        && data.paymentMethod is string && (data.paymentMethod in ['bkash', 'nagad', 'rocket'])
+        && data.senderNumber is string && data.senderNumber.size() >= 6 && data.senderNumber.size() <= 24
+        && data.senderNumber.matches('^[0-9+\\-\\s]+$')
+        && data.trxId is string && data.trxId.size() >= 4 && data.trxId.size() <= 48
+        && data.trxId.matches('^[A-Za-z0-9\\-_]+$')
+        && data.status is string && (data.status in ['pending', 'approved', 'rejected'])
+        && data.adminNote is string && data.adminNote.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp);
+    }
+
+    function isValidUserPurchase(data, productId) {
+      return data.keys().hasAll([
+          'productId', 'productTitle', 'productType', 'orderId',
+          'amountBdt', 'grantedBy', 'grantedAt'
+        ])
+        && data.keys().hasOnly([
+          'productId', 'productTitle', 'productType', 'orderId',
+          'amountBdt', 'grantedBy', 'grantedAt'
+        ])
+        && data.productId is string && data.productId == productId && isValidId(data.productId)
+        && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 140
+        && data.productType is string && (data.productType in ['animation_bundle', 'pdf'])
+        && data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128
+        && data.amountBdt is number && data.amountBdt >= 0 && data.amountBdt <= 100000
+        && data.grantedBy is string && isValidId(data.grantedBy) && data.grantedBy == request.auth.uid
+        && data.grantedAt is timestamp;
+    }
+
     // ---------- /users/{userId} (Strict PII Isolation) ----------
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -952,6 +1090,17 @@ service cloud.firestore {
           ])
           && incoming().updatedAt == request.time;
         allow delete: if false;
+      }
+
+      // ---------- /users/{userId}/purchases/{productId} (Paid Store Entitlements, Admin-Only Write) ----------
+      match /purchases/{productId} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId)
+          && isValidId(productId)
+          && isAdmin()
+          && isValidUserPurchase(incoming(), productId)
+          && incoming().grantedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(productId) && isAdmin();
       }
     }
 
@@ -2027,6 +2176,105 @@ service cloud.firestore {
         );
       allow delete: if isValidId(roomId)
         && (isAdmin() || (isSignedIn() && existing().creatorUid == request.auth.uid));
+    }
+
+    // ---------- /storeConfig/{configId} (Public Payment Instructions, Owner-Admin Write) ----------
+    match /storeConfig/{configId} {
+      allow get: if configId == 'main';
+      allow list: if false;
+      allow create, update: if configId == 'main'
+        && isAdmin()
+        && isValidStoreConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if configId == 'main' && isAdmin();
+    }
+
+    // ---------- /storeProducts/{productId} (Digital Store Catalog, No Secret Links) ----------
+    match /storeProducts/{productId} {
+      allow get: if isValidId(productId) && (resource.data.status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isValidId(productId)
+        && isAdmin()
+        && isValidStoreProduct(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId)
+        && isAdmin()
+        && isValidStoreProduct(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'type', 'topic', 'description', 'highlights',
+          'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
+          'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
+          'status', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isValidId(productId) && isAdmin();
+
+      // Protected paid PDF delivery link (strictly locked to buyers, free published items, or owner admin)
+      match /delivery/{docId} {
+        allow get: if isValidId(productId)
+          && docId == 'main'
+          && (
+            isAdmin()
+            || (
+              isSignedIn()
+              && (
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId))
+                || (
+                  exists(/databases/$(database)/documents/storeProducts/$(productId))
+                  && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'
+                  && get(/databases/$(database)/documents/storeProducts/$(productId)).data.priceBdt == 0
+                )
+              )
+            )
+          );
+        allow list: if false;
+        allow create, update: if isValidId(productId)
+          && docId == 'main'
+          && isAdmin()
+          && isValidStoreDelivery(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(productId) && docId == 'main' && isAdmin();
+      }
+    }
+
+    // ---------- /storeOrders/{orderId} (Private TrxID Payment Orders, Owner-Admin Approval Only) ----------
+    match /storeOrders/{orderId} {
+      allow get: if isValidId(orderId)
+        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(orderId)
+        && isSignedIn()
+        && isValidStoreOrder(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && !('reviewedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/storeProducts/$(incoming().productId))
+        && get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.status == 'published'
+        && incoming().amountBdt == get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.priceBdt
+        && incoming().productType == get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.type;
+      allow update: if isValidId(orderId)
+        && isAdmin()
+        && isValidStoreOrder(incoming())
+        && incoming().uid == existing().uid
+        && incoming().productId == existing().productId
+        && incoming().productType == existing().productType
+        && incoming().amountBdt == existing().amountBdt
+        && incoming().paymentMethod == existing().paymentMethod
+        && incoming().senderNumber == existing().senderNumber
+        && incoming().trxId == existing().trxId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().reviewedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNote', 'reviewedAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(orderId) && isAdmin();
     }
   }
 }

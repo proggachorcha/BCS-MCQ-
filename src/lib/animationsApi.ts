@@ -70,6 +70,8 @@ export const ANIMATION_EMOJI_PRESETS = [
 export const MAX_THUMBNAIL_DATA_URL_CHARS = 80000;
 const NEW_ANIMATION_DAYS = 14;
 const FAVORITES_KEY = 'proggachorcha_fav_animations_v1';
+const WATCHED_KEY = 'proggachorcha_watched_animations_v1';
+const MUTED_KEY = 'proggachorcha_anim_muted_v1';
 
 export function isNewAnimation(createdAtMs?: number): boolean {
   if (!createdAtMs) return false;
@@ -103,6 +105,58 @@ export function toggleFavoriteAnimationId(
   const next = exists ? currentIds.filter((x) => x !== id) : [...currentIds, id];
   saveFavoriteAnimationIds(next);
   return { next, isFav: !exists };
+}
+
+export function loadWatchedAnimationIds(): string[] {
+  try {
+    const raw = localStorage.getItem(WATCHED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWatchedAnimationIds(ids: string[]): void {
+  try {
+    localStorage.setItem(WATCHED_KEY, JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // ignore
+  }
+}
+
+export function markAnimationWatched(currentIds: string[], id: string): string[] {
+  if (currentIds.includes(id)) return currentIds;
+  const next = [...currentIds, id];
+  saveWatchedAnimationIds(next);
+  return next;
+}
+
+export function toggleWatchedAnimationId(
+  currentIds: string[],
+  id: string,
+): { next: string[]; isWatched: boolean } {
+  const exists = currentIds.includes(id);
+  const next = exists ? currentIds.filter((x) => x !== id) : [...currentIds, id];
+  saveWatchedAnimationIds(next);
+  return { next, isWatched: !exists };
+}
+
+export function loadAnimationMutedPref(): boolean {
+  try {
+    return localStorage.getItem(MUTED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveAnimationMutedPref(muted: boolean): void {
+  try {
+    localStorage.setItem(MUTED_KEY, muted ? '1' : '0');
+  } catch {
+    // ignore
+  }
 }
 
 export function getSmartAnimationEmoji(title: string, topic: string, customEmoji?: string): string {
@@ -304,7 +358,590 @@ html, body {
 img, svg, canvas {
   -webkit-user-drag: none;
 }
+html.prg-paused,
+html.prg-paused *,
+html.prg-paused *::before,
+html.prg-paused *::after {
+  animation-play-state: paused !important;
+}
 </style>`;
+
+  const guardHeadJs = `<script data-prg-pause>
+(function(){
+  if (window.__prgPauseInit) return;
+  window.__prgPauseInit = true;
+
+  var paused = false;
+  var muted = false;
+  var nativeSetTimeout = window.setTimeout.bind(window);
+  var nativeClearTimeout = window.clearTimeout.bind(window);
+  var nativeSetInterval = window.setInterval.bind(window);
+  var nativeClearInterval = window.clearInterval.bind(window);
+  var nativeRaf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
+  var nativeCancelRaf = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
+  var nativeDateNow = Date.now.bind(Date);
+  var nativePerfNow = (window.performance && window.performance.now) ? window.performance.now.bind(window.performance) : null;
+
+  var pausedDateStart = 0;
+  var pausedDateTotal = 0;
+  var pausedPerfStart = 0;
+  var pausedPerfTotal = 0;
+
+  function effectiveDateNow() {
+    if (paused) return pausedDateStart - pausedDateTotal;
+    return nativeDateNow() - pausedDateTotal;
+  }
+  function effectivePerfNow() {
+    if (!nativePerfNow) return 0;
+    if (paused) return pausedPerfStart - pausedPerfTotal;
+    return nativePerfNow() - pausedPerfTotal;
+  }
+
+  try {
+    Date.now = effectiveDateNow;
+  } catch (e) {}
+  if (nativePerfNow) {
+    try {
+      Object.defineProperty(window.performance, 'now', {
+        configurable: true,
+        writable: true,
+        value: effectivePerfNow,
+      });
+    } catch (e) {}
+  }
+
+  var nextId = 10000;
+  var timeouts = Object.create(null);
+  var intervals = Object.create(null);
+  var rafs = Object.create(null);
+  var pausedAnims = [];
+  var pausedMedia = [];
+  var trackedMedia = [];
+  var savedMediaMuted = [];
+  var audioContexts = [];
+  var pausedAudioContexts = [];
+  var pausedSpeech = false;
+  var origMediaPlay = (window.HTMLMediaElement && window.HTMLMediaElement.prototype && window.HTMLMediaElement.prototype.play)
+    ? window.HTMLMediaElement.prototype.play
+    : null;
+  var origAudioCtxResumes = [];
+  var origAudioNodeConnect = (window.AudioNode && window.AudioNode.prototype && window.AudioNode.prototype.connect)
+    ? window.AudioNode.prototype.connect
+    : null;
+  var origAudioNodeDisconnect = (window.AudioNode && window.AudioNode.prototype && window.AudioNode.prototype.disconnect)
+    ? window.AudioNode.prototype.disconnect
+    : null;
+
+  function rememberUnique(list, item) {
+    if (!item) return;
+    if (list.indexOf(item) === -1) list.push(item);
+  }
+
+  function getMasterGain(ctx) {
+    if (!ctx || typeof ctx.createGain !== 'function' || !origAudioNodeConnect) return null;
+    if (!ctx.__prgMasterGain) {
+      try {
+        var g = ctx.createGain();
+        g.gain.value = muted ? 0 : 1;
+        origAudioNodeConnect.call(g, ctx.destination);
+        ctx.__prgMasterGain = g;
+      } catch (e) {
+        return null;
+      }
+    }
+    return ctx.__prgMasterGain;
+  }
+
+  function applyMasterGainValue(ctx, isMuted) {
+    var g = getMasterGain(ctx);
+    if (!g) return;
+    try {
+      if (typeof g.gain.setValueAtTime === 'function' && typeof ctx.currentTime === 'number') {
+        g.gain.setValueAtTime(isMuted ? 0 : 1, ctx.currentTime);
+      } else {
+        g.gain.value = isMuted ? 0 : 1;
+      }
+    } catch (e) {
+      try { g.gain.value = isMuted ? 0 : 1; } catch (e2) {}
+    }
+  }
+
+  try {
+    if (origAudioNodeConnect && !origAudioNodeConnect.__prgWrapped) {
+      var wrappedConnect = function (target) {
+        if (target && target.context && target === target.context.destination && this !== target.context.__prgMasterGain) {
+          rememberUnique(audioContexts, target.context);
+          var master = getMasterGain(target.context);
+          if (master) {
+            var args = Array.prototype.slice.call(arguments);
+            args[0] = master;
+            origAudioNodeConnect.apply(this, args);
+            return target;
+          }
+        }
+        return origAudioNodeConnect.apply(this, arguments);
+      };
+      wrappedConnect.__prgWrapped = true;
+      window.AudioNode.prototype.connect = wrappedConnect;
+    }
+    if (origAudioNodeDisconnect && !origAudioNodeDisconnect.__prgWrapped) {
+      var wrappedDisconnect = function (target) {
+        if (target && target.context && target === target.context.destination && target.context.__prgMasterGain) {
+          try {
+            var args = Array.prototype.slice.call(arguments);
+            args[0] = target.context.__prgMasterGain;
+            return origAudioNodeDisconnect.apply(this, args);
+          } catch (e) {}
+        }
+        return origAudioNodeDisconnect.apply(this, arguments);
+      };
+      wrappedDisconnect.__prgWrapped = true;
+      window.AudioNode.prototype.disconnect = wrappedDisconnect;
+    }
+  } catch (e) {}
+
+  function wrapAudioContext(name) {
+    var Orig = window[name];
+    if (!Orig || Orig.__prgWrapped) return;
+    var proto = Orig.prototype;
+    if (proto && typeof proto.resume === 'function' && !proto.resume.__prgWrapped) {
+      var origResume = proto.resume;
+      origAudioCtxResumes.push({ proto: proto, fn: origResume });
+      var wrappedResume = function () {
+        rememberUnique(audioContexts, this);
+        applyMasterGainValue(this, muted);
+        if (paused) {
+          rememberUnique(pausedAudioContexts, this);
+          return Promise.resolve();
+        }
+        return origResume.apply(this, arguments);
+      };
+      wrappedResume.__prgWrapped = true;
+      proto.resume = wrappedResume;
+    }
+    var Wrapped = function () {
+      var ctx = (typeof Reflect !== 'undefined' && Reflect.construct)
+        ? Reflect.construct(Orig, arguments, new.target || Wrapped)
+        : new Orig();
+      rememberUnique(audioContexts, ctx);
+      applyMasterGainValue(ctx, muted);
+      if (paused && typeof ctx.suspend === 'function') {
+        try {
+          var sp = ctx.suspend();
+          if (sp && typeof sp.catch === 'function') sp.catch(function () {});
+        } catch (e) {}
+        rememberUnique(pausedAudioContexts, ctx);
+      }
+      return ctx;
+    };
+    Wrapped.prototype = Orig.prototype;
+    try { Object.setPrototypeOf(Wrapped, Orig); } catch (e) {}
+    Wrapped.__prgWrapped = true;
+    window[name] = Wrapped;
+  }
+
+  try { wrapAudioContext('AudioContext'); } catch (e) {}
+  try { wrapAudioContext('webkitAudioContext'); } catch (e) {}
+
+  try {
+    if (window.Audio && !window.Audio.__prgWrapped) {
+      var OrigAudio = window.Audio;
+      var WrappedAudio = function () {
+        var el = (typeof Reflect !== 'undefined' && Reflect.construct)
+          ? Reflect.construct(OrigAudio, arguments, new.target || WrappedAudio)
+          : new OrigAudio(arguments[0]);
+        rememberUnique(trackedMedia, el);
+        if (muted) {
+          try {
+            savedMediaMuted.push({ el: el, wasMuted: Boolean(el.muted) });
+            el.muted = true;
+          } catch (e) {}
+        }
+        return el;
+      };
+      WrappedAudio.prototype = OrigAudio.prototype;
+      try { Object.setPrototypeOf(WrappedAudio, OrigAudio); } catch (e) {}
+      WrappedAudio.__prgWrapped = true;
+      window.Audio = WrappedAudio;
+    }
+  } catch (e) {}
+
+  function findSavedMutedIndex(el) {
+    for (var i = 0; i < savedMediaMuted.length; i++) {
+      if (savedMediaMuted[i].el === el) return i;
+    }
+    return -1;
+  }
+
+  function applyMuteToMedia(el, isMuted) {
+    if (!el) return;
+    try {
+      if (isMuted) {
+        if (findSavedMutedIndex(el) === -1) {
+          savedMediaMuted.push({ el: el, wasMuted: Boolean(el.muted) });
+        }
+        el.muted = true;
+      } else {
+        var idx = findSavedMutedIndex(el);
+        if (idx !== -1) {
+          el.muted = savedMediaMuted[idx].wasMuted;
+          savedMediaMuted.splice(idx, 1);
+        }
+      }
+    } catch (e) {}
+  }
+
+  try {
+    if (origMediaPlay && !origMediaPlay.__prgWrapped) {
+      var wrappedPlay = function () {
+        rememberUnique(trackedMedia, this);
+        if (muted) applyMuteToMedia(this, true);
+        if (paused) {
+          rememberUnique(pausedMedia, this);
+          return Promise.resolve();
+        }
+        return origMediaPlay.apply(this, arguments);
+      };
+      wrappedPlay.__prgWrapped = true;
+      window.HTMLMediaElement.prototype.play = wrappedPlay;
+    }
+  } catch (e) {}
+
+  try {
+    if (window.speechSynthesis && typeof window.speechSynthesis.speak === 'function' && !window.speechSynthesis.speak.__prgWrapped) {
+      var origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+      var wrappedSpeak = function (utterance) {
+        if (muted && utterance) {
+          try { utterance.volume = 0; } catch (e) {}
+        }
+        return origSpeak(utterance);
+      };
+      wrappedSpeak.__prgWrapped = true;
+      window.speechSynthesis.speak = wrappedSpeak;
+    }
+  } catch (e) {}
+
+  function getOriginalResumeFor(ctx) {
+    for (var i = 0; i < origAudioCtxResumes.length; i++) {
+      if (origAudioCtxResumes[i].proto && origAudioCtxResumes[i].proto.isPrototypeOf(ctx)) {
+        return origAudioCtxResumes[i].fn;
+      }
+    }
+    return null;
+  }
+
+  function invokeCb(cb, args) {
+    if (typeof cb === 'function') {
+      cb.apply(window, args);
+    } else if (typeof cb === 'string') {
+      try { (0, eval)(cb); } catch (e) {}
+    }
+  }
+
+  function scheduleTimeoutEntry(entry) {
+    entry.fireAt = nativeDateNow() + entry.remaining;
+    entry.nativeId = nativeSetTimeout(function () {
+      if (!timeouts[entry.id]) return;
+      delete timeouts[entry.id];
+      invokeCb(entry.cb, entry.args);
+    }, Math.max(0, entry.remaining));
+  }
+
+  function scheduleIntervalEntry(entry, delayMs) {
+    entry.isFirst = true;
+    entry.fireAt = nativeDateNow() + delayMs;
+    entry.nativeId = nativeSetTimeout(function () {
+      if (!intervals[entry.id]) return;
+      entry.isFirst = false;
+      entry.fireAt = nativeDateNow() + entry.delay;
+      entry.nativeId = nativeSetInterval(function () {
+        if (!intervals[entry.id]) return;
+        entry.fireAt = nativeDateNow() + entry.delay;
+        invokeCb(entry.cb, entry.args);
+      }, entry.delay);
+      invokeCb(entry.cb, entry.args);
+    }, Math.max(0, delayMs));
+  }
+
+  window.setTimeout = function (cb, delay) {
+    var args = Array.prototype.slice.call(arguments, 2);
+    var ms = Number(delay);
+    if (!isFinite(ms) || ms < 0) ms = 0;
+    var id = nextId++;
+    var entry = { id: id, cb: cb, args: args, remaining: ms, fireAt: 0, nativeId: 0 };
+    timeouts[id] = entry;
+    if (!paused) {
+      scheduleTimeoutEntry(entry);
+    }
+    return id;
+  };
+
+  window.clearTimeout = function (id) {
+    var entry = timeouts[id];
+    if (entry) {
+      if (entry.nativeId) nativeClearTimeout(entry.nativeId);
+      delete timeouts[id];
+      return;
+    }
+    var iEntry = intervals[id];
+    if (iEntry) {
+      if (iEntry.nativeId) {
+        if (iEntry.isFirst) nativeClearTimeout(iEntry.nativeId);
+        else nativeClearInterval(iEntry.nativeId);
+      }
+      delete intervals[id];
+      return;
+    }
+    try { nativeClearTimeout(id); } catch (e) {}
+  };
+
+  window.setInterval = function (cb, delay) {
+    var args = Array.prototype.slice.call(arguments, 2);
+    var ms = Number(delay);
+    if (!isFinite(ms) || ms < 0) ms = 0;
+    var id = nextId++;
+    var entry = { id: id, cb: cb, args: args, delay: ms, remaining: ms, fireAt: 0, nativeId: 0, isFirst: true };
+    intervals[id] = entry;
+    if (!paused) {
+      entry.fireAt = nativeDateNow() + ms;
+      entry.isFirst = false;
+      entry.nativeId = nativeSetInterval(function () {
+        if (!intervals[entry.id]) return;
+        entry.fireAt = nativeDateNow() + entry.delay;
+        invokeCb(entry.cb, entry.args);
+      }, ms);
+    }
+    return id;
+  };
+
+  window.clearInterval = window.clearTimeout;
+
+  if (nativeRaf) {
+    window.requestAnimationFrame = function (cb) {
+      var id = nextId++;
+      var entry = { id: id, cb: cb, nativeId: 0 };
+      rafs[id] = entry;
+      if (!paused) {
+        entry.nativeId = nativeRaf(function () {
+          if (!rafs[id]) return;
+          delete rafs[id];
+          cb(effectivePerfNow());
+        });
+      }
+      return id;
+    };
+    window.cancelAnimationFrame = function (id) {
+      var entry = rafs[id];
+      if (entry) {
+        if (entry.nativeId && nativeCancelRaf) nativeCancelRaf(entry.nativeId);
+        delete rafs[id];
+        return;
+      }
+      if (nativeCancelRaf) {
+        try { nativeCancelRaf(id); } catch (e) {}
+      }
+    };
+  }
+
+  function doPause() {
+    if (paused) return;
+    paused = true;
+    pausedDateStart = nativeDateNow();
+    if (nativePerfNow) pausedPerfStart = nativePerfNow();
+
+    try { document.documentElement.classList.add('prg-paused'); } catch (e) {}
+
+    var now = nativeDateNow();
+    Object.keys(timeouts).forEach(function (k) {
+      var entry = timeouts[k];
+      if (entry.nativeId) {
+        nativeClearTimeout(entry.nativeId);
+        entry.nativeId = 0;
+        entry.remaining = Math.max(0, entry.fireAt - now);
+      }
+    });
+    Object.keys(intervals).forEach(function (k) {
+      var entry = intervals[k];
+      if (entry.nativeId) {
+        if (entry.isFirst) nativeClearTimeout(entry.nativeId);
+        else nativeClearInterval(entry.nativeId);
+        entry.nativeId = 0;
+        entry.remaining = Math.max(0, entry.fireAt - now);
+      }
+    });
+    Object.keys(rafs).forEach(function (k) {
+      var entry = rafs[k];
+      if (entry.nativeId && nativeCancelRaf) {
+        nativeCancelRaf(entry.nativeId);
+        entry.nativeId = 0;
+      }
+    });
+
+    pausedAnims = [];
+    if (document.getAnimations) {
+      try {
+        document.getAnimations({ subtree: true }).forEach(function (anim) {
+          if (anim.playState === 'running') {
+            anim.pause();
+            pausedAnims.push(anim);
+          }
+        });
+      } catch (e) {}
+    }
+
+    try {
+      document.querySelectorAll('svg').forEach(function (svg) {
+        if (typeof svg.pauseAnimations === 'function') {
+          svg.pauseAnimations();
+        }
+      });
+    } catch (e) {}
+
+    pausedMedia = [];
+    try {
+      var allMedia = [];
+      document.querySelectorAll('video, audio').forEach(function (m) {
+        rememberUnique(allMedia, m);
+      });
+      trackedMedia.forEach(function (m) {
+        rememberUnique(allMedia, m);
+      });
+      allMedia.forEach(function (media) {
+        try {
+          if (!media.paused && !media.ended) {
+            media.pause();
+            rememberUnique(pausedMedia, media);
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+
+    pausedAudioContexts = [];
+    audioContexts.forEach(function (ctx) {
+      try {
+        if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
+          var p = ctx.suspend();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+          rememberUnique(pausedAudioContexts, ctx);
+        }
+      } catch (e) {}
+    });
+
+    pausedSpeech = false;
+    try {
+      if (window.speechSynthesis && window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+        window.speechSynthesis.pause();
+        pausedSpeech = true;
+      }
+    } catch (e) {}
+  }
+
+  function doResume() {
+    if (!paused) return;
+    pausedDateTotal += Math.max(0, nativeDateNow() - pausedDateStart);
+    if (nativePerfNow) {
+      pausedPerfTotal += Math.max(0, nativePerfNow() - pausedPerfStart);
+    }
+    paused = false;
+
+    try { document.documentElement.classList.remove('prg-paused'); } catch (e) {}
+
+    pausedAnims.forEach(function (anim) {
+      try { anim.play(); } catch (e) {}
+    });
+    pausedAnims = [];
+
+    try {
+      document.querySelectorAll('svg').forEach(function (svg) {
+        if (typeof svg.unpauseAnimations === 'function') {
+          svg.unpauseAnimations();
+        }
+      });
+    } catch (e) {}
+
+    pausedMedia.forEach(function (media) {
+      try {
+        var p = origMediaPlay ? origMediaPlay.call(media) : media.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (e) {}
+    });
+    pausedMedia = [];
+
+    pausedAudioContexts.forEach(function (ctx) {
+      try {
+        if (ctx && ctx.state === 'suspended') {
+          var origRes = getOriginalResumeFor(ctx);
+          var p = origRes ? origRes.call(ctx) : ctx.resume();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        }
+      } catch (e) {}
+    });
+    pausedAudioContexts = [];
+
+    if (pausedSpeech) {
+      try {
+        if (window.speechSynthesis) window.speechSynthesis.resume();
+      } catch (e) {}
+      pausedSpeech = false;
+    }
+
+    Object.keys(timeouts).forEach(function (k) {
+      var entry = timeouts[k];
+      if (!entry.nativeId) scheduleTimeoutEntry(entry);
+    });
+    Object.keys(intervals).forEach(function (k) {
+      var entry = intervals[k];
+      if (!entry.nativeId) scheduleIntervalEntry(entry, entry.remaining);
+    });
+    if (nativeRaf) {
+      var toRun = Object.keys(rafs).map(function (k) { return rafs[k]; });
+      toRun.forEach(function (entry) {
+        if (!rafs[entry.id] || entry.nativeId) return;
+        entry.nativeId = nativeRaf(function () {
+          if (!rafs[entry.id]) return;
+          delete rafs[entry.id];
+          entry.cb(effectivePerfNow());
+        });
+      });
+    }
+  }
+
+  function setMutedState(nextMuted) {
+    muted = Boolean(nextMuted);
+    audioContexts.forEach(function (ctx) {
+      applyMasterGainValue(ctx, muted);
+    });
+    try {
+      var allMedia = [];
+      document.querySelectorAll('video, audio').forEach(function (m) {
+        rememberUnique(allMedia, m);
+      });
+      trackedMedia.forEach(function (m) {
+        rememberUnique(allMedia, m);
+      });
+      allMedia.forEach(function (m) {
+        applyMuteToMedia(m, muted);
+      });
+    } catch (e) {}
+    if (muted) {
+      try {
+        if (window.speechSynthesis && window.speechSynthesis.speaking) {
+          window.speechSynthesis.cancel();
+        }
+      } catch (e) {}
+    }
+  }
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || d.type !== 'prg-anim-control') return;
+    if (d.action === 'pause') doPause();
+    else if (d.action === 'play') doResume();
+    else if (d.action === 'mute') setMutedState(true);
+    else if (d.action === 'unmute') setMutedState(false);
+  });
+})();
+<\/script>`;
 
   const guardJs = `<script data-prg-guard>
 (function(){
@@ -322,15 +959,19 @@ img, svg, canvas {
   const html = String(rawHtml || '').trim();
   if (!html) return '';
 
-  // If Claude returned a complete HTML document, inject safely before </head> and </body>
+  const headInject = `${guardCss}${guardHeadJs}`;
+
+  // Inject pause/timer wrappers as early as possible in <head> before animation scripts execute
   if (/<html[\s>]/i.test(html) || /<!doctype/i.test(html)) {
     let result = html;
-    if (/<\/head>/i.test(result)) {
-      result = result.replace(/<\/head>/i, `${guardCss}</head>`);
+    if (/<head[^>]*>/i.test(result)) {
+      result = result.replace(/<head([^>]*)>/i, `<head$1>${headInject}`);
+    } else if (/<\/head>/i.test(result)) {
+      result = result.replace(/<\/head>/i, `${headInject}</head>`);
     } else if (/<body[\s>]/i.test(result)) {
-      result = result.replace(/<body([^>]*)>/i, `${guardCss}<body$1>`);
+      result = result.replace(/<body([^>]*)>/i, `${headInject}<body$1>`);
     } else {
-      result = `${guardCss}\n${result}`;
+      result = `${headInject}\n${result}`;
     }
 
     if (/<\/body>/i.test(result)) {
@@ -347,7 +988,7 @@ img, svg, canvas {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-${guardCss}
+${headInject}
 <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#ffffff;overflow:auto;}</style>
 </head>
 <body>

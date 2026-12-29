@@ -12,6 +12,7 @@ import {
   History,
   Home,
   KeyRound,
+  Leaf,
   LogIn,
   LogOut,
   MessageSquare,
@@ -21,7 +22,9 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
+  Star,
   Sun,
   Timer,
   Trophy,
@@ -142,6 +145,8 @@ import { ReportMistakeModal } from './components/ReportMistakeModal';
 import { ContestView } from './components/ContestView';
 import { BlogModal } from './components/BlogModal';
 import { AnimationGalleryModal } from './components/AnimationGalleryModal';
+import { DigitalStoreView } from './components/DigitalStoreView';
+import { fetchStoreConfig, type StoreProduct } from './lib/storeApi';
 import { GameRoomModal } from './components/GameRoomModal';
 import { syncPostUrlParam } from './lib/blogApi';
 import { SubmitQuestionModal } from './components/SubmitQuestionModal';
@@ -264,12 +269,19 @@ import type {
 const EDIT_SHEET_URL_KEY = 'qa_sheet_edit_url';
 const ADMIN_SEEN_NOTIFS_KEY = 'prg_admin_seen_notifs';
 const THEME_KEY = 'prg_theme';
-export type ThemeMode = 'light' | 'paper' | 'dark';
+export type ThemeMode = 'light' | 'paper' | 'sage' | 'dark' | 'midnight';
 
 function readInitialTheme(): ThemeMode {
   try {
     const saved = localStorage.getItem(THEME_KEY);
-    if (saved === 'dark' || saved === 'paper') return saved;
+    if (
+      saved === 'dark' ||
+      saved === 'paper' ||
+      saved === 'sage' ||
+      saved === 'midnight'
+    ) {
+      return saved;
+    }
     return 'light';
   } catch {
     return 'light';
@@ -359,6 +371,10 @@ export default function App() {
       return null;
     }
   });
+  const [storeFocusProductId, setStoreFocusProductId] = useState<string | null>(null);
+  const [animBundleFilter, setAnimBundleFilter] = useState<StoreProduct | null>(null);
+  const [adminStoreFocusSeq, setAdminStoreFocusSeq] = useState(0);
+  const [storeVisible, setStoreVisible] = useState(false);
   const [tab, setTab] = useState<TabId>(() => {
     try {
       const url = new URL(window.location.href);
@@ -634,6 +650,8 @@ export default function App() {
 
   const [zoom, setZoom] = useState<number>(() => readInitialZoom());
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme());
+  const [scrollPct, setScrollPct] = useState(0);
+  const [isScrolled, setIsScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [pomodoroOpen, setPomodoroOpen] = useState(false);
   const [revisionBookletOpen, setRevisionBookletOpen] = useState(false);
@@ -734,10 +752,22 @@ export default function App() {
     }
   }, [zoom]);
 
-  // Sync Dark / Light reading mode
+  // Sync Light / Paper / Sage / Dark / Royal Midnight reading mode
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    const isDarkTheme = theme === 'dark' || theme === 'midnight';
+    document.documentElement.classList.toggle('dark', isDarkTheme);
     document.documentElement.dataset.theme = theme;
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      const colorMap: Record<ThemeMode, string> = {
+        light: '#064e3b',
+        paper: '#074b37',
+        sage: '#0b5240',
+        dark: '#121510',
+        midnight: '#0b1220',
+      };
+      themeColorMeta.setAttribute('content', colorMap[theme]);
+    }
     try {
       localStorage.setItem(THEME_KEY, theme);
     } catch {
@@ -745,17 +775,50 @@ export default function App() {
     }
   }, [theme]);
 
+  // Lightweight scroll-reactive reading progress bar & frosted glass elevation
+  useEffect(() => {
+    let rafId = 0;
+    const updateScroll = () => {
+      rafId = 0;
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      const max = Math.max(
+        1,
+        (document.documentElement.scrollHeight || 0) - window.innerHeight,
+      );
+      setIsScrolled(y > 24);
+      setScrollPct(y <= 8 ? 0 : Math.min(1, Math.max(0, y / max)));
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(updateScroll);
+    };
+    updateScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(onScroll);
+      resizeObserver.observe(document.documentElement);
+    }
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      resizeObserver?.disconnect();
+    };
+  }, []);
+
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
-      const next: ThemeMode =
-        prev === 'light' ? 'paper' : prev === 'paper' ? 'dark' : 'light';
-      const label =
-        next === 'paper'
-          ? 'পেপার রিডিং মোড (চোখের আরামদায়ক)'
-          : next === 'dark'
-            ? 'রাতের মোড (Dark)'
-            : 'দিনের মোড (Light)';
-      showToast(label);
+      const order: ThemeMode[] = ['light', 'paper', 'sage', 'dark', 'midnight'];
+      const next = order[(order.indexOf(prev) + 1) % order.length];
+      const labels: Record<ThemeMode, string> = {
+        light: 'দিনের মোড (Light)',
+        paper: 'পেপার রিডিং মোড',
+        sage: 'সেজ লাইব্রেরি থিম',
+        dark: 'রাতের মোড (Dark)',
+        midnight: 'রয়্যাল মিডনাইট থিম',
+      };
+      showToast(labels[next]);
       return next;
     });
   }, [showToast]);
@@ -1399,9 +1462,12 @@ export default function App() {
     }
   };
 
-  // Startup Firestore connectivity check + Firebase Auth listener
+  // Startup Firestore connectivity check + Store visibility + Firebase Auth listener
   useEffect(() => {
     void testConnection();
+    void fetchStoreConfig()
+      .then((cfg) => setStoreVisible(Boolean(cfg.storeVisible)))
+      .catch(() => {});
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAvatarFailed(false);
@@ -3759,9 +3825,21 @@ export default function App() {
     [matchChallengeQuestions, setup, showToast, startSession],
   );
 
+  const canSeeStore = storeVisible || isAdmin;
   const navItems: { id: TabId; label: string; bn: string; mobileBn?: string; icon: typeof BookOpen }[] = [
     { id: 'lib', label: 'Home', bn: 'প্রস্তুতি ও প্রশ্নব্যাংক', mobileBn: 'হোম', icon: Home },
     { id: 'blog', label: 'Blog', bn: 'ব্লগ ও টিপস', icon: Newspaper },
+    ...(canSeeStore
+      ? [
+          {
+            id: 'store' as TabId,
+            label: 'Store',
+            bn: 'ডিজিটাল স্টোর',
+            mobileBn: 'স্টোর',
+            icon: ShoppingBag,
+          },
+        ]
+      : []),
     { id: 'exam', label: 'Exam', bn: 'পরীক্ষা', icon: ClipboardCheck },
     { id: 'contest', label: 'Contest', bn: 'প্রতিযোগিতা', mobileBn: 'কনটেস্ট', icon: Award },
     { id: 'hist', label: 'History', bn: 'ইতিহাস', icon: History },
@@ -3780,12 +3858,13 @@ export default function App() {
       : []),
   ];
 
-  // Keep mobile bottom navigation clean & spacious with 5 core tabs (Blog sits in top header, History in Profile)
+  // Keep mobile bottom navigation clean & spacious with 5 core tabs (Blog & Store sit in Home/header, History in Profile)
   const mobileNavItems = navItems.filter(
-    (item) => item.id !== 'up' && item.id !== 'hist' && item.id !== 'blog',
+    (item) => item.id !== 'up' && item.id !== 'hist' && item.id !== 'blog' && item.id !== 'store',
   );
 
-  const activeTab: TabId = tab === 'up' && !isAdmin ? 'lib' : tab;
+  const activeTab: TabId =
+    (tab === 'up' && !isAdmin) || (tab === 'store' && !canSeeStore) ? 'lib' : tab;
 
   // Real-time leaderboard updates while on Rank tab
   useEffect(() => {
@@ -3851,6 +3930,14 @@ export default function App() {
         onToast={showToast}
       />
 
+      {/* Slim Gold-Emerald Reading Progress Rail */}
+      <div className="no-print reading-progress-rail" aria-hidden="true">
+        <div
+          className="reading-progress-fill"
+          style={{ transform: `scaleX(${scrollPct})` }}
+        />
+      </div>
+
       <div
         className={`mx-auto px-4 sm:px-6 lg:px-8 ${
           focusMode ? 'max-w-4xl lg:py-4' : 'max-w-[1360px] lg:py-8'
@@ -3865,9 +3952,13 @@ export default function App() {
         >
           {/* Sidebar (Desktop) / Compact Top Header (Mobile & Tablet) */}
           {!focusMode && (
-          <aside className="no-print lg:sticky lg:top-8 space-y-4 pt-2.5 lg:pt-0">
-            {/* Brand Card (single slim row on mobile, stacked sidebar on lg) */}
-            <header className="hero-surface relative z-30 rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-5 sm:py-3 lg:p-5 text-white">
+          <aside className="no-print sticky top-0 z-30 lg:top-8 space-y-4 pt-2 lg:pt-0">
+            {/* Brand Card (single slim frosted row on mobile, stacked sidebar on lg) */}
+            <header
+              className={`hero-surface relative z-30 rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-5 sm:py-3 lg:p-5 text-white transition-all duration-200 ${
+                isScrolled ? 'nav-glass-scrolled backdrop-blur-md' : ''
+              }`}
+            >
               <div className="flex flex-row items-center justify-between gap-2 lg:flex-col lg:items-stretch lg:gap-3.5 min-w-0 w-full">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                   <BrandMark className="h-[32px] w-[32px] sm:h-[38px] sm:w-[38px] lg:h-[40px] lg:w-[40px] shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.28)]" />
@@ -3881,16 +3972,16 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end lg:justify-between gap-0.5 sm:gap-1 lg:pt-2.5 lg:border-t lg:border-white/15 shrink-0">
+                <div className="flex items-center justify-end lg:justify-between gap-0 min-[380px]:gap-0.5 sm:gap-1 lg:pt-2.5 lg:border-t lg:border-white/15 shrink-0">
                   {/* Universal Smart Search (Ctrl+K) */}
                   <button
                     type="button"
                     onClick={() => setSearchOpen(true)}
                     aria-label="স্মার্ট সার্চ"
                     title="স্মার্ট সার্চ (Ctrl+K)"
-                    className="flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    className="flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
-                    <Search className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                    <Search className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* AI Tutor Chat */}
@@ -3899,13 +3990,13 @@ export default function App() {
                     onClick={() => openAiTutor()}
                     aria-label="প্রজ্ঞাচর্চা AI টিউটর"
                     title="প্রজ্ঞাচর্চা AI টিউটর"
-                    className={`flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                    className={`flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                       aiTutorOpen
                         ? 'bg-white/18 text-[#f0d07a]'
                         : 'text-[#f0d07a] hover:bg-white/12 hover:text-white'
                     }`}
                   >
-                    <Sparkles className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                    <Sparkles className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* Pomodoro Focus Timer Toggle */}
@@ -3914,13 +4005,13 @@ export default function App() {
                     onClick={() => setPomodoroOpen((v) => !v)}
                     aria-label="পমোডোরো টাইমার"
                     title="পমোডোরো টাইমার"
-                    className={`flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                    className={`flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                       pomodoroOpen
                         ? 'bg-white/18 text-[#f0d07a]'
                         : 'text-white/88 hover:bg-white/12 hover:text-white'
                     }`}
                   >
-                    <Timer className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                    <Timer className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* Focus Reading Mode Toggle (desktop/tablet; also available in Library & Pomodoro on mobile) */}
@@ -3934,52 +4025,54 @@ export default function App() {
                     <BookOpen className="h-[17px] w-[17px]" strokeWidth={2} />
                   </button>
 
-                  {/* 3-Step Reading Theme Toggle (Light -> Paper -> Dark) */}
+                  {/* 5-Step Reading Theme Toggle (Light -> Paper -> Sage -> Dark -> Royal Midnight) */}
                   <button
                     type="button"
                     onClick={toggleTheme}
-                    aria-label={
-                      theme === 'light'
-                        ? 'পেপার মোড চালু করুন'
-                        : theme === 'paper'
-                          ? 'রাতের মোড চালু করুন'
-                          : 'দিনের মোড চালু করুন'
-                    }
+                    aria-label="থিম পরিবর্তন করুন"
                     title={
                       theme === 'light'
-                        ? 'থিম: দিন (পরিবর্তন করে পেপার করুন)'
+                        ? 'থিম: দিন (ক্লিকে পেপার)'
                         : theme === 'paper'
-                          ? 'থিম: পেপার (পরিবর্তন করে রাত করুন)'
-                          : 'থিম: রাত (পরিবর্তন করে দিন করুন)'
+                          ? 'থিম: পেপার (ক্লিকে সেজ লাইব্রেরি)'
+                          : theme === 'sage'
+                            ? 'থিম: সেজ লাইব্রেরি (ক্লিকে রাত)'
+                            : theme === 'dark'
+                              ? 'থিম: রাত (ক্লিকে রয়্যাল মিডনাইট)'
+                              : 'থিম: রয়্যাল মিডনাইট (ক্লিকে দিন)'
                     }
-                    className="flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    className="flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
-                    {theme === 'dark' ? (
-                      <Sun className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#f0d07a]" strokeWidth={2} />
+                    {theme === 'midnight' ? (
+                      <Star className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#f2c862]" strokeWidth={2} />
+                    ) : theme === 'dark' ? (
+                      <Sun className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#f0d07a]" strokeWidth={2} />
+                    ) : theme === 'sage' ? (
+                      <Leaf className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#b4e8c9]" strokeWidth={2} />
                     ) : theme === 'paper' ? (
-                      <ScrollText className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#f5d27b]" strokeWidth={2} />
+                      <ScrollText className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#f5d27b]" strokeWidth={2} />
                     ) : (
-                      <Moon className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                      <Moon className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                     )}
                   </button>
 
-                  {/* Admin Quick Icon & Notification (owner admin only — Shield shown >=380px; always in Profile on mobile) */}
+                  {/* Admin Quick Icon & Notification (owner admin only — always visible on mobile header & Profile) */}
                   {isAdmin && (
                     <>
                       <button
                         type="button"
                         onClick={() => goTab('up')}
-                        aria-label="অ্যাডমিন"
-                        title="অ্যাডমিন"
-                        className={`hidden min-[380px]:flex md:hidden relative h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                        aria-label="অ্যাডমিন প্যানেল"
+                        title="অ্যাডমিন প্যানেল"
+                        className={`flex md:hidden relative h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                           activeTab === 'up'
-                            ? 'bg-white/16 text-[#f0d07a]'
-                            : 'text-white/85 hover:bg-white/12 hover:text-white'
+                            ? 'bg-white/18 text-[#f0d07a]'
+                            : 'text-[#f0d07a] hover:bg-white/12 hover:text-white'
                         }`}
                       >
-                        <Shield className="h-[17px] w-[17px]" strokeWidth={2} />
+                        <Shield className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px]" strokeWidth={2} />
                         {unreadFeedbackCount > 0 && (
-                          <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#f0d07a]" />
+                          <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[#f0d07a]" />
                         )}
                       </button>
                       <button
@@ -3987,9 +4080,9 @@ export default function App() {
                         onClick={() => setAdminNotifOpen(true)}
                         aria-label="অ্যাডমিন নোটিফিকেশন"
                         title="ইউজার টিকেট ও নোটিফিকেশন"
-                        className="relative flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                        className="relative flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                       >
-                        <Bell className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                        <Bell className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                         {unseenAdminNotifCount > 0 && (
                           <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-brass px-0.5 text-[9px] font-bold leading-none text-[#11221c] tabular-nums">
                             {unseenAdminNotifCount > 99 ? '99+' : unseenAdminNotifCount}
@@ -4024,9 +4117,11 @@ export default function App() {
               </div>
             </header>
 
-            {/* Tablet Horizontal & Desktop Vertical Navigation */}
+            {/* Tablet Horizontal & Desktop Vertical Frosted Glass Navigation */}
             <nav
-              className="surface-card hidden md:flex lg:flex-col gap-1.5 rounded-3xl p-2.5 md:overflow-x-auto lg:overflow-visible no-scrollbar"
+              className={`nav-glass-surface border hidden md:flex lg:flex-col gap-1.5 rounded-3xl p-2.5 md:overflow-x-auto lg:overflow-visible no-scrollbar ${
+                isScrolled ? 'nav-glass-scrolled' : ''
+              }`}
               aria-label="Primary navigation"
             >
               {navItems.map((item) => {
@@ -4039,7 +4134,7 @@ export default function App() {
                     onClick={() => goTab(item.id)}
                     className={`group flex flex-1 lg:flex-none items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-all duration-150 whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'hero-surface text-white shadow-[0_4px_12px_-3px_rgba(6,78,59,0.4)]'
+                        ? 'hero-surface nav-active-glow text-white'
                         : 'text-ink-muted hover:bg-emerald-tint/45 hover:text-ink dark:hover:bg-emerald-brand/12'
                     }`}
                   >
@@ -4350,6 +4445,7 @@ export default function App() {
                 onOpenAnimations={() => goTab('anim')}
                 onOpenGames={() => goTab('games')}
                 onOpenBlog={() => goTab('blog')}
+                onOpenStore={canSeeStore ? () => goTab('store') : undefined}
                 highlightQuestionRequest={highlightQuestionRequest}
                 bookmarkedIds={bookmarkedIds}
                 onToggleBookmark={handleToggleBookmark}
@@ -4443,6 +4539,43 @@ export default function App() {
                 onClose={closeTabOverlay}
                 onToast={showToast}
                 isAdmin={isAdmin}
+                currentUserId={user?.uid}
+                onOpenStore={
+                  canSeeStore
+                    ? (productId) => {
+                        if (productId) setStoreFocusProductId(productId);
+                        goTab('store');
+                      }
+                    : undefined
+                }
+                initialBundleFilter={animBundleFilter}
+                onClearInitialBundleFilter={() => setAnimBundleFilter(null)}
+                storeEnabledForUsers={storeVisible}
+              />
+            )}
+
+            {activeTab === 'store' && canSeeStore && (
+              <DigitalStoreView
+                onClose={closeTabOverlay}
+                onToast={showToast}
+                currentUserId={user?.uid}
+                currentUserName={user?.displayName || userUsername || undefined}
+                isAdmin={isAdmin}
+                onRequireLogin={() => openLoginModal('login')}
+                onOpenAnimationBundle={(bundle) => {
+                  setAnimBundleFilter(bundle);
+                  goTab('anim');
+                }}
+                onOpenAdminStore={
+                  isAdmin
+                    ? () => {
+                        setAdminStoreFocusSeq((s) => s + 1);
+                        goTab('up');
+                      }
+                    : undefined
+                }
+                focusProductId={storeFocusProductId}
+                onClearFocusProduct={() => setStoreFocusProductId(null)}
               />
             )}
 
@@ -4677,6 +4810,8 @@ export default function App() {
                 }}
                 rewardsState={userRewards}
                 onUpdateRewardsState={handleUpdateRewardsState}
+                isAdmin={isAdmin}
+                onGoAdmin={() => goTab('up')}
                 onToast={showToast}
               />
             )}
@@ -4796,6 +4931,9 @@ export default function App() {
                 onUpdateMistakeReportStatus={handleUpdateMistakeReportStatus}
                 onOpenContestTab={() => setTab('contest')}
                 onConfirm={setConfirmState}
+                focusStoreSeq={adminStoreFocusSeq}
+                onStoreVisibilityChange={setStoreVisible}
+                onOpenStorePreview={() => goTab('store')}
                 onToast={showToast}
                 onApprovedSubmissionsChanged={() => void loadApprovedSubmitted()}
                 onApplyAiQuestionUpdate={handleSaveEdit}
@@ -4844,7 +4982,9 @@ export default function App() {
       {/* Mobile Fixed Bottom Navigation */}
       {!focusMode && (
       <nav
-        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-30 rounded-t-3xl border-t border-brass-line/70 bg-surface/97 backdrop-blur-md shadow-[0_-8px_28px_rgba(96,62,18,0.1)] dark:border-brass/25"
+        className={`nav-glass-surface no-print md:hidden fixed bottom-0 left-0 right-0 z-30 rounded-t-3xl border-t ${
+          isScrolled ? 'nav-glass-scrolled' : ''
+        }`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         aria-label="Mobile navigation"
       >
@@ -4859,14 +4999,14 @@ export default function App() {
                 onClick={() => goTab(item.id)}
                 className={`relative flex flex-1 min-w-0 min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 px-1 text-[11px] font-bold transition-all duration-150 active:scale-95 cursor-pointer ${
                   active
-                    ? 'bg-emerald-tint/55 text-emerald-deep dark:bg-emerald-brand/15 dark:text-[#7de0b7]'
+                    ? 'bg-emerald-tint/65 text-emerald-deep shadow-[inset_0_1px_0_rgba(240,208,122,0.4)] dark:bg-emerald-brand/18 dark:text-[#7de0b7]'
                     : 'text-ink-soft hover:text-ink-muted'
                 }`}
               >
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="animate-nav-indicator absolute top-0 h-[3px] w-8 rounded-b-full bg-emerald-brand dark:bg-[#5cd8a7]"
+                    className="animate-nav-indicator absolute top-0 h-[3px] w-9 rounded-b-full bg-gradient-to-r from-emerald-brand via-brass to-emerald-brand shadow-[0_2px_8px_rgba(184,124,24,0.45)]"
                   />
                 )}
                 <Icon

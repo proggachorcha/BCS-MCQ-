@@ -1,18 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { toBanglaDigits } from '../../lib/bangladesh';
 import { shuffleArray } from '../../lib/parser';
+import {
+  buildTimelineRounds,
+  type BankTimelineEvent,
+  type BankTimelineRound,
+} from '../../lib/questionBankGames';
+import type { Question } from '../../types';
 
-interface TimelineEvent {
-  id: string;
-  year: number;
-  label: string;
-}
+type TimelineEvent = BankTimelineEvent;
 
-const TIMELINE_ROUNDS: { id: string; title: string; events: TimelineEvent[] }[] = [
+const TIMELINE_ROUNDS: BankTimelineRound[] = [
   {
     id: 'bd-lib',
     title: 'বাংলাদেশের স্বাধীনতা ও রাজনৈতিক ইতিহাস',
+    fromBank: false,
     events: [
       { id: 'e1', year: 1952, label: 'ভাষা আন্দোলন ও ২১শে ফেব্রুয়ারি' },
       { id: 'e2', year: 1954, label: 'যুক্তফ্রন্টের ঐতিহাসিক নির্বাচন' },
@@ -24,6 +27,7 @@ const TIMELINE_ROUNDS: { id: string; title: string; events: TimelineEvent[] }[] 
   {
     id: 'british-in',
     title: 'ব্রিটিশ শাসনামল ও উপমহাদেশ',
+    fromBank: false,
     events: [
       { id: 'b1', year: 1757, label: 'পলাশীর যুদ্ধ' },
       { id: 'b2', year: 1857, label: 'সিপাহী বিদ্রোহ' },
@@ -35,6 +39,7 @@ const TIMELINE_ROUNDS: { id: string; title: string; events: TimelineEvent[] }[] 
   {
     id: 'bd-modern',
     title: 'স্বাধীন বাংলাদেশের গুরুত্বপূর্ণ মাইলফলক',
+    fromBank: false,
     events: [
       { id: 'm1', year: 1972, label: 'বাংলাদেশের সংবিধান কার্যকর' },
       { id: 'm2', year: 1974, label: 'জাতিসংঘের সদস্যপদ লাভ' },
@@ -46,6 +51,7 @@ const TIMELINE_ROUNDS: { id: string; title: string; events: TimelineEvent[] }[] 
   {
     id: 'world-hist',
     title: 'বিশ্ব ইতিহাসের মোড় ঘোরানো ঘটনা',
+    fromBank: false,
     events: [
       { id: 'w1', year: 1789, label: 'ফরাসি বিপ্লব' },
       { id: 'w2', year: 1914, label: 'প্রথম বিশ্বযুদ্ধ শুরু' },
@@ -66,16 +72,30 @@ function readBest(): number {
   }
 }
 
-export const TimelineSortGame: React.FC = () => {
+export interface TimelineSortGameProps {
+  questions?: Question[];
+}
+
+export const TimelineSortGame: React.FC<TimelineSortGameProps> = ({ questions = [] }) => {
   const [roundIdx, setRoundIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(() => readBest());
-  const round = TIMELINE_ROUNDS[roundIdx % TIMELINE_ROUNDS.length];
+  const built = useMemo(
+    () => buildTimelineRounds(questions, TIMELINE_ROUNDS),
+    [questions],
+  );
+  const rounds = built.rounds;
+  const round = rounds[roundIdx % rounds.length];
 
   const [order, setOrder] = useState<TimelineEvent[]>(() =>
-    shuffleArray(TIMELINE_ROUNDS[0].events),
+    shuffleArray(round.events),
   );
   const [checked, setChecked] = useState(false);
+
+  useEffect(() => {
+    setOrder(shuffleArray(round.events));
+    setChecked(false);
+  }, [round.id, round.events]);
 
   const sortedYears = useMemo(
     () => [...round.events].sort((a, b) => a.year - b.year),
@@ -114,7 +134,7 @@ export const TimelineSortGame: React.FC = () => {
   };
 
   const nextRound = (newIdx = roundIdx + 1) => {
-    const nextR = TIMELINE_ROUNDS[newIdx % TIMELINE_ROUNDS.length];
+    const nextR = rounds[newIdx % rounds.length];
     setRoundIdx(newIdx);
     setOrder(shuffleArray(nextR.events));
     setChecked(false);
@@ -128,7 +148,12 @@ export const TimelineSortGame: React.FC = () => {
             টাইমলাইন সাজানো: {round.title}
           </h3>
           <p className="text-xs text-ink-muted">
-            পুরোনো থেকে নতুন (সাল অনুযায়ী) সঠিক ক্রমে সাজাতে তীর বাটন ব্যবহার করুন
+            পুরোনো থেকে নতুন (সাল অনুযায়ী) সঠিক ক্রমে সাজাতে তীর বাটন ব্যবহার করুন ·{' '}
+            <span className="font-semibold text-ink-soft">
+              {round.fromBank
+                ? `প্রশ্নব্যাংক (${toBanglaDigits(built.bankEventsCount)}টি সালভিত্তিক প্রশ্ন)`
+                : 'নমুনা রাউন্ড'}
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-3 text-xs font-bold tabular-nums">

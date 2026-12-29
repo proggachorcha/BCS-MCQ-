@@ -43,13 +43,16 @@ import {
   Grid2x2,
   Home,
   LayoutGrid,
+  Leaf,
   List,
   Moon,
   Newspaper,
   ScrollText,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   SpellCheck,
+  Star,
   Sun,
 } from 'lucide-react';
 import heroBooksCapImg from '../assets/images/hero_books_cap.png';
@@ -122,6 +125,7 @@ interface LibraryViewProps {
   onOpenAnimations: () => void;
   onOpenGames: () => void;
   onOpenBlog: () => void;
+  onOpenStore?: () => void;
   highlightQuestionRequest?: { questionId: string; nonce: number } | null;
   bookmarkedIds: string[];
   onToggleBookmark: (id: string) => void;
@@ -150,8 +154,8 @@ interface LibraryViewProps {
   syllabusCoverage?: { completed: number; total: number; pct: number };
   onOpenArena?: (mode: ArenaMode) => void;
   onOpenOmr?: () => void;
-  themeMode?: 'light' | 'paper' | 'dark';
-  onSelectThemeMode?: (mode: 'light' | 'paper' | 'dark') => void;
+  themeMode?: 'light' | 'paper' | 'sage' | 'dark' | 'midnight';
+  onSelectThemeMode?: (mode: 'light' | 'paper' | 'sage' | 'dark' | 'midnight') => void;
 }
 
 const PAGE_STEP = 60;
@@ -192,6 +196,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenAnimations,
   onOpenGames,
   onOpenBlog,
+  onOpenStore,
   highlightQuestionRequest,
   bookmarkedIds,
   onToggleBookmark,
@@ -957,6 +962,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
               </button>
 
+              {onOpenStore && (
+                <button
+                  type="button"
+                  onClick={onOpenStore}
+                  className="flex min-h-[48px] items-center gap-2 rounded-xl border border-brass-line/80 bg-brass-tint/35 px-2.5 py-2 text-left text-ink transition-all hover:border-brass hover:bg-brass-tint/65 active:scale-[0.98] cursor-pointer"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-deep border border-brass/35 text-[#f0d07a]">
+                    <ShoppingBag className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-bold leading-tight">ডিজিটাল স্টোর</p>
+                    <p className="truncate text-[10.5px] text-ink-soft">প্যাক ও PDF</p>
+                  </div>
+                </button>
+              )}
+
               {onOpenSyllabus && (
                 <button
                   type="button"
@@ -1432,7 +1453,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           [
                             { id: 'light', label: 'দিন', Icon: Sun },
                             { id: 'paper', label: 'পেপার', Icon: ScrollText },
+                            { id: 'sage', label: 'সেজ', Icon: Leaf },
                             { id: 'dark', label: 'রাত', Icon: Moon },
+                            { id: 'midnight', label: 'মিডনাইট', Icon: Star },
                           ] as const
                         ).map(({ id, label, Icon }) => {
                           const active = themeMode === id;
@@ -1442,7 +1465,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               type="button"
                               onClick={() => onSelectThemeMode(id)}
                               aria-pressed={active}
-                              className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg text-[11.5px] font-bold transition-all cursor-pointer ${
+                              className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                                id === 'midnight' ? 'col-span-2' : ''
+                              } ${
                                 active
                                   ? 'bg-emerald-deep text-white shadow-xs'
                                   : 'text-ink-muted hover:bg-surface hover:text-ink'

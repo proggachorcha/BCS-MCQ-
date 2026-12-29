@@ -1,4 +1,4 @@
-export type TabId = 'lib' | 'exam' | 'contest' | 'blog' | 'anim' | 'games' | 'hist' | 'rank' | 'profile' | 'up';
+export type TabId = 'lib' | 'exam' | 'contest' | 'blog' | 'anim' | 'games' | 'store' | 'hist' | 'rank' | 'profile' | 'up';
 
 export interface LeaderboardEntry {
   uid: string;

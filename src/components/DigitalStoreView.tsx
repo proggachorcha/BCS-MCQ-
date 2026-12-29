@@ -1,0 +1,1171 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  Film,
+  Loader2,
+  Lock,
+  PackageCheck,
+  RefreshCw,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Tag,
+  Unlock,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { toBanglaDigits } from '../lib/bangladesh';
+import { useBackHandler } from '../lib/backNavigation';
+import {
+  ACCOUNT_TYPE_LABELS,
+  DEFAULT_STORE_CONFIG,
+  PAYMENT_METHOD_META,
+  fetchMyStoreOrders,
+  fetchStoreConfig,
+  fetchStoreDelivery,
+  fetchStoreProducts,
+  fetchUserPurchases,
+  getDiscountPercent,
+  isValidHttpsUrl,
+  sanitizePhone,
+  sanitizeTrxId,
+  submitStoreOrder,
+  type PaymentMethod,
+  type StoreConfig,
+  type StoreDelivery,
+  type StoreOrder,
+  type StoreProduct,
+  type UserPurchase,
+} from '../lib/storeApi';
+
+interface DigitalStoreViewProps {
+  onClose?: () => void;
+  onToast: (msg: string) => void;
+  currentUserId?: string;
+  currentUserName?: string;
+  isAdmin?: boolean;
+  onRequireLogin: () => void;
+  onOpenAnimationBundle: (bundle: StoreProduct) => void;
+  onOpenAdminStore?: () => void;
+  initialFilter?: StoreTab;
+  focusProductId?: string | null;
+  onClearFocusProduct?: () => void;
+}
+
+export type StoreTab = 'all' | 'animation_bundle' | 'pdf' | 'owned' | 'orders';
+
+const COVER_TONES = [
+  {
+    bg: 'bg-gradient-to-br from-[#0e4b35] via-[#135d42] to-[#0a3626]',
+    accent: 'text-[#f0d07a]',
+    line: 'bg-[#f0d07a]/55',
+    badge: 'bg-[#f0d07a]/18 text-[#f7e2a3] border-[#f0d07a]/35',
+  },
+  {
+    bg: 'bg-gradient-to-br from-[#1b314a] via-[#223e5e] to-[#122236]',
+    accent: 'text-[#f0d07a]',
+    line: 'bg-[#93c5fd]/50',
+    badge: 'bg-white/12 text-[#e0f2fe] border-white/25',
+  },
+  {
+    bg: 'bg-gradient-to-br from-[#4d2534] via-[#622f42] to-[#361824]',
+    accent: 'text-[#f6d98c]',
+    line: 'bg-[#f9a8d4]/45',
+    badge: 'bg-white/12 text-[#fce7f3] border-white/25',
+  },
+  {
+    bg: 'bg-gradient-to-br from-[#523910] via-[#6b4b15] to-[#3a280a]',
+    accent: 'text-[#fde68a]',
+    line: 'bg-[#fde68a]/55',
+    badge: 'bg-white/12 text-[#fef3c7] border-white/25',
+  },
+];
+
+function getCoverTone(seed: string) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return COVER_TONES[Math.abs(hash) % COVER_TONES.length];
+}
+
+function formatBdt(amount: number): string {
+  if (amount <= 0) return 'ফ্রি';
+  return `৳${toBanglaDigits(amount)}`;
+}
+
+function formatDateBn(date?: Date | null): string {
+  if (!date) return '';
+  try {
+    return date.toLocaleDateString('bn-BD', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+export const ProductPosterCover: React.FC<{
+  product: StoreProduct;
+  compact?: boolean;
+}> = ({ product, compact = false }) => {
+  const [imgErr, setImgErr] = useState(false);
+  const tone = getCoverTone(product.topic || product.title);
+  const hasImg = Boolean(product.coverUrl) && !imgErr;
+
+  if (hasImg) {
+    return (
+      <div
+        className={`relative w-full overflow-hidden bg-canvas ${
+          compact ? 'aspect-[16/9]' : 'aspect-[16/10]'
+        }`}
+      >
+        <img
+          src={product.coverUrl}
+          alt={product.title}
+          onError={() => setImgErr(true)}
+          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+          loading="lazy"
+        />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent" />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`relative flex w-full flex-col justify-between overflow-hidden p-4 sm:p-5 text-white ${tone.bg} ${
+        compact ? 'aspect-[16/9]' : 'aspect-[16/10]'
+      }`}
+    >
+      {/* Subtle geometric ornament */}
+      <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full border border-white/10" />
+      <div className="pointer-events-none absolute -right-4 -top-4 h-20 w-20 rounded-full border border-[#f0d07a]/20" />
+      <div className="pointer-events-none absolute bottom-0 right-0 left-0 h-1/2 bg-gradient-to-t from-black/25 to-transparent" />
+
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <span
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold tracking-wide ${tone.badge}`}
+        >
+          {product.type === 'animation_bundle' ? (
+            <>
+              <Film className="h-3 w-3" />
+              অ্যানিমেশন প্যাক
+            </>
+          ) : (
+            <>
+              <FileText className="h-3 w-3" />
+              PDF বান্ডেল
+            </>
+          )}
+        </span>
+      </div>
+
+      <div className="relative z-10 mt-auto">
+        <p className={`text-[11px] font-semibold opacity-90 ${tone.accent}`}>
+          {product.topic}
+        </p>
+        <h4
+          className={`mt-1 font-extrabold leading-snug line-clamp-2 ${
+            compact ? 'text-[14px]' : 'text-[16px] sm:text-[17px]'
+          }`}
+        >
+          {product.title}
+        </h4>
+        <div className={`mt-2.5 h-[2px] w-10 rounded-full ${tone.line}`} />
+      </div>
+    </div>
+  );
+};
+
+export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
+  onClose,
+  onToast,
+  currentUserId,
+  currentUserName,
+  isAdmin = false,
+  onRequireLogin,
+  onOpenAnimationBundle,
+  onOpenAdminStore,
+  initialFilter = 'all',
+  focusProductId,
+  onClearFocusProduct,
+}) => {
+  const [tab, setTab] = useState<StoreTab>(initialFilter);
+  const [config, setConfig] = useState<StoreConfig>({ ...DEFAULT_STORE_CONFIG });
+  const [products, setProducts] = useState<StoreProduct[]>([]);
+  const [purchases, setPurchases] = useState<UserPurchase[]>([]);
+  const [orders, setOrders] = useState<StoreOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [checkoutProduct, setCheckoutProduct] = useState<StoreProduct | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bkash');
+  const [senderNumber, setSenderNumber] = useState('');
+  const [trxId, setTrxId] = useState('');
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [deliveryModal, setDeliveryModal] = useState<{
+    product: StoreProduct;
+    delivery: StoreDelivery | null;
+    loading: boolean;
+    error: string;
+  } | null>(null);
+
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (silent) setRefreshing(true);
+      else setLoading(true);
+      try {
+        const [cfg, list] = await Promise.all([
+          fetchStoreConfig().catch(() => ({ ...DEFAULT_STORE_CONFIG })),
+          fetchStoreProducts(false).catch(() => []),
+        ]);
+        setConfig(cfg);
+        setProducts(list);
+
+        if (currentUserId) {
+          const [owned, myOrders] = await Promise.all([
+            fetchUserPurchases(currentUserId).catch(() => []),
+            fetchMyStoreOrders(currentUserId).catch(() => []),
+          ]);
+          setPurchases(owned);
+          setOrders(myOrders);
+        } else {
+          setPurchases([]);
+          setOrders([]);
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [currentUserId],
+  );
+
+  useEffect(() => {
+    void loadData(false);
+  }, [loadData]);
+
+  useEffect(() => {
+    setTab(initialFilter);
+  }, [initialFilter]);
+
+  const ownedIdSet = useMemo(() => {
+    const s = new Set<string>();
+    purchases.forEach((p) => s.add(p.productId));
+    return s;
+  }, [purchases]);
+
+  const pendingOrderByProduct = useMemo(() => {
+    const map = new Map<string, StoreOrder>();
+    orders.forEach((o) => {
+      if (o.status === 'pending' && !map.has(o.productId)) {
+        map.set(o.productId, o);
+      }
+    });
+    return map;
+  }, [orders]);
+
+  const pendingOrderCount = useMemo(
+    () => orders.filter((o) => o.status === 'pending').length,
+    [orders],
+  );
+
+  const availableMethods = useMemo(() => {
+    const list: { method: PaymentMethod; number: string; type: StoreConfig['bkashType'] }[] = [];
+    if (config.bkashNumber.trim()) {
+      list.push({ method: 'bkash', number: config.bkashNumber.trim(), type: config.bkashType });
+    }
+    if (config.nagadNumber.trim()) {
+      list.push({ method: 'nagad', number: config.nagadNumber.trim(), type: config.nagadType });
+    }
+    if (config.rocketNumber.trim()) {
+      list.push({ method: 'rocket', number: config.rocketNumber.trim(), type: config.rocketType });
+    }
+    return list;
+  }, [config]);
+
+  useEffect(() => {
+    if (availableMethods.length && !availableMethods.some((m) => m.method === paymentMethod)) {
+      setPaymentMethod(availableMethods[0].method);
+    }
+  }, [availableMethods, paymentMethod]);
+
+  const isUnlocked = useCallback(
+    (product: StoreProduct) =>
+      isAdmin || product.priceBdt <= 0 || ownedIdSet.has(product.id),
+    [isAdmin, ownedIdSet],
+  );
+
+  const handleOpenCheckout = useCallback(
+    (product: StoreProduct) => {
+      if (!currentUserId) {
+        onToast('কিনতে বা অর্ডার করতে আগে লগইন করুন');
+        onRequireLogin();
+        return;
+      }
+      setCheckoutError('');
+      setSenderNumber('');
+      setTrxId('');
+      setCheckoutProduct(product);
+    },
+    [currentUserId, onRequireLogin, onToast],
+  );
+
+  useEffect(() => {
+    if (!focusProductId || loading || !products.length) return;
+    const match = products.find((p) => p.id === focusProductId);
+    if (match) {
+      if (!isUnlocked(match) && !pendingOrderByProduct.has(match.id)) {
+        handleOpenCheckout(match);
+      } else {
+        setTab(match.type);
+      }
+      onClearFocusProduct?.();
+    }
+  }, [
+    focusProductId,
+    handleOpenCheckout,
+    isUnlocked,
+    loading,
+    onClearFocusProduct,
+    pendingOrderByProduct,
+    products,
+  ]);
+
+  useBackHandler(Boolean(checkoutProduct), () => setCheckoutProduct(null), 'store-checkout');
+  useBackHandler(Boolean(deliveryModal), () => setDeliveryModal(null), 'store-delivery');
+
+  const handleCopy = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      onToast('নম্বর কপি হয়েছে');
+      window.setTimeout(() => setCopiedKey(null), 1600);
+    } catch {
+      onToast('কপি করা যায়নি, অনুগ্রহ করে হাতে লিখে নিন');
+    }
+  };
+
+  const handleSubmitOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkoutProduct) return;
+    setCheckoutError('');
+    const cleanPhone = sanitizePhone(senderNumber);
+    const cleanTrx = sanitizeTrxId(trxId);
+    if (cleanPhone.replace(/\D/g, '').length < 6) {
+      setCheckoutError('আপনি যে নম্বর থেকে টাকা পাঠিয়েছেন সেটি সঠিকভাবে লিখুন।');
+      return;
+    }
+    if (cleanTrx.length < 4) {
+      setCheckoutError('সঠিক Transaction ID (TrxID) লিখুন।');
+      return;
+    }
+    if (!availableMethods.length) {
+      setCheckoutError('পেমেন্ট নম্বর এখনো সেট করা হয়নি। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।');
+      return;
+    }
+
+    setSubmittingOrder(true);
+    try {
+      await submitStoreOrder({
+        product: checkoutProduct,
+        paymentMethod,
+        senderNumber: cleanPhone,
+        trxId: cleanTrx,
+        buyerName: currentUserName,
+      });
+      onToast('অর্ডার জমা হয়েছে! যাচাই শেষে আনলক করে দেওয়া হবে।');
+      setCheckoutProduct(null);
+      setTab('orders');
+      await loadData(true);
+    } catch (err) {
+      console.error(err);
+      setCheckoutError('অর্ডার জমা দেওয়া যায়নি। ইন্টারনেট ও তথ্য যাচাই করে আবার চেষ্টা করুন।');
+    } finally {
+      setSubmittingOrder(false);
+    }
+  };
+
+  const handleOpenPdfDelivery = async (product: StoreProduct) => {
+    if (!currentUserId) {
+      onToast('ডাউনলোড করতে আগে লগইন করুন');
+      onRequireLogin();
+      return;
+    }
+    setDeliveryModal({ product, delivery: null, loading: true, error: '' });
+    try {
+      const delivery = await fetchStoreDelivery(product.id);
+      if (!delivery || (!delivery.downloadUrl && !delivery.accessNote)) {
+        setDeliveryModal({
+          product,
+          delivery: null,
+          loading: false,
+          error: 'এই PDF-এর ডাউনলোড লিংক এখনো যুক্ত করা হয়নি। শীঘ্রই আপডেট করা হবে।',
+        });
+        return;
+      }
+      setDeliveryModal({ product, delivery, loading: false, error: '' });
+    } catch {
+      setDeliveryModal({
+        product,
+        delivery: null,
+        loading: false,
+        error: 'অ্যাক্সেস যাচাই করা যায়নি। পেমেন্ট অনুমোদিত কিনা দেখুন অথবা রিলোড দিন।',
+      });
+    }
+  };
+
+  const filteredProducts = useMemo(() => {
+    if (tab === 'animation_bundle') {
+      return products.filter((p) => p.type === 'animation_bundle');
+    }
+    if (tab === 'pdf') {
+      return products.filter((p) => p.type === 'pdf');
+    }
+    if (tab === 'owned') {
+      return products.filter((p) => isUnlocked(p));
+    }
+    return products;
+  }, [isUnlocked, products, tab]);
+
+  const animCount = useMemo(
+    () => products.filter((p) => p.type === 'animation_bundle').length,
+    [products],
+  );
+  const pdfCount = useMemo(
+    () => products.filter((p) => p.type === 'pdf').length,
+    [products],
+  );
+  const ownedCount = useMemo(
+    () => products.filter((p) => ownedIdSet.has(p.id)).length,
+    [ownedIdSet, products],
+  );
+
+  const selectedMethodObj = availableMethods.find((m) => m.method === paymentMethod);
+
+  return (
+    <div className="space-y-5 pb-10">
+      {/* Editorial Hero Header */}
+      <section className="hero-surface relative overflow-hidden rounded-3xl p-5 sm:p-7 text-white shadow-soft">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full border border-[#f0d07a]/20" />
+        <div className="pointer-events-none absolute right-10 bottom-0 h-24 w-24 rounded-full bg-[#f0d07a]/10 blur-2xl" />
+
+        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="max-w-xl">
+            <div className="flex items-center gap-2">
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/20 transition-colors cursor-pointer"
+                  aria-label="ফিরে যান"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              )}
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#f0d07a]/35 bg-[#f0d07a]/15 px-2.5 py-1 text-[11px] font-bold text-[#f7e2a3]">
+                <ShoppingBag className="h-3.5 w-3.5" />
+                প্রজ্ঞাচর্চা ডিজিটাল স্টোর
+              </span>
+            </div>
+            <h2 className="mt-3 text-xl sm:text-2xl font-extrabold leading-snug tracking-tight">
+              প্রিমিয়াম অ্যানিমেশন প্যাক ও সাজেশন PDF বান্ডেল
+            </h2>
+            <p className="mt-1.5 text-[13px] sm:text-[13.5px] leading-relaxed text-white/80">
+              একবার পেমেন্টে আজীবন অ্যাক্সেস। টপিকভিত্তিক অ্যানিমেশন সিরিজ, শর্টকাট ফর্মুলা ও আপডেটেড ডাইজেস্ট PDF আনলক করুন bKash, Nagad বা Rocket-এ।
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadData(true)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/18 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              রিফ্রেশ
+            </button>
+            {isAdmin && onOpenAdminStore && (
+              <button
+                type="button"
+                onClick={onOpenAdminStore}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#f0d07a]/50 bg-[#f0d07a] px-3.5 py-2 text-xs font-extrabold text-[#11221c] hover:brightness-95 transition-all cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                স্টোর ম্যানেজ
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Summary Strip */}
+        <div className="relative z-10 mt-5 grid grid-cols-3 gap-2.5 sm:max-w-md border-t border-white/15 pt-4 text-center">
+          <div>
+            <div className="text-lg font-extrabold text-[#f0d07a] tabular-nums leading-none">
+              {toBanglaDigits(animCount)}
+            </div>
+            <div className="mt-1 text-[11px] text-white/75">অ্যানিমেশন প্যাক</div>
+          </div>
+          <div className="border-x border-white/15">
+            <div className="text-lg font-extrabold text-[#f0d07a] tabular-nums leading-none">
+              {toBanglaDigits(pdfCount)}
+            </div>
+            <div className="mt-1 text-[11px] text-white/75">PDF বান্ডেল</div>
+          </div>
+          <div>
+            <div className="text-lg font-extrabold text-[#f0d07a] tabular-nums leading-none">
+              {toBanglaDigits(ownedCount)}
+            </div>
+            <div className="mt-1 text-[11px] text-white/75">আমার কেনাকাটা</div>
+          </div>
+        </div>
+      </section>
+
+      {/* Filter Tabs */}
+      <div className="surface-card flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-2xl p-1.5">
+        {(
+          [
+            { id: 'all', label: 'সব আইটেম', icon: ShoppingBag },
+            { id: 'animation_bundle', label: 'অ্যানিমেশন প্যাক', icon: Film },
+            { id: 'pdf', label: 'PDF নোট বান্ডেল', icon: FileText },
+            { id: 'owned', label: 'আমার কেনাকাটা', icon: PackageCheck },
+            { id: 'orders', label: 'অর্ডার স্ট্যাটাস', icon: Clock },
+          ] as { id: StoreTab; label: string; icon: typeof ShoppingBag }[]
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                active
+                  ? 'bg-emerald-deep text-white shadow-xs'
+                  : 'text-ink-muted hover:bg-canvas hover:text-ink'
+              }`}
+            >
+              <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#f0d07a]' : ''}`} />
+              <span>{item.label}</span>
+              {item.id === 'orders' && pendingOrderCount > 0 && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                    active
+                      ? 'bg-[#f0d07a] text-[#11221c]'
+                      : 'bg-warn-bg text-warn border border-warn-line'
+                  }`}
+                >
+                  {toBanglaDigits(pendingOrderCount)}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Store Temporarily Paused Notice */}
+      {!loading && !config.storeEnabled && !isAdmin && (
+        <div className="surface-card rounded-2xl border border-warn-line bg-warn-bg/60 p-4 text-center text-sm text-warn font-semibold">
+          ডিজিটাল স্টোরে নতুন অর্ডার নেওয়া সাময়িকভাবে বন্ধ আছে। আপনার আগের কেনাকাটা স্বাভাবিকভাবে অ্যাক্সেস করতে পারবেন।
+        </div>
+      )}
+
+      {/* Loading State */}
+      {loading ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className="surface-card h-80 animate-pulse rounded-3xl overflow-hidden"
+            >
+              <div className="h-44 bg-canvas" />
+              <div className="p-4 space-y-2.5">
+                <div className="h-4 w-2/3 rounded bg-canvas" />
+                <div className="h-3 w-full rounded bg-canvas" />
+                <div className="h-9 w-full rounded-xl bg-canvas mt-4" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : tab === 'orders' ? (
+        /* Orders Status Tab */
+        <section className="space-y-3">
+          {!currentUserId ? (
+            <div className="surface-card rounded-3xl p-8 text-center">
+              <Lock className="mx-auto h-9 w-9 text-brass" />
+              <h3 className="mt-3 text-base font-bold text-ink">অর্ডার দেখতে লগইন করুন</h3>
+              <p className="mt-1 text-xs text-ink-soft">
+                আপনার TrxID ও পেমেন্ট অনুমোদনের অবস্থা এখানে দেখাবে।
+              </p>
+              <button
+                type="button"
+                onClick={onRequireLogin}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-emerald-deep px-5 py-2.5 text-xs font-bold text-white cursor-pointer"
+              >
+                লগইন করুন
+              </button>
+            </div>
+          ) : orders.length === 0 ? (
+            <div className="surface-card rounded-3xl p-8 text-center">
+              <Clock className="mx-auto h-9 w-9 text-ink-soft" />
+              <h3 className="mt-3 text-base font-bold text-ink">এখনো কোনো অর্ডার নেই</h3>
+              <p className="mt-1 text-xs text-ink-soft">
+                যেকোনো অ্যানিমেশন প্যাক বা PDF বান্ডেল বেছে নিয়ে অর্ডার জমা দিন।
+              </p>
+            </div>
+          ) : (
+            orders.map((order) => {
+              const pm = PAYMENT_METHOD_META[order.paymentMethod];
+              const product = products.find((p) => p.id === order.productId);
+              return (
+                <article
+                  key={order.id}
+                  className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${
+                          order.status === 'approved'
+                            ? 'border-ok-line bg-ok-bg text-ok'
+                            : order.status === 'rejected'
+                              ? 'border-bad-line bg-bad-bg text-bad'
+                              : 'border-warn-line bg-warn-bg text-warn'
+                        }`}
+                      >
+                        {order.status === 'approved' ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3" /> অনুমোদিত
+                          </>
+                        ) : order.status === 'rejected' ? (
+                          <>
+                            <XCircle className="h-3 w-3" /> বাতিল
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-3 w-3" /> যাচাই চলছে
+                          </>
+                        )}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${pm.badgeCls}`}
+                      >
+                        {pm.bn}
+                      </span>
+                      <span className="text-[11px] font-mono text-ink-soft">
+                        TrxID: {order.trxId}
+                      </span>
+                    </div>
+                    <h4 className="mt-1.5 text-[15px] font-bold text-ink">
+                      {order.productTitle}
+                    </h4>
+                    <p className="mt-0.5 text-xs text-ink-soft">
+                      পরিমাণ: <strong className="text-ink">{formatBdt(order.amountBdt)}</strong> · নম্বর:{' '}
+                      <span className="tabular-nums">{order.senderNumber}</span>
+                      {order.createdAt ? ` · ${formatDateBn(order.createdAt)}` : ''}
+                    </p>
+                    {order.adminNote && (
+                      <p className="mt-2 rounded-xl border border-line bg-canvas/70 px-3 py-1.5 text-xs text-ink-muted">
+                        <strong>অ্যাডমিন নোট:</strong> {order.adminNote}
+                      </p>
+                    )}
+                  </div>
+
+                  {order.status === 'approved' && product && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        product.type === 'pdf'
+                          ? void handleOpenPdfDelivery(product)
+                          : onOpenAnimationBundle(product)
+                      }
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
+                    >
+                      {product.type === 'pdf' ? (
+                        <>
+                          <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                          PDF খুলুন
+                        </>
+                      ) : (
+                        <>
+                          <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
+                          অ্যানিমেশন দেখুন
+                        </>
+                      )}
+                    </button>
+                  )}
+                </article>
+              );
+            })
+          )}
+        </section>
+      ) : filteredProducts.length === 0 ? (
+        /* Empty Catalog State */
+        <div className="surface-card rounded-3xl p-10 text-center">
+          <ShoppingBag className="mx-auto h-10 w-10 text-brass/80" />
+          <h3 className="mt-3 text-base font-bold text-ink">
+            {tab === 'owned'
+              ? 'এখনো কোনো প্যাক আনলক করা হয়নি'
+              : 'শীঘ্রই নতুন প্যাক ও PDF বান্ডেল আসছে'}
+          </h3>
+          <p className="mt-1 text-xs text-ink-soft max-w-sm mx-auto">
+            {tab === 'owned'
+              ? 'স্টোর থেকে পছন্দের অ্যানিমেশন সিরিজ বা শর্টকাট PDF বান্ডেল আনলক করলে এখানে দেখাবে।'
+              : 'নতুন টপিকভিত্তিক অ্যানিমেশন প্যাক ও সাজেশন PDF যুক্ত হলে এখানেই দেখতে পাবেন।'}
+          </p>
+          {tab === 'owned' && (
+            <button
+              type="button"
+              onClick={() => setTab('all')}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2 text-xs font-bold text-white cursor-pointer"
+            >
+              সব আইটেম দেখুন
+            </button>
+          )}
+        </div>
+      ) : (
+        /* Product Catalog Grid */
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredProducts.map((product) => {
+            const unlocked = isUnlocked(product);
+            const pendingOrder = pendingOrderByProduct.get(product.id);
+            const discountPct = getDiscountPercent(product.priceBdt, product.originalPriceBdt);
+            const canPreview = Boolean(product.previewUrl && isValidHttpsUrl(product.previewUrl));
+
+            return (
+              <article
+                key={product.id}
+                className="surface-card group flex h-full flex-col overflow-hidden rounded-3xl transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-brand/45 hover:shadow-md"
+              >
+                <div className="relative">
+                  <ProductPosterCover product={product} />
+
+                  {/* Top-right badges */}
+                  <div className="pointer-events-none absolute right-3 top-3 flex flex-col items-end gap-1.5">
+                    {unlocked ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-deep/92 px-2.5 py-1 text-[10.5px] font-bold text-[#f0d07a] shadow-sm backdrop-blur-xs">
+                        <Unlock className="h-3 w-3" />
+                        {product.priceBdt <= 0 ? 'ফ্রি' : 'আনলকড'}
+                      </span>
+                    ) : discountPct > 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#b91c1c] px-2 py-0.5 text-[10.5px] font-extrabold text-white shadow-sm">
+                        -{toBanglaDigits(discountPct)}%
+                      </span>
+                    ) : product.featured ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#f0d07a] px-2 py-0.5 text-[10.5px] font-extrabold text-[#11221c] shadow-sm">
+                        <Sparkles className="h-3 w-3" /> জনপ্রিয়
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="flex flex-1 flex-col p-4 sm:p-5">
+                  {/* Meta row */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-ink-soft">
+                    <span className="inline-flex items-center gap-1 text-emerald-brand">
+                      <Tag className="h-3 w-3" />
+                      {product.topic}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    {product.type === 'animation_bundle' ? (
+                      <span className="tabular-nums">
+                        {toBanglaDigits(product.animationIds.length)}টি অ্যানিমেশন
+                      </span>
+                    ) : (
+                      <span className="tabular-nums">
+                        {product.pageCount > 0 ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা` : 'PDF নোট'}
+                        {product.fileSizeLabel ? ` · ${product.fileSizeLabel}` : ''}
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="mt-1.5 text-[16px] font-extrabold leading-snug text-ink">
+                    {product.title}
+                  </h3>
+
+                  {product.description && (
+                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-muted line-clamp-2">
+                      {product.description}
+                    </p>
+                  )}
+
+                  {product.highlights.length > 0 && (
+                    <ul className="mt-3 space-y-1.5">
+                      {product.highlights.slice(0, 3).map((hl, i) => (
+                        <li
+                          key={i}
+                          className="flex items-start gap-1.5 text-[12px] text-ink-muted"
+                        >
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-brand" />
+                          <span className="line-clamp-1">{hl}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {/* Footer price + CTA */}
+                  <div className="mt-auto pt-4">
+                    <div className="flex items-baseline justify-between gap-2 border-t border-line pt-3">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-xl font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
+                          {formatBdt(product.priceBdt)}
+                        </span>
+                        {product.originalPriceBdt > product.priceBdt && product.priceBdt > 0 && (
+                          <span className="text-xs text-ink-soft line-through tabular-nums">
+                            {formatBdt(product.originalPriceBdt)}
+                          </span>
+                        )}
+                      </div>
+                      {canPreview && (
+                        <a
+                          href={product.previewUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11.5px] font-bold text-emerald-brand hover:underline"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          নমুনা
+                        </a>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex gap-2">
+                      {unlocked ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            product.type === 'pdf'
+                              ? void handleOpenPdfDelivery(product)
+                              : onOpenAnimationBundle(product)
+                          }
+                          className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
+                        >
+                          {product.type === 'pdf' ? (
+                            <>
+                              <Download className="h-4 w-4 text-[#f0d07a]" />
+                              PDF ডাউনলোড করুন
+                            </>
+                          ) : (
+                            <>
+                              <Film className="h-4 w-4 text-[#f0d07a]" />
+                              সিরিজ চালু করুন
+                            </>
+                          )}
+                        </button>
+                      ) : pendingOrder ? (
+                        <button
+                          type="button"
+                          onClick={() => setTab('orders')}
+                          className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-warn-line bg-warn-bg px-4 py-2.5 text-xs font-bold text-warn cursor-pointer"
+                        >
+                          <Clock className="h-4 w-4" />
+                          পেমেন্ট যাচাই চলছে
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!config.storeEnabled && !isAdmin}
+                          onClick={() => handleOpenCheckout(product)}
+                          className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white shadow-xs hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          <Lock className="h-3.5 w-3.5 text-[#f0d07a]" />
+                          এখনই আনলক করুন
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Checkout Modal */}
+      {checkoutProduct &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs"
+            onClick={() => !submittingOrder && setCheckoutProduct(null)}
+          >
+            <div
+              className="surface-card flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-line shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="hero-surface flex items-start justify-between gap-3 px-5 py-4 text-white">
+                <div>
+                  <span className="text-[11px] font-bold text-[#f0d07a]">
+                    নিরাপদ পেমেন্ট যাচাই
+                  </span>
+                  <h3 className="mt-0.5 text-base font-extrabold leading-snug">
+                    {checkoutProduct.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-white/80">
+                    মোট মূল্য:{' '}
+                    <strong className="text-sm text-[#f0d07a] tabular-nums">
+                      {formatBdt(checkoutProduct.priceBdt)}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !submittingOrder && setCheckoutProduct(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22 cursor-pointer"
+                  aria-label="বন্ধ করুন"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSubmitOrder(e)} className="overflow-y-auto p-5 space-y-4">
+                {availableMethods.length === 0 ? (
+                  <div className="rounded-2xl border border-warn-line bg-warn-bg p-4 text-xs font-semibold text-warn leading-relaxed">
+                    অ্যাডমিন এখনো bKash / Nagad / Rocket নম্বর সেট করেননি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-ink mb-2">
+                        পেমেন্ট মাধ্যম বেছে নিন
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {availableMethods.map((item) => {
+                          const meta = PAYMENT_METHOD_META[item.method];
+                          const active = paymentMethod === item.method;
+                          return (
+                            <button
+                              key={item.method}
+                              type="button"
+                              onClick={() => setPaymentMethod(item.method)}
+                              className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                                active
+                                  ? 'border-emerald-brand bg-emerald-tint/60 text-emerald-deep shadow-xs dark:text-[#e6faf0]'
+                                  : 'border-line bg-canvas/55 text-ink-muted hover:border-line-strong'
+                              }`}
+                            >
+                              <span className={`h-2.5 w-2.5 rounded-full ${meta.dotCls}`} />
+                              <span>{meta.bn}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {selectedMethodObj && (
+                      <div className="rounded-2xl border border-brass-line bg-brass-tint/45 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-[11px] font-bold text-[#7c5910] dark:text-[#f0d07a]">
+                              {PAYMENT_METHOD_META[selectedMethodObj.method].bn} ·{' '}
+                              {ACCOUNT_TYPE_LABELS[selectedMethodObj.type]}
+                            </p>
+                            <p className="mt-0.5 text-lg font-extrabold tracking-wide text-ink tabular-nums">
+                              {selectedMethodObj.number}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopy(selectedMethodObj.method, selectedMethodObj.number)
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-brass-line bg-surface px-3 py-2 text-xs font-bold text-ink hover:bg-canvas cursor-pointer"
+                          >
+                            {copiedKey === selectedMethodObj.method ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-ok" /> কপি হয়েছে
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" /> কপি
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        {config.paymentInstructions && (
+                          <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-muted">
+                            {config.paymentInstructions}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="store-sender-number"
+                          className="block text-xs font-bold text-ink mb-1.5"
+                        >
+                          যে নম্বর থেকে পাঠিয়েছেন
+                        </label>
+                        <input
+                          id="store-sender-number"
+                          type="tel"
+                          required
+                          value={senderNumber}
+                          onChange={(e) => setSenderNumber(e.target.value)}
+                          placeholder="01XXXXXXXXX"
+                          className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm font-semibold text-ink outline-none focus:border-emerald-brand"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="store-trx-id"
+                          className="block text-xs font-bold text-ink mb-1.5"
+                        >
+                          Transaction ID (TrxID)
+                        </label>
+                        <input
+                          id="store-trx-id"
+                          type="text"
+                          required
+                          value={trxId}
+                          onChange={(e) => setTrxId(e.target.value.toUpperCase())}
+                          placeholder="যেমন: BL84K92X1Q"
+                          className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm font-mono font-bold uppercase text-ink outline-none focus:border-emerald-brand"
+                        />
+                      </div>
+                    </div>
+
+                    {config.supportContact && (
+                      <p className="text-[11px] text-ink-soft">
+                        পেমেন্টে সমস্যা হলে যোগাযোগ: <strong className="text-ink">{config.supportContact}</strong>
+                      </p>
+                    )}
+
+                    {checkoutError && (
+                      <p className="rounded-xl border border-bad-line bg-bad-bg px-3 py-2 text-xs font-semibold text-bad">
+                        {checkoutError}
+                      </p>
+                    )}
+
+                    <div className="flex items-start gap-2 rounded-xl bg-canvas/70 px-3 py-2 text-[11px] text-ink-soft">
+                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-brand" />
+                      <span>
+                        মূল্য সার্ভার-লেভেলে যাচাই করা হয়। আপনার TrxID ও নম্বর শুধু আপনি এবং অ্যাডমিন দেখতে পাবেন।
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={submittingOrder}
+                        onClick={() => setCheckoutProduct(null)}
+                        className="rounded-xl border border-line px-4 py-2.5 text-xs font-bold text-ink-muted hover:bg-canvas cursor-pointer"
+                      >
+                        বাতিল
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submittingOrder}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-deep px-5 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
+                      >
+                        {submittingOrder && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        পেমেন্ট জমা দিন
+                      </button>
+                    </div>
+                  </>
+                )}
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* Protected PDF Delivery Modal */}
+      {deliveryModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+            onClick={() => setDeliveryModal(null)}
+          >
+            <div
+              className="surface-card w-full max-w-md overflow-hidden rounded-3xl border border-line shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="hero-surface flex items-start justify-between gap-3 px-5 py-4 text-white">
+                <div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#f0d07a]">
+                    <BookOpen className="h-3.5 w-3.5" />
+                    আনলকড PDF বান্ডেল
+                  </span>
+                  <h3 className="mt-1 text-base font-extrabold leading-snug">
+                    {deliveryModal.product.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeliveryModal(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22 cursor-pointer"
+                  aria-label="বন্ধ করুন"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                {deliveryModal.loading ? (
+                  <div className="flex flex-col items-center justify-center py-8 gap-2 text-xs text-ink-soft">
+                    <Loader2 className="h-6 w-6 animate-spin text-emerald-brand" />
+                    সুরক্ষিত লিংক আনা হচ্ছে...
+                  </div>
+                ) : deliveryModal.error ? (
+                  <div className="rounded-2xl border border-bad-line bg-bad-bg p-4 text-xs font-semibold text-bad">
+                    {deliveryModal.error}
+                  </div>
+                ) : (
+                  <>
+                    {deliveryModal.delivery?.accessNote && (
+                      <div className="rounded-2xl border border-line bg-canvas/70 p-3.5 text-xs leading-relaxed text-ink-muted whitespace-pre-wrap">
+                        {deliveryModal.delivery.accessNote}
+                      </div>
+                    )}
+
+                    {deliveryModal.delivery?.downloadUrl &&
+                    isValidHttpsUrl(deliveryModal.delivery.downloadUrl) ? (
+                      <a
+                        href={deliveryModal.delivery.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-deep px-5 py-3 text-sm font-extrabold text-white hover:brightness-110 transition-all"
+                      >
+                        <Download className="h-4 w-4 text-[#f0d07a]" />
+                        PDF ডাউনলোড / ওপেন করুন
+                        <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+                      </a>
+                    ) : null}
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setDeliveryModal(null)}
+                  className="w-full rounded-xl border border-line py-2.5 text-xs font-bold text-ink-muted hover:bg-canvas cursor-pointer"
+                >
+                  বন্ধ করুন
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+};

@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  ShoppingBag,
   Trash2,
   Trophy,
   Unlink,
@@ -57,6 +58,8 @@ import { AdminMistakeReportsSection } from './AdminMistakeReportsSection';
 import { AdminSubmittedQuestionsSection } from './AdminSubmittedQuestionsSection';
 import { AdminMemberCertSection } from './AdminMemberCertSection';
 import { AdminAiGkSection } from './AdminAiGkSection';
+import { AdminCoverageGapSection } from './AdminCoverageGapSection';
+import { AdminStoreSection } from './AdminStoreSection';
 import type {
   ConfirmModalState,
   FeedbackCategory,
@@ -146,6 +149,9 @@ interface AdminViewProps {
     adminNote?: string,
   ) => Promise<void>;
   onOpenContestTab?: () => void;
+  focusStoreSeq?: number;
+  onStoreVisibilityChange?: (visible: boolean) => void;
+  onOpenStorePreview?: () => void;
   onConfirm: (state: ConfirmModalState) => void;
   onToast: (msg: string) => void;
   onApprovedSubmissionsChanged?: () => void;
@@ -200,6 +206,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onJumpToReportedQuestion,
   onUpdateMistakeReportStatus,
   onOpenContestTab,
+  focusStoreSeq,
+  onStoreVisibilityChange,
+  onOpenStorePreview,
   onConfirm,
   onToast,
   onApprovedSubmissionsChanged,
@@ -251,11 +260,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
   }, [editSheetUrl]);
 
   // Admin top-level view tab + collapsible sections & feedback ticket inbox state
-  const [adminTab, setAdminTab] = useState<'sync' | 'inbox' | 'ai'>(() =>
-    focusTicketRequest ? 'inbox' : 'sync',
+  const [adminTab, setAdminTab] = useState<'sync' | 'inbox' | 'ai' | 'store'>(() =>
+    focusStoreSeq ? 'store' : focusTicketRequest ? 'inbox' : 'sync',
   );
+  const [pendingStoreOrders, setPendingStoreOrders] = useState(0);
+  const lastStoreFocusRef = React.useRef(0);
+  React.useEffect(() => {
+    if (focusStoreSeq && focusStoreSeq !== lastStoreFocusRef.current) {
+      lastStoreFocusRef.current = focusStoreSeq;
+      setAdminTab('store');
+    }
+  }, [focusStoreSeq]);
   const [openSyncBox, setOpenSyncBox] = useState(!sync.url);
   const [openImportBox, setOpenImportBox] = useState(false);
+  const [aiPrefill, setAiPrefill] = useState<{
+    token: number;
+    focus: string;
+    category: string;
+  } | null>(null);
   const [openFeedbackBox, setOpenFeedbackBox] = useState(
     () => feedbackItems.some(isActionableAdminTicket) || Boolean(focusTicketRequest),
   );
@@ -714,7 +736,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* Admin Sub-Navigation Tabs */}
       <nav
         aria-label="Admin বিভাগসমূহ"
-        className={`surface-card grid gap-1 rounded-2xl p-1 ${onOpenContestTab ? 'grid-cols-4' : 'grid-cols-3'}`}
+        className={`surface-card grid gap-1 rounded-2xl p-1 ${onOpenContestTab ? 'grid-cols-5' : 'grid-cols-4'}`}
       >
         <button
           type="button"
@@ -759,6 +781,32 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         <button
           type="button"
+          onClick={() => setAdminTab('store')}
+          aria-current={adminTab === 'store' ? 'page' : undefined}
+          className={`relative flex min-h-[52px] sm:min-h-[42px] flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 sm:px-3 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
+            adminTab === 'store'
+              ? 'bg-emerald-deep text-white shadow-xs'
+              : 'text-ink-muted hover:bg-canvas/70 hover:text-ink'
+          }`}
+        >
+          <ShoppingBag className={`h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 ${adminTab === 'store' ? 'text-[#f0d07a]' : ''}`} />
+          <span className="truncate max-w-full sm:hidden">স্টোর</span>
+          <span className="hidden sm:inline truncate">ডিজিটাল স্টোর</span>
+          {pendingStoreOrders > 0 && (
+            <span
+              className={`absolute right-1 top-1 sm:static rounded-md px-1.5 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold tabular-nums ${
+                adminTab === 'store'
+                  ? 'bg-[#f0d07a] text-[#11221c]'
+                  : 'bg-warn-bg text-warn border border-warn-line'
+              }`}
+            >
+              {pendingStoreOrders}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setAdminTab('ai')}
           aria-current={adminTab === 'ai' ? 'page' : undefined}
           className={`flex min-h-[52px] sm:min-h-[42px] flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1 sm:px-3 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center transition-all cursor-pointer ${
@@ -785,6 +833,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
       </nav>
 
+      {/* TAB: Digital Store & Payment Verification */}
+      {adminTab === 'store' && (
+        <AdminStoreSection
+          onToast={onToast}
+          onPendingCountChange={setPendingStoreOrders}
+          onStoreVisibilityChange={onStoreVisibilityChange}
+          onOpenStorePreview={onOpenStorePreview}
+        />
+      )}
+
       {/* TAB: AI GK & Member Certificates */}
       {adminTab === 'ai' && (
         <>
@@ -800,6 +858,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             onApplyQuestionUpdate={onApplyAiQuestionUpdate}
             onApproveNewQuestions={onApproveAiQuestions}
             onToast={onToast}
+            prefillRequest={aiPrefill}
           />
         </>
       )}
@@ -1548,6 +1607,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* TAB: Google Sheet Sync, Single Add & Bulk Import */}
       {adminTab === 'sync' && (
         <>
+      {/* Question Bank Coverage & Empty Section Analyzer */}
+      <AdminCoverageGapSection
+        questions={questions}
+        onPrefillSingleAdd={(category, hintText) => {
+          setCat(category);
+          setCatManual(true);
+          setCatHint(`(বিষয়: ${hintText || category})`);
+          window.setTimeout(() => {
+            document
+              .querySelector('[data-admin-section="single-add"]')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 50);
+          onToast(`"${category}" ক্যাটাগরি একক যোগ ফর্মে বসানো হয়েছে।`);
+        }}
+        onPrefillBulkImport={(category) => {
+          setImportCat(category);
+          setOpenImportBox(true);
+          window.setTimeout(() => {
+            document
+              .querySelector('[data-admin-section="bulk-import"]')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 50);
+          onToast(`"${category}" ক্যাটাগরি বাল্ক আপলোডে বসানো হয়েছে।`);
+        }}
+        onPrefillAiGenerate={(focus, category) => {
+          setAiPrefill({ token: Date.now(), focus, category });
+          setAdminTab('ai');
+          onToast('AI জেনারেটরে বিষয়টি বসিয়ে দেওয়া হয়েছে — "তৈরি করুন" বাটনে চাপুন।');
+        }}
+        onToast={onToast}
+      />
+
       {/* Direct Google Sheet Connection (No Apps Script Needed) */}
       <section data-admin-section="sync" className="surface-card rounded-2xl p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1763,6 +1854,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Add Single Question */}
       <form
+        data-admin-section="single-add"
         onSubmit={handleAddSingle}
         className="surface-card rounded-2xl p-6 space-y-4"
       >
@@ -1999,7 +2091,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </section>
 
       {/* Collapsible: Bulk Import */}
-      <section className="rounded-2xl border border-line bg-surface shadow-sm overflow-hidden">
+      <section
+        data-admin-section="bulk-import"
+        className="rounded-2xl border border-line bg-surface shadow-sm overflow-hidden"
+      >
         <button
           type="button"
           onClick={() => setOpenImportBox((v) => !v)}

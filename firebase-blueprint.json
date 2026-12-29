@@ -1292,6 +1292,154 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Publicly readable payment numbers and checkout instructions for the Digital Store; writable strictly by verified owner admin.",
+      "type": "object",
+      "properties": {
+        "storeEnabled": { "type": "boolean" },
+        "storeVisible": { "type": "boolean" },
+        "bkashNumber": { "type": "string", "maxLength": 24 },
+        "bkashType": { "type": "string", "enum": ["personal", "merchant", "agent"] },
+        "nagadNumber": { "type": "string", "maxLength": 24 },
+        "nagadType": { "type": "string", "enum": ["personal", "merchant", "agent"] },
+        "rocketNumber": { "type": "string", "maxLength": 24 },
+        "rocketType": { "type": "string", "enum": ["personal", "merchant", "agent"] },
+        "paymentInstructions": { "type": "string", "maxLength": 1200 },
+        "supportContact": { "type": "string", "maxLength": 160 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "storeEnabled",
+        "bkashNumber",
+        "bkashType",
+        "nagadNumber",
+        "nagadType",
+        "rocketNumber",
+        "rocketType",
+        "paymentInstructions",
+        "supportContact",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "StoreProduct": {
+      "title": "StoreProduct",
+      "description": "Public catalog metadata for Animation Series Packs and PDF Note Bundles. Secret paid PDF delivery URLs live strictly in /storeProducts/{productId}/delivery/main.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 140 },
+        "type": { "type": "string", "enum": ["animation_bundle", "pdf"] },
+        "topic": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "highlights": { "type": "array", "items": { "type": "string" } },
+        "priceBdt": { "type": "number" },
+        "originalPriceBdt": { "type": "number" },
+        "coverUrl": { "type": "string", "maxLength": 70000 },
+        "animationIds": { "type": "array", "items": { "type": "string" } },
+        "pageCount": { "type": "number" },
+        "fileSizeLabel": { "type": "string", "maxLength": 40 },
+        "previewUrl": { "type": "string", "maxLength": 1000 },
+        "featured": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "type",
+        "topic",
+        "description",
+        "highlights",
+        "priceBdt",
+        "originalPriceBdt",
+        "coverUrl",
+        "animationIds",
+        "pageCount",
+        "fileSizeLabel",
+        "previewUrl",
+        "featured",
+        "status",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreDelivery": {
+      "title": "StoreDelivery",
+      "description": "Protected download link and access notes for a PDF product; readable only by owner admin or users holding /users/{uid}/purchases/{productId}.",
+      "type": "object",
+      "properties": {
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "accessNote": { "type": "string", "maxLength": 1200 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["downloadUrl", "accessNote", "updatedBy", "updatedAt"]
+    },
+    "StoreOrder": {
+      "title": "StoreOrder",
+      "description": "Payment verification order submitted with bKash/Nagad/Rocket TrxID. Contains buyer PII; accessible strictly to buyer and verified owner admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 120 },
+        "buyerEmail": { "type": "string", "maxLength": 160 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productTitle": { "type": "string", "maxLength": 140 },
+        "productType": { "type": "string", "enum": ["animation_bundle", "pdf"] },
+        "amountBdt": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket"] },
+        "senderNumber": { "type": "string", "maxLength": 24 },
+        "trxId": { "type": "string", "maxLength": 48 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "buyerName",
+        "buyerEmail",
+        "productId",
+        "productTitle",
+        "productType",
+        "amountBdt",
+        "paymentMethod",
+        "senderNumber",
+        "trxId",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPurchase": {
+      "title": "UserPurchase",
+      "description": "Entitlement document confirming a user has unlocked a paid store product; written strictly by verified owner admin.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 128 },
+        "productTitle": { "type": "string", "maxLength": 140 },
+        "productType": { "type": "string", "enum": ["animation_bundle", "pdf"] },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "amountBdt": { "type": "number" },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "productId",
+        "productTitle",
+        "productType",
+        "orderId",
+        "amountBdt",
+        "grantedBy",
+        "grantedAt"
+      ]
     }
   },
   "firestore": {
@@ -1454,6 +1602,26 @@
     "/ludoRooms/{roomId}": {
       "schema": { "$ref": "#/entities/LudoRoom" },
       "description": "Real-time multiplayer Pragga Ludo rooms for 2 to 4 signed-in members."
+    },
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Publicly readable payment numbers and checkout instructions; writable strictly by owner admin."
+    },
+    "/storeProducts/{productId}": {
+      "schema": { "$ref": "#/entities/StoreProduct" },
+      "description": "Public catalog of published animation packs and PDF bundles; drafts and writes strictly owner admin."
+    },
+    "/storeProducts/{productId}/delivery/{docId}": {
+      "schema": { "$ref": "#/entities/StoreDelivery" },
+      "description": "Protected paid PDF delivery links; readable only by owner admin, free-product viewers, or verified purchasers."
+    },
+    "/storeOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/StoreOrder" },
+      "description": "Private bKash/Nagad/Rocket TrxID verification orders; readable by buyer and owner admin, approved strictly by owner admin."
+    },
+    "/users/{userId}/purchases/{productId}": {
+      "schema": { "$ref": "#/entities/UserPurchase" },
+      "description": "Per-user unlocked product entitlements; readable by owner/admin, writable strictly by owner admin."
     }
   }
 }
