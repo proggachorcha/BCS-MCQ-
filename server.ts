@@ -38,6 +38,11 @@ interface AuthedUserRequest extends Request {
   isOwnerAdmin?: boolean;
 }
 
+const firebaseTokenCache = new Map<
+  string,
+  { uid: string; email: string; emailVerified: boolean; expiresAt: number }
+>();
+
 async function verifyFirebaseIdToken(
   req: Request,
 ): Promise<
@@ -53,6 +58,17 @@ async function verifyFirebaseIdToken(
       ok: false,
       status: 401,
       error: 'অনুমোদিত সেশন টোকেন পাওয়া যায়নি। আবার লগইন করুন।',
+    };
+  }
+
+  const now = Date.now();
+  const cached = firebaseTokenCache.get(idToken);
+  if (cached && cached.expiresAt > now) {
+    return {
+      ok: true,
+      uid: cached.uid,
+      email: cached.email,
+      emailVerified: cached.emailVerified,
     };
   }
 
@@ -96,11 +112,26 @@ async function verifyFirebaseIdToken(
       };
     }
 
+    const emailVerified = user.emailVerified === true;
+    firebaseTokenCache.set(idToken, {
+      uid: user.localId,
+      email,
+      emailVerified,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+
+    if (firebaseTokenCache.size > 500) {
+      const pruneNow = Date.now();
+      for (const [k, v] of firebaseTokenCache.entries()) {
+        if (v.expiresAt <= pruneNow) firebaseTokenCache.delete(k);
+      }
+    }
+
     return {
       ok: true,
       uid: user.localId,
       email,
-      emailVerified: user.emailVerified === true,
+      emailVerified,
     };
   } catch (err) {
     console.error('Firebase token verification failed:', err);
@@ -718,10 +749,9 @@ async function startServer(): Promise<void> {
     };
 
     const systemInstruction = [
-      'You are "প্রজ্ঞাচর্চা AI টিউটর", a dedicated, friendly, and authoritative Bangladesh BCS & competitive exam mentor.',
-      'Respond primarily in clear, natural, scholarly Bengali (use English terms only where standard in English grammar, IT, or BCS terminology).',
-      'Be accurate, concise yet thorough, and structured with clean short headings and bullet points where helpful.',
-      'Never fabricate historical dates, constitutional articles, or current affairs stats. If unsure, say so clearly.',
+      'You are "প্রজ্ঞাচর্চা AI টিউটর", an expert Bangladesh BCS exam mentor.',
+      'Respond directly in clear, high-yield Bengali without introductory filler, pleasantries, or conversational preamble.',
+      'Start answering immediately with crisp structure, key points, or step-by-step solutions.',
       modeGuidance[mode],
     ].join(' ');
 
@@ -765,9 +795,9 @@ async function startServer(): Promise<void> {
       abortController.abort();
     });
 
-    // Fast low-latency model cascade: Helium (ultra-fast) -> Flash-Lite -> Hydrogen fallback
+    // Zero-lag model cascade: Flash-Lite (instant TTFT, 0ms thinking overhead) -> Helium -> Hydrogen
+    const TUTOR_INSTANT_MODEL = 'gemini-3.5-flash-lite';
     const TUTOR_FAST_MODEL = 'gemini-helium';
-    const TUTOR_LITE_MODEL = 'gemini-3.5-flash-lite';
     const TUTOR_HEAVY_MODEL = 'gemini-4-hydrogen';
 
     const preferredThinking: 'minimal' | 'low' = mode === 'math' ? 'low' : 'minimal';
@@ -777,10 +807,12 @@ async function startServer(): Promise<void> {
       thinkingLevel?: 'minimal' | 'low';
       useTools: boolean;
     }> = [
+      // Primary: Flash-Lite starts streaming text in ~200-300ms without thinking token pauses
+      { model: TUTOR_INSTANT_MODEL, useTools: useSearchTool },
+      // Secondary: Helium (with minimal thinking)
       { model: TUTOR_FAST_MODEL, thinkingLevel: preferredThinking, useTools: useSearchTool },
-      { model: TUTOR_LITE_MODEL, useTools: useSearchTool },
       ...(useSearchTool
-        ? [{ model: TUTOR_FAST_MODEL, thinkingLevel: 'minimal' as const, useTools: false }]
+        ? [{ model: TUTOR_INSTANT_MODEL, useTools: false }]
         : []),
       { model: TUTOR_HEAVY_MODEL, thinkingLevel: 'low' as const, useTools: false },
     ];

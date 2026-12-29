@@ -788,9 +788,13 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
                           {msg.text}
                         </p>
                       ) : isWaitingPlaceholder ? (
-                        <p className="text-xs font-semibold text-ink-soft">
-                          উত্তর প্রস্তুত করা হচ্ছে…
-                        </p>
+                        <div className="flex items-center gap-2 py-0.5 text-xs font-semibold text-emerald-deep dark:text-emerald-200">
+                          <span className="relative flex h-2 w-2">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-brand opacity-75" />
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-brand" />
+                          </span>
+                          <span>AI টিউটর লিখছেন…</span>
+                        </div>
                       ) : (
                         <>
                           <FormattedTutorMessage text={msg.text} />
