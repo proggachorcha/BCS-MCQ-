@@ -93,6 +93,27 @@ const QUESTION_FOLLOWUP_CHIPS = [
   'একই টপিকে অনুরূপ ২টি MCQ অনুশীলন দাও',
 ];
 
+// Shows 1/x as a stacked fraction, like in a textbook.
+const FRACTION =
+  /(?<![\p{L}\p{N}\/.])((?:[0-9০-৯]+[a-z]?|[a-z])[²³]?|\([^()\/]+\))[ \t]*\/[ \t]*((?:[0-9০-৯]+[a-z]?|[a-z])[²³]?|\([^()\/]+\))(?![\p{L}\p{N}\/])/gu;
+
+function renderFractions(text: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(FRACTION)) {
+    out.push(text.slice(last, m.index));
+    out.push(
+      <span key={m.index} className="inline-flex flex-col items-center align-middle mx-0.5 leading-tight">
+        <span className="px-1">{m[1]}</span>
+        <span className="px-1 border-t border-current self-stretch text-center">{m[2]}</span>
+      </span>,
+    );
+    last = (m.index ?? 0) + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
 function renderInlineBoldAndCode(text: string): React.ReactNode[] {
   const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return tokens.map((part, idx) => {
@@ -113,7 +134,7 @@ function renderInlineBoldAndCode(text: string): React.ReactNode[] {
         </code>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    return <React.Fragment key={idx}>{renderFractions(part)}</React.Fragment>;
   });
 }
 
