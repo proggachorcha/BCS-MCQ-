@@ -593,10 +593,72 @@ export async function upsertStoreProduct(input: UpsertStoreProductInput): Promis
     }
 
     await batch.commit();
+    if (input.type === 'animation_bundle' || input.id) {
+      await syncAllAnimationLocksAdmin().catch((err) => {
+        console.warn('Could not sync animation locks:', err);
+      });
+    }
     return docRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function syncAllAnimationLocksAdmin(): Promise<{ lockedCount: number; unlockedCount: number }> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+
+  const [allProducts, existingLocksSnap] = await Promise.all([
+    fetchStoreProducts(true),
+    getDocs(query(collection(db, 'animationLocks'), limit(500))),
+  ]);
+
+  // Build map: animationId -> list of published paid bundle IDs containing it
+  const desired = new Map<string, string[]>();
+  for (const p of allProducts) {
+    if (p.type !== 'animation_bundle' || p.status !== 'published' || p.priceBdt <= 0) continue;
+    for (const animId of p.animationIds) {
+      const cleanId = animId.trim();
+      if (!cleanId) continue;
+      const list = desired.get(cleanId) || [];
+      if (!list.includes(p.id) && list.length < 10) {
+        list.push(p.id);
+        desired.set(cleanId, list);
+      }
+    }
+  }
+
+  const batch = writeBatch(db);
+  let lockedCount = 0;
+  let unlockedCount = 0;
+  let opCount = 0;
+
+  // Set/update desired lock docs
+  for (const [animId, productIds] of desired.entries()) {
+    if (opCount >= 450) break;
+    batch.set(doc(db, 'animationLocks', animId), {
+      productIds,
+      updatedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+    lockedCount += 1;
+    opCount += 1;
+  }
+
+  // Delete stale lock docs that no longer belong to any published paid bundle
+  for (const snap of existingLocksSnap.docs) {
+    if (opCount >= 450) break;
+    if (!desired.has(snap.id)) {
+      batch.delete(doc(db, 'animationLocks', snap.id));
+      unlockedCount += 1;
+      opCount += 1;
+    }
+  }
+
+  if (opCount > 0) {
+    await batch.commit();
+  }
+  return { lockedCount, unlockedCount };
 }
 
 export async function deleteStoreProduct(productId: string): Promise<void> {
@@ -608,6 +670,9 @@ export async function deleteStoreProduct(productId: string): Promise<void> {
       // Delivery doc may not exist for animation bundles or drafts
     }
     await deleteDoc(doc(db, 'storeProducts', productId));
+    await syncAllAnimationLocksAdmin().catch((err) => {
+      console.warn('Could not sync animation locks after delete:', err);
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

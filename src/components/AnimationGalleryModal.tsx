@@ -467,6 +467,10 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
   const [bundles, setBundles] = useState<StoreProduct[]>([]);
   const [ownedBundleIds, setOwnedBundleIds] = useState<Set<string>>(() => new Set());
   const [activeBundle, setActiveBundle] = useState<StoreProduct | null>(null);
+  const [entitlementsReady, setEntitlementsReady] = useState(false);
+  const bundlesRef = useRef<StoreProduct[]>([]);
+  const ownedBundleIdsRef = useRef<Set<string>>(new Set());
+  const entitlementsPromiseRef = useRef<Promise<{ bundles: StoreProduct[]; owned: Set<string> }> | null>(null);
 
   // Video-style player state
   const [playingItem, setPlayingItem] = useState<AnimationMetaItem | null>(null);
@@ -497,30 +501,36 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    if (!storeEnabledForUsers && !isAdmin) {
-      setBundles([]);
-      setOwnedBundleIds(new Set());
-      setActiveBundle(null);
-      return;
-    }
     let cancelled = false;
-    void (async () => {
+    setEntitlementsReady(false);
+    const loadPromise = (async () => {
       try {
-        const [products, owned] = await Promise.all([
+        const [products, ownedList] = await Promise.all([
           fetchStoreProducts(false).catch(() => []),
           currentUserId ? fetchUserPurchases(currentUserId).catch(() => []) : Promise.resolve([]),
         ]);
-        if (cancelled) return;
-        setBundles(products.filter((p) => p.type === 'animation_bundle' && p.animationIds.length > 0));
-        setOwnedBundleIds(new Set(owned.map((p) => p.productId)));
+        const nextBundles = products.filter(
+          (p) => p.type === 'animation_bundle' && p.animationIds.length > 0,
+        );
+        const nextOwned = new Set(ownedList.map((p) => p.productId));
+        if (!cancelled) {
+          bundlesRef.current = nextBundles;
+          ownedBundleIdsRef.current = nextOwned;
+          setBundles(nextBundles);
+          setOwnedBundleIds(nextOwned);
+          setEntitlementsReady(true);
+        }
+        return { bundles: nextBundles, owned: nextOwned };
       } catch {
-        // Ignore store fetch failures so free gallery always works
+        if (!cancelled) setEntitlementsReady(true);
+        return { bundles: bundlesRef.current, owned: ownedBundleIdsRef.current };
       }
     })();
+    entitlementsPromiseRef.current = loadPromise;
     return () => {
       cancelled = true;
     };
-  }, [currentUserId, isAdmin, open, storeEnabledForUsers]);
+  }, [currentUserId, open]);
 
   useEffect(() => {
     if (initialBundleFilter) {
@@ -530,9 +540,19 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
     }
   }, [initialBundleFilter, onClearInitialBundleFilter]);
 
+  const getPaidBundleForAnim = useCallback(
+    (animId: string): StoreProduct | null => {
+      const containing = bundles.filter(
+        (b) => b.priceBdt > 0 && b.animationIds.includes(animId),
+      );
+      return containing.length > 0 ? containing[0] : null;
+    },
+    [bundles],
+  );
+
   const getLockingBundle = useCallback(
     (animId: string): StoreProduct | null => {
-      if (isAdmin || !storeEnabledForUsers) return null;
+      if (isAdmin) return null;
       const containing = bundles.filter(
         (b) => b.priceBdt > 0 && b.animationIds.includes(animId),
       );
@@ -540,7 +560,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
       const hasAnyUnlocked = containing.some((b) => ownedBundleIds.has(b.id));
       return hasAnyUnlocked ? null : containing[0];
     },
-    [bundles, isAdmin, ownedBundleIds, storeEnabledForUsers],
+    [bundles, isAdmin, ownedBundleIds],
   );
   const [editorTab, setEditorTab] = useState<EditorTab>('form');
   const [editingItem, setEditingItem] = useState<AnimationMetaItem | null>(null);
@@ -769,11 +789,29 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
   );
 
   const handleOpenPlayer = async (item: AnimationMetaItem) => {
-    const lockingBundle = getLockingBundle(item.id);
-    if (lockingBundle) {
-      onToast(`এই লেসনটি "${lockingBundle.title}" প্যাকের অন্তর্ভুক্ত`);
-      onOpenStore?.(lockingBundle.id);
-      return;
+    if (!isAdmin) {
+      let currentBundles = bundlesRef.current;
+      let currentOwned = ownedBundleIdsRef.current;
+      if (!entitlementsReady && entitlementsPromiseRef.current) {
+        onToast('অ্যাক্সেস যাচাই হচ্ছে...');
+        const resolved = await entitlementsPromiseRef.current;
+        currentBundles = resolved.bundles;
+        currentOwned = resolved.owned;
+      }
+      const containing = currentBundles.filter(
+        (b) => b.priceBdt > 0 && b.animationIds.includes(item.id),
+      );
+      const isOwned = containing.some((b) => currentOwned.has(b.id));
+      const lockingBundle = containing.length > 0 && !isOwned ? containing[0] : null;
+      if (lockingBundle) {
+        if (onOpenStore && storeEnabledForUsers) {
+          onToast(`এই লেসনটি "${lockingBundle.title}" প্যাকের অন্তর্ভুক্ত`);
+          onOpenStore(lockingBundle.id);
+        } else {
+          onToast(`এই লেসনটি "${lockingBundle.title}" প্রিমিয়াম প্যাকের অন্তর্ভুক্ত — বর্তমানে লক করা আছে`);
+        }
+        return;
+      }
     }
     setPlayingItem(item);
     setPlayingHtml('');
@@ -806,10 +844,14 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
       const rawHtml = await fetchAnimationPayload(item.id);
       setPlayingHtml(buildProtectedSrcDoc(rawHtml));
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      const isPermDenied = /permission|insufficient|MISSING_OR_INSUFFICIENT/i.test(rawMsg);
       setPayloadError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'অ্যানিমেশনটি লোড করা যায়নি। আবার চেষ্টা করুন।',
+        isPermDenied
+          ? 'এই অ্যানিমেশনটি প্রিমিয়াম প্যাকের অন্তর্ভুক্ত — দেখতে আগে স্টোর থেকে আনলক করুন।'
+          : rawMsg && !rawMsg.trim().startsWith('{')
+            ? rawMsg
+            : 'অ্যানিমেশনটি লোড করা যায়নি। আবার চেষ্টা করুন।',
       );
     } finally {
       setLoadingPayload(false);
@@ -1493,32 +1535,44 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                     </button>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {playerNav.upNext.map((nextItem) => (
-                      <button
-                        key={nextItem.id}
-                        type="button"
-                        onClick={() => void handleOpenPlayer(nextItem)}
-                        className="group surface-card flex flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-brass-line cursor-pointer"
-                      >
-                        <AnimationVisualStage
-                          title={nextItem.title}
-                          topic={nextItem.topic}
-                          thumbnailUrl={nextItem.thumbnailUrl}
-                          emoji={nextItem.emoji}
-                          duration={nextItem.duration}
-                          isWatched={watchedIdSet.has(nextItem.id)}
-                          compact
-                        />
-                        <div className="p-2.5 space-y-0.5">
-                          <p className="text-xs font-bold text-ink line-clamp-1 leading-snug">
-                            {nextItem.title}
-                          </p>
-                          <p className="text-[10.5px] text-ink-soft truncate tabular-nums">
-                            {nextItem.topic} · {toBanglaDigits(nextItem.viewCount)} ভিউ
-                          </p>
-                        </div>
-                      </button>
-                    ))}
+                    {playerNav.upNext.map((nextItem) => {
+                      const nextLock = getLockingBundle(nextItem.id);
+                      const nextAdminLock = isAdmin ? getPaidBundleForAnim(nextItem.id) : null;
+                      return (
+                        <button
+                          key={nextItem.id}
+                          type="button"
+                          onClick={() => void handleOpenPlayer(nextItem)}
+                          className="group surface-card flex flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-brass-line cursor-pointer"
+                        >
+                          <div className="relative">
+                            <AnimationVisualStage
+                              title={nextItem.title}
+                              topic={nextItem.topic}
+                              thumbnailUrl={nextItem.thumbnailUrl}
+                              emoji={nextItem.emoji}
+                              duration={nextItem.duration}
+                              isWatched={watchedIdSet.has(nextItem.id)}
+                              compact
+                            />
+                            {(nextLock || nextAdminLock) && (
+                              <span className="absolute left-1.5 bottom-1.5 z-10 inline-flex items-center gap-1 rounded-md bg-[#0d2a20]/90 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#f0d07a] shadow-sm">
+                                <Lock className="h-2.5 w-2.5" />
+                                {nextLock ? `৳${toBanglaDigits(nextLock.priceBdt)}` : 'লকড'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="p-2.5 space-y-0.5">
+                            <p className="text-xs font-bold text-ink line-clamp-1 leading-snug">
+                              {nextItem.title}
+                            </p>
+                            <p className="text-[10.5px] text-ink-soft truncate tabular-nums">
+                              {nextItem.topic} · {toBanglaDigits(nextItem.viewCount)} ভিউ
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -1733,14 +1787,16 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
               </div>
               <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                 {bundles.map((bundle) => {
-                  const owned = isAdmin || bundle.priceBdt <= 0 || ownedBundleIds.has(bundle.id);
+                  const isPaid = bundle.priceBdt > 0;
+                  const userOwned = !isPaid || ownedBundleIds.has(bundle.id);
+                  const canFilter = isAdmin || userOwned;
                   const selected = activeBundle?.id === bundle.id;
                   return (
                     <button
                       key={bundle.id}
                       type="button"
                       onClick={() => {
-                        if (owned) {
+                        if (canFilter) {
                           setActiveBundle(selected ? null : bundle);
                           setActiveTopic('all');
                         } else {
@@ -1755,14 +1811,18 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                     >
                       <span
                         className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${
-                          owned
+                          !isPaid || (userOwned && !isAdmin)
                             ? selected
                               ? 'bg-white/15 text-[#f0d07a]'
                               : 'bg-emerald-tint text-emerald-brand'
                             : 'bg-emerald-deep text-[#f0d07a]'
                         }`}
                       >
-                        {owned ? <Film className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                        {!isPaid || (userOwned && !isAdmin) ? (
+                          <Film className="h-3.5 w-3.5" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5" />
+                        )}
                       </span>
                       <div className="min-w-0">
                         <p className="text-[12px] font-extrabold leading-tight whitespace-nowrap max-w-[180px] truncate">
@@ -1774,7 +1834,13 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                           }`}
                         >
                           {toBanglaDigits(bundle.animationIds.length)}টি লেসন ·{' '}
-                          {owned ? 'আনলকড' : `৳${toBanglaDigits(bundle.priceBdt)}`}
+                          {!isPaid
+                            ? 'ফ্রি'
+                            : isAdmin
+                              ? `৳${toBanglaDigits(bundle.priceBdt)} (লকড)`
+                              : userOwned
+                                ? 'আনলকড'
+                                : `৳${toBanglaDigits(bundle.priceBdt)}`}
                         </p>
                       </div>
                     </button>
@@ -1910,7 +1976,10 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
           )}
 
           {/* Cinema Spotlight Hero (Featured Lesson when browsing All) */}
-          {featuredItem && (
+          {featuredItem && (() => {
+            const featuredUserLock = getLockingBundle(featuredItem.id);
+            const featuredAdminLock = isAdmin ? getPaidBundleForAnim(featuredItem.id) : null;
+            return (
             <section className="hero-surface group relative overflow-hidden rounded-3xl p-4 sm:p-6 text-white shadow-[0_18px_40px_-16px_rgba(6,78,59,0.48)]">
               <div
                 aria-hidden="true"
@@ -1919,8 +1988,21 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
               <div className="relative z-10 grid grid-cols-1 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] gap-5 md:gap-6 items-center">
                 <div className="space-y-3 min-w-0">
                   <p className="inline-flex items-center gap-1.5 text-[11.5px] font-bold tracking-wide text-[#f3d47d]">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>নির্বাচিত অ্যানিমেশন লেসন</span>
+                    {featuredUserLock || featuredAdminLock ? (
+                      <>
+                        <Lock className="h-3.5 w-3.5" />
+                        <span>
+                          {featuredUserLock
+                            ? `প্রিমিয়াম প্যাক · ৳${toBanglaDigits(featuredUserLock.priceBdt)}`
+                            : `লকড প্যাক (অ্যাডমিন প্রিভিউ) · ৳${toBanglaDigits(featuredAdminLock!.priceBdt)}`}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>নির্বাচিত অ্যানিমেশন লেসন</span>
+                      </>
+                    )}
                   </p>
                   <h2 className="text-xl sm:text-2xl lg:text-[26px] font-bold text-white leading-snug">
                     {featuredItem.title}
@@ -1941,8 +2023,17 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                       onClick={() => void handleOpenPlayer(featuredItem)}
                       className="btn-brass h-10 px-5 text-xs sm:text-sm font-extrabold"
                     >
-                      <Play className="h-4 w-4 fill-current" />
-                      এখনই দেখুন
+                      {featuredUserLock ? (
+                        <>
+                          <Lock className="h-4 w-4" />
+                          {storeEnabledForUsers ? 'প্যাক আনলক করুন' : 'লক করা আছে'}
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-4 w-4 fill-current" />
+                          {featuredAdminLock ? 'প্রিভিউ দেখুন (লকড)' : 'এখনই দেখুন'}
+                        </>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -1962,7 +2053,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleOpenPlayer(featuredItem)}
-                  className="block w-full overflow-hidden rounded-2xl border border-[#f3d47d]/35 shadow-[0_14px_32px_rgba(0,0,0,0.34)] transition-transform duration-300 group-hover:scale-[1.015] cursor-pointer text-left"
+                  className="relative block w-full overflow-hidden rounded-2xl border border-[#f3d47d]/35 shadow-[0_14px_32px_rgba(0,0,0,0.34)] transition-transform duration-300 group-hover:scale-[1.015] cursor-pointer text-left"
                   aria-label={`${featuredItem.title} চালু করুন`}
                 >
                   <AnimationVisualStage
@@ -1974,10 +2065,19 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                     isNew={isNewAnimation(featuredItem.createdAtMs)}
                     isWatched={watchedIdSet.has(featuredItem.id)}
                   />
+                  {(featuredUserLock || featuredAdminLock) && (
+                    <span className="absolute left-2.5 bottom-2.5 z-10 inline-flex items-center gap-1 rounded-lg bg-[#0d2a20]/92 px-2.5 py-1 text-[11px] font-extrabold text-[#f0d07a] shadow-sm backdrop-blur-xs">
+                      <Lock className="h-3 w-3" />
+                      {featuredUserLock
+                        ? `প্যাক লকড · ৳${toBanglaDigits(featuredUserLock.priceBdt)}`
+                        : 'লকড (অ্যাডমিন)'}
+                    </span>
+                  )}
                 </button>
               </div>
             </section>
-          )}
+            );
+          })()}
 
           {/* Compact Standard Video & Picture Card Grid */}
           {gridItems.length > 0 && (
@@ -2024,12 +2124,26 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                           isNew={showNew}
                           isWatched={watchedIdSet.has(item.id)}
                         />
-                        {getLockingBundle(item.id) && (
-                          <span className="absolute left-2 bottom-2 z-10 inline-flex items-center gap-1 rounded-lg bg-[#0d2a20]/90 px-2 py-0.5 text-[10px] font-extrabold text-[#f0d07a] shadow-sm backdrop-blur-xs">
-                            <Lock className="h-2.5 w-2.5" />
-                            প্যাক লকড
-                          </span>
-                        )}
+                        {(() => {
+                          const userLock = getLockingBundle(item.id);
+                          const adminLock = isAdmin ? getPaidBundleForAnim(item.id) : null;
+                          if (!userLock && !adminLock) return null;
+                          return (
+                            <span
+                              title={
+                                adminLock
+                                  ? `অ্যাডমিন প্রিভিউ — "${adminLock.title}" প্যাকে সাধারণ শিক্ষার্থীদের জন্য লকড`
+                                  : `এই লেসনটি "${userLock!.title}" প্যাকের অন্তর্ভুক্ত`
+                              }
+                              className="absolute left-2 bottom-2 z-10 inline-flex items-center gap-1 rounded-lg bg-[#0d2a20]/90 px-2 py-0.5 text-[10px] font-extrabold text-[#f0d07a] shadow-sm backdrop-blur-xs"
+                            >
+                              <Lock className="h-2.5 w-2.5" />
+                              {userLock
+                                ? `লকড · ৳${toBanglaDigits(userLock.priceBdt)}`
+                                : 'লকড (অ্যাডমিন)'}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <div className="p-2.5 sm:p-3 flex-1 flex flex-col justify-between gap-1">

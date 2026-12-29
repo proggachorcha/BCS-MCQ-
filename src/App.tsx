@@ -145,6 +145,7 @@ import { ReportMistakeModal } from './components/ReportMistakeModal';
 import { ContestView } from './components/ContestView';
 import { BlogModal } from './components/BlogModal';
 import { AnimationGalleryModal } from './components/AnimationGalleryModal';
+import { clearAnimationPayloadCache } from './lib/animationsApi';
 import { DigitalStoreView } from './components/DigitalStoreView';
 import { fetchStoreConfig, type StoreProduct } from './lib/storeApi';
 import { GameRoomModal } from './components/GameRoomModal';
@@ -1469,6 +1470,7 @@ export default function App() {
       .then((cfg) => setStoreVisible(Boolean(cfg.storeVisible)))
       .catch(() => {});
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      clearAnimationPayloadCache();
       setUser(nextUser);
       setAvatarFailed(false);
       setAuthReady(true);

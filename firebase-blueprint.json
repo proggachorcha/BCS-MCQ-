@@ -1440,6 +1440,21 @@
         "grantedBy",
         "grantedAt"
       ]
+    },
+    "AnimationLock": {
+      "title": "AnimationLock",
+      "description": "Owner-admin-maintained lock index mapping a paid animation ID to the published paid animation bundle IDs that unlock it.",
+      "type": "object",
+      "properties": {
+        "productIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 },
+          "maxItems": 10
+        },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productIds", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -1622,6 +1637,10 @@
     "/users/{userId}/purchases/{productId}": {
       "schema": { "$ref": "#/entities/UserPurchase" },
       "description": "Per-user unlocked product entitlements; readable by owner/admin, writable strictly by owner admin."
+    },
+    "/animationLocks/{animationId}": {
+      "schema": { "$ref": "#/entities/AnimationLock" },
+      "description": "Server-enforced lock index for paid animation bundles; readable individually, listed/written strictly by owner admin."
     }
   }
 }

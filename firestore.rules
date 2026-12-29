@@ -989,6 +989,42 @@ service cloud.firestore {
         && data.grantedAt is timestamp;
     }
 
+    function isValidAnimationLock(data) {
+      return data.keys().hasAll(['productIds', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['productIds', 'updatedBy', 'updatedAt'])
+        && data.productIds is list
+        && data.productIds.size() >= 1
+        && data.productIds.size() <= 10
+        && data.productIds[0] is string
+        && isValidId(data.productIds[0])
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function hasPurchaseForLock(lockData) {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[0]))
+        || (lockData.productIds.size() > 1
+            && lockData.productIds[1] is string
+            && isValidId(lockData.productIds[1])
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[1])))
+        || (lockData.productIds.size() > 2
+            && lockData.productIds[2] is string
+            && isValidId(lockData.productIds[2])
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[2])))
+        || (lockData.productIds.size() > 3
+            && lockData.productIds[3] is string
+            && isValidId(lockData.productIds[3])
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[3])))
+      );
+    }
+
+    function canReadAnimationPayload(animationId) {
+      return isAdmin()
+        || !exists(/databases/$(database)/documents/animationLocks/$(animationId))
+        || hasPurchaseForLock(get(/databases/$(database)/documents/animationLocks/$(animationId)).data);
+    }
+
     // ---------- /users/{userId} (Strict PII Isolation) ----------
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -1187,9 +1223,20 @@ service cloud.firestore {
       allow delete: if isValidId(animationId) && isAdmin();
     }
 
-    // ---------- /animationPayloads/{animationId} (Lazy Get-Only HTML Body, List Blocked, Owner-Admin Write) ----------
-    match /animationPayloads/{animationId} {
+    // ---------- /animationLocks/{animationId} (Paid Bundle Lock Index, Owner-Admin Write Only) ----------
+    match /animationLocks/{animationId} {
       allow get: if isValidId(animationId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(animationId)
+        && isAdmin()
+        && isValidAnimationLock(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(animationId) && isAdmin();
+    }
+
+    // ---------- /animationPayloads/{animationId} (Lazy Get-Only HTML Body, Purchase-Enforced When Locked) ----------
+    match /animationPayloads/{animationId} {
+      allow get: if isValidId(animationId) && canReadAnimationPayload(animationId);
       allow list: if false;
       allow create, update: if isValidId(animationId)
         && isAdmin()

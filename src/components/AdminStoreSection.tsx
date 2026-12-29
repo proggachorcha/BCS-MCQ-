@@ -10,6 +10,7 @@ import {
   Film,
   Image as ImageIcon,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -46,6 +47,7 @@ import {
   rejectStoreOrder,
   saveStoreConfig,
   setStoreVisibility,
+  syncAllAnimationLocksAdmin,
   upsertStoreProduct,
   type PaymentAccountType,
   type StoreConfig,
@@ -150,6 +152,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const [manualUid, setManualUid] = useState('');
   const [manualProductId, setManualProductId] = useState('');
   const [grantingManual, setGrantingManual] = useState(false);
+  const [syncingLocks, setSyncingLocks] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<ProductDraft>(emptyDraft('animation_bundle'));
@@ -418,6 +421,21 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       onToast(formatStoreError(err, 'আনলক করা যায়নি। UID ও অনুমতি যাচাই করুন।'));
     } finally {
       setGrantingManual(false);
+    }
+  };
+
+  const handleSyncLocks = async () => {
+    setSyncingLocks(true);
+    try {
+      const { lockedCount, unlockedCount } = await syncAllAnimationLocksAdmin();
+      onToast(
+        `লক সিঙ্ক সম্পন্ন: ${toBanglaDigits(lockedCount)}টি অ্যানিমেশন লকড` +
+          (unlockedCount > 0 ? `, ${toBanglaDigits(unlockedCount)}টি আনলকড` : ''),
+      );
+    } catch (err) {
+      onToast(formatStoreError(err, 'লক সিঙ্ক করা যায়নি।'));
+    } finally {
+      setSyncingLocks(false);
     }
   };
 
@@ -944,7 +962,31 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
 
       {/* Sub-tab 2: Products & Bundles */}
       {subTab === 'products' && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="space-y-3">
+          {products.some((p) => p.type === 'animation_bundle') && (
+            <div className="surface-card flex flex-col gap-2.5 rounded-2xl border border-emerald-brand/25 bg-emerald-tint/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-brand" />
+                <p className="text-[11.5px] leading-relaxed text-ink-muted">
+                  <strong className="text-ink">সার্ভার-সাইড অ্যানিমেশন লক:</strong> প্রকাশিত পেইড বান্ডেলের অ্যানিমেশনগুলো স্বয়ংক্রিয়ভাবে লক থাকে। আগের কোনো বান্ডেলের লক আপডেট করতে একবার সিঙ্ক করুন।
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={syncingLocks}
+                onClick={() => void handleSyncLocks()}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-3.5 py-2 text-xs font-extrabold text-[#f0d07a] hover:brightness-110 cursor-pointer disabled:opacity-60"
+              >
+                {syncingLocks ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
+                লক সিঙ্ক করুন
+              </button>
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {products.length === 0 ? (
             <div className="surface-card sm:col-span-2 lg:col-span-3 rounded-3xl p-8 text-center">
               <ShoppingBag className="mx-auto h-9 w-9 text-brass/80" />
@@ -1014,6 +1056,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
               </article>
             ))
           )}
+          </div>
         </div>
       )}
 
@@ -1589,6 +1632,13 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                           <option value="draft">ড্রাফট (লুকানো)</option>
                         </select>
                       </div>
+                      {draft.type === 'animation_bundle' &&
+                        Number(draft.priceBdt) > 0 &&
+                        draft.status === 'draft' && (
+                          <p className="rounded-xl border border-warn-line bg-warn-bg px-2.5 py-1.5 text-[10.5px] font-semibold text-warn">
+                            ড্রাফট অবস্থায় অ্যানিমেশন লক হবে না — লক চালু করতে স্ট্যাটাস &quot;প্রকাশিত (লাইভ)&quot; করুন।
+                          </p>
+                        )}
                       <label className="flex items-center justify-between text-xs font-bold text-ink cursor-pointer">
                         <span>জনপ্রিয় / ফিচার্ড হিসেবে দেখান</span>
                         <input

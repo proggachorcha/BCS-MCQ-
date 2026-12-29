@@ -280,6 +280,10 @@ const PAYLOAD_COLLECTION = 'animationPayloads';
 // Session memory cache so replaying an animation costs zero extra Firestore reads
 const payloadMemoryCache = new Map<string, string>();
 
+export function clearAnimationPayloadCache(): void {
+  payloadMemoryCache.clear();
+}
+
 export function getUtf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length;
 }
