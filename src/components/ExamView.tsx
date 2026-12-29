@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Archive,
   ArrowLeft,
   ArrowRight,
   Award,
@@ -21,9 +22,9 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  Sparkles,
   Swords,
   Timer,
-  Users,
   X,
   XCircle,
   ChevronDown,
@@ -97,7 +98,8 @@ interface ExamViewProps {
   readyCompletions?: Record<string, ReadyTestCompletion>;
   onStartReadyModelTest?: (set: ReadyModelTestSet, mode: 'practice' | 'exam') => void;
   onOpenOmr?: () => void;
-  onOpenSquadRoom?: () => void;
+  onOpenBcsArchive?: () => void;
+  onOpenAiTutor?: (question: Question) => void;
 }
 
 type ReviewFilter = 'all' | 'wrong' | 'skipped' | 'correct';
@@ -138,7 +140,8 @@ export const ExamView: React.FC<ExamViewProps> = ({
   readyCompletions = {},
   onStartReadyModelTest,
   onOpenOmr,
-  onOpenSquadRoom,
+  onOpenBcsArchive,
+  onOpenAiTutor,
 }) => {
   const [readyShuffleSeed, setReadyShuffleSeed] = useState<number>(() =>
     loadReadyTestShuffleSeed(),
@@ -1390,7 +1393,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
 
                     {(() => {
                       const cleanExp = cleanExplanationText(q.exp);
-                      if (!cleanExp && !onReportMistake) return null;
+                      if (!cleanExp && !onReportMistake && !onOpenAiTutor) return null;
                       return (
                         <div className="mt-3 pt-2.5 border-t border-line/60 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1416,24 +1419,37 @@ export const ExamView: React.FC<ExamViewProps> = ({
                               <span />
                             )}
 
-                            {onReportMistake && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onReportMistake({
-                                    questionId: q.id,
-                                    questionCat: q.cat,
-                                    questionText: q.q,
-                                    questionRef: `ফলাফল রিভিউ · ${q.cat} · প্রশ্ন #${idx + 1}`,
-                                    source: 'review',
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-ink-soft hover:bg-bad-bg hover:text-bad transition-colors cursor-pointer"
-                              >
-                                <Flag className="h-3 w-3" />
-                                <span>ভুল রিপোর্ট</span>
-                              </button>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {onOpenAiTutor && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenAiTutor(q)}
+                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-emerald-brand hover:bg-emerald-tint/60 transition-colors cursor-pointer"
+                                >
+                                  <Sparkles className="h-3 w-3" />
+                                  <span>AI দিয়ে বুঝুন</span>
+                                </button>
+                              )}
+
+                              {onReportMistake && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onReportMistake({
+                                      questionId: q.id,
+                                      questionCat: q.cat,
+                                      questionText: q.q,
+                                      questionRef: `ফলাফল রিভিউ · ${q.cat} · প্রশ্ন #${idx + 1}`,
+                                      source: 'review',
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-ink-soft hover:bg-bad-bg hover:text-bad transition-colors cursor-pointer"
+                                >
+                                  <Flag className="h-3 w-3" />
+                                  <span>ভুল রিপোর্ট</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
                           {cleanExp && isExpOpen && (
                             <div className="rounded-xl border border-brass-line bg-brass-tint px-3.5 py-2.5 text-sm leading-relaxed text-ink whitespace-pre-wrap">
@@ -1568,8 +1584,8 @@ export const ExamView: React.FC<ExamViewProps> = ({
   const hasReadyTab = Boolean(onStartReadyModelTest && readyModelTests.length > 0);
   const hasSpecialTab = Boolean(
     (onStartBcs200Mock && questions.length > 0) ||
-    (onOpenSquadRoom && questions.length >= 5) ||
-    (onOpenOmr && questions.length > 0),
+    (onOpenOmr && questions.length > 0) ||
+    (onOpenBcsArchive && questions.length > 0),
   );
   const effectiveTab =
     setupTab === 'ready' && !hasReadyTab
@@ -2084,29 +2100,28 @@ export const ExamView: React.FC<ExamViewProps> = ({
                   </button>
                 </div>
               )}
-
-              {onOpenSquadRoom && questions.length >= 5 && (
-                <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-emerald-brand/30 bg-gradient-to-br from-emerald-tint/75 via-surface to-surface p-4 text-ink shadow-xs">
+              {onOpenBcsArchive && questions.length > 0 && (
+                <div className="surface-card flex flex-col justify-between gap-4 rounded-2xl border border-line bg-surface p-4 text-ink shadow-xs">
                   <div className="space-y-2.5">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-deep text-[#ffd95a]">
-                      <Users className="h-5 w-5" />
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-tint border border-emerald-brand/25 text-emerald-brand">
+                      <Archive className="h-5 w-5" />
                     </div>
                     <div>
-                      <h3 className="text-[14.5px] font-extrabold leading-snug text-emerald-deep dark:text-ink">
-                        স্কোয়াড / গ্রুপ কুইজ রুম (৪–১০ জন)
+                      <h3 className="text-[14.5px] font-bold leading-snug">
+                        BCS বিগত সালের আর্কাইভ
                       </h3>
-                      <p className="mt-1 text-xs text-ink-muted leading-snug">
-                        ৪ সংখ্যার লাইভ কোডে বন্ধুদের সাথে একসাথে ফাস্ট-ফিঙ্গার ম্যাচ খেলুন
+                      <p className="mt-1 text-xs text-ink-soft leading-snug">
+                        সালভিত্তিক প্রশ্ন, রিপিট বিশ্লেষণ ও বিষয়ভিত্তিক অনুশীলন ও প্রিন্ট
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={onOpenSquadRoom}
-                    className="btn-primary w-full min-h-[40px] px-4 text-xs font-bold cursor-pointer"
+                    onClick={onOpenBcsArchive}
+                    className="btn-secondary w-full min-h-[40px] px-4 text-xs font-bold cursor-pointer"
                   >
-                    <Users className="h-4 w-4" />
-                    স্কোয়াড রুম খুলুন
+                    <Archive className="h-4 w-4" />
+                    আর্কাইভ খুলুন
                   </button>
                 </div>
               )}

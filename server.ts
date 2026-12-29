@@ -32,23 +32,36 @@ interface AuthedAdminRequest extends Request {
   adminUid?: string;
 }
 
-async function requireOwnerAdmin(
-  req: AuthedAdminRequest,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
+interface AuthedUserRequest extends Request {
+  userEmail?: string;
+  userUid?: string;
+  isOwnerAdmin?: boolean;
+}
+
+async function verifyFirebaseIdToken(
+  req: Request,
+): Promise<
+  | { ok: true; uid: string; email: string; emailVerified: boolean }
+  | { ok: false; status: number; error: string }
+> {
   const authHeader = req.headers.authorization || '';
   const match = /^Bearer\s+(.+)$/i.exec(authHeader);
   const idToken = match?.[1]?.trim();
 
   if (!idToken) {
-    res.status(401).json({ error: 'অনুমোদিত সেশন টোকেন পাওয়া যায়নি। আবার অ্যাডমিন লগইন করুন।' });
-    return;
+    return {
+      ok: false,
+      status: 401,
+      error: 'অনুমোদিত সেশন টোকেন পাওয়া যায়নি। আবার লগইন করুন।',
+    };
   }
 
   if (!FIREBASE_WEB_API_KEY) {
-    res.status(500).json({ error: 'সার্ভারে Firebase কনফিগ লোড করা যায়নি।' });
-    return;
+    return {
+      ok: false,
+      status: 500,
+      error: 'সার্ভারে Firebase কনফিগ লোড করা যায়নি।',
+    };
   }
 
   try {
@@ -62,28 +75,76 @@ async function requireOwnerAdmin(
     );
 
     if (!verifyRes.ok) {
-      res.status(401).json({ error: 'সেশনের মেয়াদ শেষ বা টোকেন অবৈধ। আবার লগইন করুন।' });
-      return;
+      return {
+        ok: false,
+        status: 401,
+        error: 'সেশনের মেয়াদ শেষ বা টোকেন অবৈধ। আবার লগইন করুন।',
+      };
     }
 
     const payload = (await verifyRes.json()) as {
-      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean; disabled?: boolean }>;
     };
     const user = payload.users?.[0];
     const email = (user?.email || '').trim().toLowerCase();
 
-    if (!user?.localId || user.emailVerified !== true || email !== OWNER_ADMIN_EMAIL) {
-      res.status(403).json({ error: 'শুধুমাত্র যাচাইকৃত মূল অ্যাডমিন এই AI টুল ব্যবহার করতে পারবেন।' });
-      return;
+    if (!user?.localId || user.disabled) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'বৈধ ব্যবহারকারীর সেশন পাওয়া যায়নি।',
+      };
     }
 
-    req.adminUid = user.localId;
-    req.adminEmail = email;
-    next();
+    return {
+      ok: true,
+      uid: user.localId,
+      email,
+      emailVerified: user.emailVerified === true,
+    };
   } catch (err) {
-    console.error('Admin token verification failed:', err);
-    res.status(500).json({ error: 'অ্যাডমিন যাচাই করতে সার্ভারে সমস্যা হয়েছে।' });
+    console.error('Firebase token verification failed:', err);
+    return {
+      ok: false,
+      status: 500,
+      error: 'ব্যবহারকারী যাচাই করতে সার্ভারে সমস্যা হয়েছে।',
+    };
   }
+}
+
+async function requireSignedInUser(
+  req: AuthedUserRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const verified = await verifyFirebaseIdToken(req);
+  if (!verified.ok) {
+    res.status(verified.status).json({ error: verified.error });
+    return;
+  }
+  req.userUid = verified.uid;
+  req.userEmail = verified.email;
+  req.isOwnerAdmin = verified.emailVerified && verified.email === OWNER_ADMIN_EMAIL;
+  next();
+}
+
+async function requireOwnerAdmin(
+  req: AuthedAdminRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const verified = await verifyFirebaseIdToken(req);
+  if (!verified.ok) {
+    res.status(verified.status).json({ error: verified.error });
+    return;
+  }
+  if (!verified.emailVerified || verified.email !== OWNER_ADMIN_EMAIL) {
+    res.status(403).json({ error: 'শুধুমাত্র যাচাইকৃত মূল অ্যাডমিন এই AI টুল ব্যবহার করতে পারবেন।' });
+    return;
+  }
+  req.adminUid = verified.uid;
+  req.adminEmail = verified.email;
+  next();
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -493,6 +554,348 @@ async function startServer(): Promise<void> {
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, aiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()) });
+  });
+
+  // Per-UID rate limiting & daily quota for AI Tutor Chat (Pro gating hook ready for Phase 2)
+  const TUTOR_STANDARD_DAILY_LIMIT = 40;
+  const TUTOR_ADMIN_DAILY_LIMIT = 250;
+  const TUTOR_RPM_LIMIT = 12;
+  const tutorDailyUsage = new Map<string, { dayKey: string; count: number }>();
+  const tutorMinuteHits = new Map<string, number[]>();
+
+  function getTutorDayKey(): string {
+    // Bangladesh time (UTC+6) day key
+    const bdMs = Date.now() + 6 * 60 * 60 * 1000;
+    return new Date(bdMs).toISOString().slice(0, 10);
+  }
+
+  function getTutorQuotaSnapshot(uid: string, isOwnerAdmin: boolean) {
+    const dayKey = getTutorDayKey();
+    const limit = isOwnerAdmin ? TUTOR_ADMIN_DAILY_LIMIT : TUTOR_STANDARD_DAILY_LIMIT;
+    const entry = tutorDailyUsage.get(uid);
+    const used = entry && entry.dayKey === dayKey ? entry.count : 0;
+    return {
+      dayKey,
+      used,
+      limit,
+      remaining: Math.max(0, limit - used),
+    };
+  }
+
+  function consumeTutorRateAndQuota(
+    uid: string,
+    isOwnerAdmin: boolean,
+  ): { ok: true; quota: ReturnType<typeof getTutorQuotaSnapshot> } | { ok: false; status: number; error: string } {
+    const now = Date.now();
+    const hits = (tutorMinuteHits.get(uid) || []).filter((ts) => now - ts < 60_000);
+    if (hits.length >= TUTOR_RPM_LIMIT) {
+      return {
+        ok: false,
+        status: 429,
+        error: 'খুব দ্রুত অনেক বার্তা পাঠানো হয়েছে। অনুগ্রহ করে ১ মিনিট অপেক্ষা করুন।',
+      };
+    }
+
+    const snap = getTutorQuotaSnapshot(uid, isOwnerAdmin);
+    if (snap.used >= snap.limit) {
+      return {
+        ok: false,
+        status: 429,
+        error: `আজকের দৈনিক সীমা (${snap.limit}টি বার্তা) পূর্ণ হয়েছে। আগামীকাল আবার নতুন সীমা চালু হবে।`,
+      };
+    }
+
+    hits.push(now);
+    tutorMinuteHits.set(uid, hits);
+    tutorDailyUsage.set(uid, { dayKey: snap.dayKey, count: snap.used + 1 });
+
+    // Prune stale daily entries if map grows large
+    if (tutorDailyUsage.size > 2000) {
+      for (const [k, v] of tutorDailyUsage.entries()) {
+        if (v.dayKey !== snap.dayKey) tutorDailyUsage.delete(k);
+      }
+    }
+
+    return {
+      ok: true,
+      quota: {
+        dayKey: snap.dayKey,
+        used: snap.used + 1,
+        limit: snap.limit,
+        remaining: Math.max(0, snap.limit - (snap.used + 1)),
+      },
+    };
+  }
+
+  app.get('/api/ai/tutor-quota', requireSignedInUser, (req: AuthedUserRequest, res: Response) => {
+    const uid = req.userUid || '';
+    const quota = getTutorQuotaSnapshot(uid, Boolean(req.isOwnerAdmin));
+    res.json({
+      aiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+      ...quota,
+    });
+  });
+
+  type TutorMode = 'tutor' | 'math' | 'mnemonic' | 'current';
+
+  app.post('/api/ai/tutor-chat', requireSignedInUser, async (req: AuthedUserRequest, res: Response) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'সার্ভারে GEMINI_API_KEY সেট করা নেই। Settings > Secrets প্যানেলে API কী যুক্ত করুন।',
+      });
+      return;
+    }
+
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const message = typeof rawBody.message === 'string' ? rawBody.message.trim().slice(0, 2000) : '';
+    if (!message) {
+      res.status(400).json({ error: 'অনুগ্রহ করে আপনার প্রশ্ন বা বার্তা লিখুন।' });
+      return;
+    }
+
+    const rawMode = typeof rawBody.mode === 'string' ? rawBody.mode.trim() : 'tutor';
+    const mode: TutorMode =
+      rawMode === 'math' || rawMode === 'mnemonic' || rawMode === 'current' ? rawMode : 'tutor';
+
+    const rawHistory = Array.isArray(rawBody.history) ? rawBody.history : [];
+    const historyTurns = rawHistory
+      .slice(-10)
+      .map((item) => {
+        const rec = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+        const role = rec.role === 'assistant' ? 'assistant' : rec.role === 'user' ? 'user' : null;
+        const text = typeof rec.text === 'string' ? rec.text.trim().slice(0, 2000) : '';
+        return role && text ? { role, text } : null;
+      })
+      .filter((x): x is { role: 'user' | 'assistant'; text: string } => x !== null);
+
+    let questionContextBlock = '';
+    if (rawBody.questionContext && typeof rawBody.questionContext === 'object') {
+      const qc = rawBody.questionContext as Record<string, unknown>;
+      const qText = typeof qc.q === 'string' ? qc.q.trim().slice(0, 1200) : '';
+      const qCat = typeof qc.cat === 'string' ? qc.cat.trim().slice(0, 120) : '';
+      const qExp = typeof qc.exp === 'string' ? qc.exp.trim().slice(0, 1500) : '';
+      const qOpts = Array.isArray(qc.opts)
+        ? qc.opts.slice(0, 4).map((o) => String(o ?? '').trim().slice(0, 300)).filter(Boolean)
+        : [];
+      const qAns = typeof qc.ans === 'number' && Number.isFinite(qc.ans) ? Math.floor(qc.ans) : -1;
+      const letters = ['ক', 'খ', 'গ', 'ঘ'];
+      if (qText) {
+        questionContextBlock = [
+          'আলোচ্য BCS প্রশ্ন (প্রসঙ্গ):',
+          qCat ? `বিষয়: ${qCat}` : '',
+          `প্রশ্ন: ${qText}`,
+          qOpts.length
+            ? `অপশন:\n${qOpts.map((opt, idx) => `${letters[idx] || idx + 1}) ${opt}`).join('\n')}`
+            : '',
+          qAns >= 0 && qAns < qOpts.length
+            ? `সঠিক উত্তর: ${letters[qAns] || qAns + 1}) ${qOpts[qAns]}`
+            : '',
+          qExp ? `সংক্ষিপ্ত নোট: ${qExp}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+      }
+    }
+
+    const uid = req.userUid || '';
+    const gate = consumeTutorRateAndQuota(uid, Boolean(req.isOwnerAdmin));
+    if (!gate.ok) {
+      res.status(gate.status).json({ error: gate.error });
+      return;
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const modeGuidance: Record<TutorMode, string> = {
+      tutor:
+        'Provide clear, well-structured BCS Preliminary and Written preparation explanations. When explaining an MCQ, clarify why the correct option is right and briefly why tricky distractors are wrong.',
+      math:
+        'Focus on BCS Mathematics and Mental Ability. Show BOTH: (1) Step-by-step conceptual solution, and (2) Fast exam-hall shortcut/trick in clean plain text math notation.',
+      mnemonic:
+        'Focus on high-retention memory techniques, Bengali mnemonics (ছন্দ/সূত্র), comparison tables/lists for confusing facts, and common exam traps.',
+      current:
+        `Today is ${todayIso}. Use Google Search when verifying recent Bangladesh or global current affairs, recent budgets, awards, summits, appointments, and rankings. Cite verified facts accurately.`,
+    };
+
+    const systemInstruction = [
+      'You are "প্রজ্ঞাচর্চা AI টিউটর", a dedicated, friendly, and authoritative Bangladesh BCS & competitive exam mentor.',
+      'Respond primarily in clear, natural, scholarly Bengali (use English terms only where standard in English grammar, IT, or BCS terminology).',
+      'Be accurate, concise yet thorough, and structured with clean short headings and bullet points where helpful.',
+      'Never fabricate historical dates, constitutional articles, or current affairs stats. If unsure, say so clearly.',
+      modeGuidance[mode],
+    ].join(' ');
+
+    const promptSections: string[] = [];
+    if (questionContextBlock) {
+      promptSections.push(questionContextBlock);
+    }
+    if (historyTurns.length > 0) {
+      const formattedHistory = historyTurns
+        .map((t) => `${t.role === 'user' ? 'শিক্ষার্থী' : 'টিউটর'}: ${t.text}`)
+        .join('\n\n');
+      promptSections.push(`পূর্ববর্তী কথোপকথন:\n${formattedHistory}`);
+    }
+    promptSections.push(`শিক্ষার্থীর বর্তমান প্রশ্ন:\n${message}`);
+    const composedInput = promptSections.join('\n\n---\n\n');
+
+    const useSearchTool = mode === 'current';
+
+    // Anti-buffering headers for real-time low-latency SSE streaming
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    res.write(': connected\n\n');
+    if (typeof (res as any).flush === 'function') {
+      (res as any).flush();
+    }
+
+    const sendSse = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        if (typeof (res as any).flush === 'function') {
+          (res as any).flush();
+        }
+      }
+    };
+
+    const abortController = new AbortController();
+    req.on('close', () => {
+      abortController.abort();
+    });
+
+    // Fast low-latency model cascade: Helium (ultra-fast) -> Flash-Lite -> Hydrogen fallback
+    const TUTOR_FAST_MODEL = 'gemini-helium';
+    const TUTOR_LITE_MODEL = 'gemini-3.5-flash-lite';
+    const TUTOR_HEAVY_MODEL = 'gemini-4-hydrogen';
+
+    const preferredThinking: 'minimal' | 'low' = mode === 'math' ? 'low' : 'minimal';
+
+    const attempts: Array<{
+      model: string;
+      thinkingLevel?: 'minimal' | 'low';
+      useTools: boolean;
+    }> = [
+      { model: TUTOR_FAST_MODEL, thinkingLevel: preferredThinking, useTools: useSearchTool },
+      { model: TUTOR_LITE_MODEL, useTools: useSearchTool },
+      ...(useSearchTool
+        ? [{ model: TUTOR_FAST_MODEL, thinkingLevel: 'minimal' as const, useTools: false }]
+        : []),
+      { model: TUTOR_HEAVY_MODEL, thinkingLevel: 'low' as const, useTools: false },
+    ];
+
+    let delivered = false;
+    let lastError: unknown = null;
+
+    for (let i = 0; i < attempts.length; i++) {
+      const att = attempts[i];
+      if (abortController.signal.aborted) break;
+      let emittedText = false;
+
+      try {
+        const payload: Parameters<GoogleGenAI['interactions']['create']>[0] & { stream: true } = {
+          model: att.model,
+          input: composedInput,
+          system_instruction: systemInstruction,
+          stream: true,
+          store: false,
+        };
+        if (att.useTools) {
+          payload.tools = [{ type: 'google_search' }];
+        }
+        if (att.thinkingLevel) {
+          payload.generation_config = { thinking_level: att.thinkingLevel };
+        }
+
+        type StreamInteraction = Extract<
+          Awaited<ReturnType<GoogleGenAI['interactions']['create']>>,
+          AsyncIterable<unknown>
+        >;
+        const stream = (await ai.interactions.create(payload)) as StreamInteraction;
+        const groundedUrls = new Map<string, { url: string; title: string }>();
+
+        for await (const event of stream) {
+          if (abortController.signal.aborted) break;
+          if (event.event_type === 'step.delta' && event.delta?.type === 'text') {
+            if (event.delta.text) {
+              emittedText = true;
+              sendSse({ type: 'delta', text: event.delta.text });
+            }
+            const deltaAnnotations = (event.delta as { annotations?: Array<Record<string, unknown>> }).annotations;
+            if (Array.isArray(deltaAnnotations)) {
+              for (const ann of deltaAnnotations) {
+                const rawUrl = typeof ann?.url === 'string' ? ann.url.trim() : '';
+                if (ann?.type === 'url_citation' && rawUrl.startsWith('https://') && !groundedUrls.has(rawUrl)) {
+                  groundedUrls.set(rawUrl, {
+                    url: rawUrl.slice(0, 500),
+                    title: String(ann.title || '').trim().slice(0, 160) || safeHostname(rawUrl),
+                  });
+                }
+              }
+            }
+          } else if (event.event_type === 'interaction.completed') {
+            const completedSteps = Array.isArray((event.interaction as { steps?: unknown[] })?.steps)
+              ? ((event.interaction as { steps?: Array<Record<string, unknown>> }).steps || [])
+              : [];
+            for (const step of completedSteps) {
+              if (step?.type === 'google_search_result' && Array.isArray(step.result)) {
+                for (const r of step.result as Array<Record<string, unknown>>) {
+                  const rawUrl = typeof r?.url === 'string' ? r.url.trim() : '';
+                  if (rawUrl.startsWith('https://') && !groundedUrls.has(rawUrl)) {
+                    groundedUrls.set(rawUrl, {
+                      url: rawUrl.slice(0, 500),
+                      title: String(r.title || '').trim().slice(0, 160) || safeHostname(rawUrl),
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (groundedUrls.size > 0) {
+          sendSse({
+            type: 'sources',
+            sources: Array.from(groundedUrls.values()).slice(0, 5),
+          });
+        }
+        sendSse({
+          type: 'done',
+          quota: gate.quota,
+          model: att.model,
+        });
+        delivered = true;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (emittedText || abortController.signal.aborted) {
+          break;
+        }
+        const status = Number((err as { status?: number })?.status) || 0;
+        const msg = String((err as { message?: string })?.message || err || '');
+        const isRetryable =
+          status === 429 ||
+          status === 503 ||
+          status === 500 ||
+          status === 404 ||
+          (status === 400 && att.useTools) ||
+          /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|too_many_requests|NOT_FOUND/i.test(msg);
+        if (!isRetryable || i === attempts.length - 1) {
+          break;
+        }
+        console.log(`Tutor model ${att.model} busy/unavailable (${status}), trying fallback`);
+      }
+    }
+
+    if (!delivered && !abortController.signal.aborted) {
+      const mapped = mapGeminiErrorMessage(lastError);
+      sendSse({ type: 'error', error: mapped.message });
+    }
+
+    if (!res.writableEnded) {
+      res.end();
+    }
   });
 
   // 1. Audit existing App + Google Sheet questions using Google Search Grounding + live news headlines

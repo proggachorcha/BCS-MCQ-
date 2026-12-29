@@ -21,6 +21,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  Sparkles,
   Sun,
   Timer,
   Trophy,
@@ -148,6 +149,10 @@ import { CertificateVerifyView } from './components/CertificateVerifyView';
 import { SmartSearchModal } from './components/SmartSearchModal';
 import { FocusPomodoroBar } from './components/FocusPomodoroBar';
 import { PersonalRevisionBookletModal } from './components/PersonalRevisionBookletModal';
+import { BcsArchiveModal } from './components/BcsArchiveModal';
+import { WeaknessRadarModal } from './components/WeaknessRadarModal';
+import { StudyPlannerModal } from './components/StudyPlannerModal';
+import { AiTutorModal, type AiTutorSeedRequest } from './components/AiTutorModal';
 import { StudyArenaModal, type ArenaMode } from './components/StudyArenaModal';
 import { OmrExamModal } from './components/OmrExamModal';
 import { PraggaLudoModal } from './components/PraggaLudoModal';
@@ -163,7 +168,6 @@ import { ResetPasswordModal } from './components/ResetPasswordModal';
 import { MistakeNotebookModal } from './components/MistakeNotebookModal';
 import { ChallengeModal } from './components/ChallengeModal';
 import { LiveScorecardModal } from './components/LiveScorecardModal';
-import { SquadQuizModal } from './components/SquadQuizModal';
 import {
   armRootGuard,
   exitAppFromCurrentDepth,
@@ -179,7 +183,6 @@ import {
   saveLocalRewardsState,
   type UserRewardsState,
 } from './lib/xpShop';
-import { normalizeSquadCode } from './lib/squadQuizApi';
 import {
   fetchChallengeRoom,
   joinChallengeRoom,
@@ -464,23 +467,6 @@ export default function App() {
     setLudoOpen(true);
   }, []);
   const [omrOpen, setOmrOpen] = useState(false);
-  const [initialSquadCode, setInitialSquadCode] = useState<string | null>(() => {
-    try {
-      const raw = new URL(window.location.href).searchParams.get('squad');
-      const clean = raw ? normalizeSquadCode(raw) : '';
-      return clean.length === 4 ? clean : null;
-    } catch {
-      return null;
-    }
-  });
-  const [squadOpen, setSquadOpen] = useState(() => {
-    try {
-      const raw = new URL(window.location.href).searchParams.get('squad');
-      return Boolean(raw && normalizeSquadCode(raw).length === 4);
-    } catch {
-      return false;
-    }
-  });
   const [userRewards, setUserRewards] = useState<UserRewardsState>(() =>
     loadLocalRewardsState(null),
   );
@@ -651,6 +637,32 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [pomodoroOpen, setPomodoroOpen] = useState(false);
   const [revisionBookletOpen, setRevisionBookletOpen] = useState(false);
+  const [bcsArchiveOpen, setBcsArchiveOpen] = useState(false);
+  const [weaknessOpen, setWeaknessOpen] = useState(false);
+  const [plannerOpen, setPlannerOpen] = useState(false);
+  const [aiTutorOpen, setAiTutorOpen] = useState(false);
+  const [aiTutorSeed, setAiTutorSeed] = useState<AiTutorSeedRequest | null>(null);
+  const openAiTutor = useCallback((question?: Question) => {
+    if (question) {
+      const isMath = /গণিত|মানসিক|math|mental/i.test(question.cat || '');
+      setAiTutorSeed({
+        nonce: Date.now(),
+        question,
+        mode: isMath ? 'math' : 'tutor',
+        prompt: isMath
+          ? 'এই প্রশ্নটির ধাপে ধাপে সমাধান এবং পরীক্ষার হলে দ্রুত করার শর্টকাট বুঝিয়ে দাও।'
+          : 'এই প্রশ্নটির সঠিক উত্তর এবং অন্য অপশনগুলো কেন ভুল তা সহজ করে বুঝিয়ে দাও।',
+        autoSend: true,
+      });
+    } else {
+      setAiTutorSeed(null);
+    }
+    setAiTutorOpen(true);
+  }, []);
+  const [bookletCustomPack, setBookletCustomPack] = useState<{
+    questions: Question[];
+    title: string;
+  } | null>(null);
   const [arenaOpen, setArenaOpen] = useState(false);
   const [arenaMode, setArenaMode] = useState<ArenaMode>('spin');
   const openArena = useCallback((mode: ArenaMode = 'spin') => {
@@ -3611,11 +3623,17 @@ export default function App() {
     });
   }, [refreshLeaderboard, showToast]);
 
-  useBackHandler(squadOpen, () => setSquadOpen(false), 'app-squad-room');
   useBackHandler(omrOpen, () => setOmrOpen(false), 'app-omr-exam');
   useBackHandler(arenaOpen, () => setArenaOpen(false), 'app-study-arena');
   useBackHandler(searchOpen, () => setSearchOpen(false), 'app-smart-search');
-  useBackHandler(revisionBookletOpen, () => setRevisionBookletOpen(false), 'app-revision-booklet');
+  useBackHandler(revisionBookletOpen, () => {
+    setRevisionBookletOpen(false);
+    setBookletCustomPack(null);
+  }, 'app-revision-booklet');
+  useBackHandler(bcsArchiveOpen, () => setBcsArchiveOpen(false), 'app-bcs-archive');
+  useBackHandler(weaknessOpen, () => setWeaknessOpen(false), 'app-weakness-radar');
+  useBackHandler(plannerOpen, () => setPlannerOpen(false), 'app-study-planner');
+  useBackHandler(aiTutorOpen, () => setAiTutorOpen(false), 'app-ai-tutor');
   useBackHandler(syllabusOpen, () => setSyllabusOpen(false), 'app-syllabus');
   useBackHandler(guideOpen, () => setGuideOpen(false), 'app-guide');
   useBackHandler(feedbackOpen, () => setFeedbackOpen(false), 'app-feedback');
@@ -3873,6 +3891,21 @@ export default function App() {
                     className="flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
                     <Search className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                  </button>
+
+                  {/* AI Tutor Chat */}
+                  <button
+                    type="button"
+                    onClick={() => openAiTutor()}
+                    aria-label="প্রজ্ঞাচর্চা AI টিউটর"
+                    title="প্রজ্ঞাচর্চা AI টিউটর"
+                    className={`flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                      aiTutorOpen
+                        ? 'bg-white/18 text-[#f0d07a]'
+                        : 'text-[#f0d07a] hover:bg-white/12 hover:text-white'
+                    }`}
+                  >
+                    <Sparkles className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* Pomodoro Focus Timer Toggle */}
@@ -4351,13 +4384,19 @@ export default function App() {
                 offlinePackCount={offlinePackCount}
                 offlineQueueCount={offlineQueueCount}
                 onSaveOfflinePack={handleSaveOfflinePack}
-                onOpenRevisionBooklet={() => setRevisionBookletOpen(true)}
+                onOpenRevisionBooklet={() => {
+                  setBookletCustomPack(null);
+                  setRevisionBookletOpen(true);
+                }}
+                onOpenBcsArchive={() => setBcsArchiveOpen(true)}
+                onOpenWeaknessRadar={() => setWeaknessOpen(true)}
+                onOpenStudyPlanner={() => setPlannerOpen(true)}
+                onOpenAiTutor={(q) => openAiTutor(q)}
                 focusMode={focusMode}
                 onToggleFocusMode={toggleFocusMode}
                 syllabusCoverage={syllabusCoverage}
                 onOpenArena={openArena}
                 onOpenOmr={() => setOmrOpen(true)}
-                onOpenSquadRoom={() => setSquadOpen(true)}
                 themeMode={theme}
                 onSelectThemeMode={(nextTheme) => setTheme(nextTheme)}
               />
@@ -4486,7 +4525,8 @@ export default function App() {
                 readyCompletions={readyCompletions}
                 onStartReadyModelTest={handleStartReadyModelTest}
                 onOpenOmr={() => setOmrOpen(true)}
-                onOpenSquadRoom={() => setSquadOpen(true)}
+                onOpenBcsArchive={() => setBcsArchiveOpen(true)}
+                onOpenAiTutor={(q) => openAiTutor(q)}
               />
             )}
 
@@ -5150,6 +5190,7 @@ export default function App() {
         }}
         onOpenRevisionBooklet={() => {
           setSearchOpen(false);
+          setBookletCustomPack(null);
           setRevisionBookletOpen(true);
         }}
         onOpenMistakeNotebook={() => {
@@ -5176,33 +5217,22 @@ export default function App() {
           setSearchOpen(false);
           setOmrOpen(true);
         }}
-        onOpenSquadRoom={() => {
+        onOpenBcsArchive={() => {
           setSearchOpen(false);
-          setSquadOpen(true);
+          setBcsArchiveOpen(true);
         }}
-      />
-
-      <SquadQuizModal
-        open={squadOpen}
-        onClose={() => setSquadOpen(false)}
-        questions={allQuestions}
-        user={user}
-        username={userUsername || undefined}
-        avatarUrl={userAvatarUrl || undefined}
-        rewardsState={userRewards}
-        initialJoinCode={initialSquadCode}
-        onClearInitialCode={() => {
-          setInitialSquadCode(null);
-          try {
-            const url = new URL(window.location.href);
-            url.searchParams.delete('squad');
-            replaceUrlPreservingState(url.pathname + url.search);
-          } catch {
-            // ignore
-          }
+        onOpenWeaknessRadar={() => {
+          setSearchOpen(false);
+          setWeaknessOpen(true);
         }}
-        onRequireLogin={() => openLoginModal('login')}
-        onToast={showToast}
+        onOpenStudyPlanner={() => {
+          setSearchOpen(false);
+          setPlannerOpen(true);
+        }}
+        onOpenAiTutor={() => {
+          setSearchOpen(false);
+          openAiTutor();
+        }}
       />
 
       <StudyArenaModal
@@ -5250,13 +5280,112 @@ export default function App() {
 
       <PersonalRevisionBookletModal
         open={revisionBookletOpen}
-        onClose={() => setRevisionBookletOpen(false)}
+        onClose={() => {
+          setRevisionBookletOpen(false);
+          setBookletCustomPack(null);
+        }}
         userName={sanitizePublicDisplayName(
           user?.displayName || userUsername || 'প্রজ্ঞাচর্চা সদস্য',
         )}
         questions={allQuestions}
         bookmarkedIds={bookmarkedIds}
         mistakeIds={mistakeIds}
+        initialCustomQuestions={bookletCustomPack?.questions}
+        initialCustomTitle={bookletCustomPack?.title}
+        onToast={showToast}
+      />
+
+      <BcsArchiveModal
+        open={bcsArchiveOpen}
+        onClose={() => setBcsArchiveOpen(false)}
+        questions={allQuestions}
+        onStartExam={(picked, mode, title) => {
+          setBcsArchiveOpen(false);
+          const cats = Array.from(new Set(picked.map((q) => q.cat)));
+          const cfg: ExamSetup = {
+            cats: cats.length ? cats : setup.cats,
+            mode,
+            n: String(picked.length),
+            min: mode === 'exam' ? String(Math.max(1, Math.round(picked.length * 0.6))) : '',
+            neg: mode === 'exam' ? (setup.neg || '0.5') : '0',
+            shuf: false,
+            sopt: false,
+          };
+          startSession(picked, cfg);
+          goTab('exam');
+          showToast(`${title} — ${picked.length}টি প্রশ্ন নিয়ে শুরু হয়েছে`);
+        }}
+        onOpenPrintBooklet={(picked, title) => {
+          setBcsArchiveOpen(false);
+          setBookletCustomPack({ questions: picked, title });
+          setRevisionBookletOpen(true);
+        }}
+        onToast={showToast}
+      />
+
+      <WeaknessRadarModal
+        open={weaknessOpen}
+        onClose={() => setWeaknessOpen(false)}
+        questions={allQuestions}
+        history={displayedHistory}
+        mistakeIds={mistakeIds}
+        syllabusDone={syllabusDoneMap}
+        onStartBoostPractice={(picked, title) => {
+          setWeaknessOpen(false);
+          const cats = Array.from(new Set(picked.map((q) => q.cat)));
+          const cfg: ExamSetup = {
+            cats: cats.length ? cats : setup.cats,
+            mode: 'practice',
+            n: String(picked.length),
+            min: '',
+            neg: '0',
+            shuf: true,
+            sopt: false,
+          };
+          startSession(picked, cfg);
+          goTab('exam');
+          showToast(`${title} — ${picked.length}টি প্রশ্ন নিয়ে অনুশীলন শুরু হয়েছে`);
+        }}
+        onOpenSyllabus={() => {
+          setWeaknessOpen(false);
+          setSyllabusOpen(true);
+        }}
+        onToast={showToast}
+      />
+
+      <StudyPlannerModal
+        open={plannerOpen}
+        onClose={() => setPlannerOpen(false)}
+        questions={allQuestions}
+        history={displayedHistory}
+        mistakeIds={mistakeIds}
+        syllabusDone={syllabusDoneMap}
+        todayQuestionCount={todayQuestionCount}
+        onStartSubjectPractice={(picked, title) => {
+          setPlannerOpen(false);
+          const cats = Array.from(new Set(picked.map((q) => q.cat)));
+          const cfg: ExamSetup = {
+            cats: cats.length ? cats : setup.cats,
+            mode: 'practice',
+            n: String(picked.length),
+            min: '',
+            neg: '0',
+            shuf: true,
+            sopt: false,
+          };
+          startSession(picked, cfg);
+          goTab('exam');
+          showToast(`${title} — ${picked.length}টি প্রশ্ন নিয়ে অনুশীলন শুরু হয়েছে`);
+        }}
+        onToast={showToast}
+      />
+
+      <AiTutorModal
+        open={aiTutorOpen}
+        onClose={() => setAiTutorOpen(false)}
+        user={user}
+        onRequireLogin={() => openLoginModal('login')}
+        seedRequest={aiTutorSeed}
         onToast={showToast}
       />
 

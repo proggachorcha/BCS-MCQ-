@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
+  Archive,
   BookOpen,
   Calculator,
+  CalendarCheck2,
   ChevronRight,
   ClipboardCheck,
   FileCheck2,
@@ -18,7 +21,6 @@ import {
   Sparkles,
   Timer,
   Trophy,
-  Users,
   X,
 } from 'lucide-react';
 import type { Question } from '../types';
@@ -58,7 +60,10 @@ interface SmartSearchModalProps {
   onTogglePomodoro: () => void;
   onOpenArena?: (mode: ArenaMode) => void;
   onOpenOmr?: () => void;
-  onOpenSquadRoom?: () => void;
+  onOpenBcsArchive?: () => void;
+  onOpenWeaknessRadar?: () => void;
+  onOpenStudyPlanner?: () => void;
+  onOpenAiTutor?: () => void;
 }
 
 // Lightweight module-level cache so repeated Ctrl+K opens cost zero extra Firestore reads
@@ -88,7 +93,10 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
   onTogglePomodoro,
   onOpenArena,
   onOpenOmr,
-  onOpenSquadRoom,
+  onOpenBcsArchive,
+  onOpenWeaknessRadar,
+  onOpenStudyPlanner,
+  onOpenAiTutor,
 }) => {
   const [query, setQuery] = useState('');
   const [filterTab, setFilterTab] = useState<SearchFilterTab>('all');
@@ -165,6 +173,22 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
 
   const quickActions = useMemo<SearchResultItem[]>(
     () => [
+      ...(onOpenAiTutor
+        ? [
+            {
+              id: 'act-ai-tutor',
+              kind: 'action' as const,
+              title: 'প্রজ্ঞাচর্চা AI টিউটর (লাইভ চ্যাট)',
+              subtitle: 'যেকোনো BCS প্রশ্ন, গণিত সমাধান ও শর্টকাটের জন্য চ্যাট করুন',
+              badge: 'AI টিউটর',
+              icon: <Sparkles className="h-4 w-4 text-emerald-brand" />,
+              onSelect: () => {
+                onClose();
+                onOpenAiTutor();
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-booklet',
         kind: 'action',
@@ -265,18 +289,50 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
             },
           ]
         : []),
-      ...(onOpenSquadRoom
+      ...(onOpenBcsArchive
         ? [
             {
-              id: 'act-squad',
+              id: 'act-bcs-archive',
               kind: 'action' as const,
-              title: 'স্কোয়াড / গ্রুপ কুইজ রুম (৪–১০ জন)',
-              subtitle: '৪-ডিজিটের রুম কোড দিয়ে বন্ধুদের সাথে লাইভ ফাস্ট-ফিঙ্গার ম্যাচ',
-              badge: 'স্কোয়াড',
-              icon: <Users className="h-4 w-4 text-emerald-brand" />,
+              title: 'BCS বিগত সালের আর্কাইভ',
+              subtitle: 'সালভিত্তিক প্রশ্ন, রিপিট প্রশ্ন ও বিষয়ভিত্তিক প্র্যাকটিস/PDF',
+              badge: 'আর্কাইভ',
+              icon: <Archive className="h-4 w-4 text-emerald-brand" />,
               onSelect: () => {
                 onClose();
-                onOpenSquadRoom();
+                onOpenBcsArchive();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenWeaknessRadar
+        ? [
+            {
+              id: 'act-weakness-radar',
+              kind: 'action' as const,
+              title: 'স্মার্ট উইকনেস রাডার ও রেডিনেস স্কোর',
+              subtitle: 'বিষয়ভিত্তিক দুর্বলতা বিশ্লেষণ ও ১০ প্রশ্নের বুস্ট অনুশীলন',
+              badge: 'বিশ্লেষণ',
+              icon: <Activity className="h-4 w-4 text-brass" />,
+              onSelect: () => {
+                onClose();
+                onOpenWeaknessRadar();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenStudyPlanner
+        ? [
+            {
+              id: 'act-study-planner',
+              kind: 'action' as const,
+              title: 'স্টাডি প্ল্যানার ও ডেইলি টার্গেট',
+              subtitle: 'দৈনিক চেকলিস্ট ও দুর্বল বিষয়ভিত্তিক ৭ দিনের রুটিন',
+              badge: 'প্ল্যানার',
+              icon: <CalendarCheck2 className="h-4 w-4 text-emerald-brand" />,
+              onSelect: () => {
+                onClose();
+                onOpenStudyPlanner();
               },
             },
           ]
@@ -370,12 +426,15 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
       onClose,
       onNavigateTab,
       onOpenArena,
+      onOpenAiTutor,
+      onOpenBcsArchive,
       onOpenGuide,
       onOpenMistakeNotebook,
       onOpenOmr,
       onOpenRevisionBooklet,
-      onOpenSquadRoom,
+      onOpenStudyPlanner,
       onOpenSyllabus,
+      onOpenWeaknessRadar,
       onToggleFocusMode,
       onTogglePomodoro,
     ],

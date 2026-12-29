@@ -129,7 +129,7 @@ export const SHOP_TITLES: ShopTitleItem[] = [
   {
     id: 'golden_scholar',
     label: 'গোল্ডেন স্কলার',
-    desc: 'মডেল টেস্ট ও স্কোয়াড রুমের উজ্জ্বল মেধাবী',
+    desc: 'মডেল টেস্ট ও লাইভ চ্যালেঞ্জের উজ্জ্বল মেধাবী',
     cost: 1100,
     pillClass: 'bg-gradient-to-r from-amber-100 to-yellow-100 text-amber-950 border-amber-400 dark:from-amber-900/55 dark:to-yellow-900/45 dark:text-amber-100 dark:border-amber-500',
   },
