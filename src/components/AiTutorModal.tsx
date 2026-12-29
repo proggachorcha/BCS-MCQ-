@@ -12,6 +12,7 @@ import {
   Lightbulb,
   LogIn,
   MessageSquarePlus,
+  RefreshCw,
   Send,
   Sparkles,
   Square,
@@ -442,6 +443,30 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
     [streaming, user, mode, pinnedQuestion, activeThread, persistThreads, scheduleScrollToBottom, onToast],
   );
 
+  const handleRetryMessage = useCallback(
+    (errorMsgId: string) => {
+      if (!activeThread || streaming) return;
+      const msgs = activeThread.messages;
+      const errIdx = msgs.findIndex((m) => m.id === errorMsgId);
+      if (errIdx <= 0) return;
+      const userMsg = msgs[errIdx - 1];
+      if (userMsg && userMsg.role === 'user' && userMsg.text) {
+        persistThreads((prev) =>
+          prev.map((t) =>
+            t.id === activeThread.id
+              ? { ...t, messages: t.messages.filter((m) => m.id !== errorMsgId) }
+              : t,
+          ),
+        );
+        void sendMessage(userMsg.text, {
+          mode: userMsg.mode || activeThread.mode,
+          question: activeThread.questionContext,
+        });
+      }
+    },
+    [activeThread, streaming, persistThreads, sendMessage],
+  );
+
   // Handle seedRequest when triggered from "AI দিয়ে বুঝুন" on a question card
   useEffect(() => {
     if (!open || !seedRequest) return;
@@ -846,6 +871,20 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
                               >
                                 <BookmarkPlus className="h-3.5 w-3.5" />
                                 <span>নোট মেকারে সেভ</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {msg.isError && (
+                            <div className="mt-2.5 pt-2 border-t border-bad-line/40 flex items-center gap-2 text-[11px] font-bold text-bad">
+                              <button
+                                type="button"
+                                onClick={() => handleRetryMessage(msg.id)}
+                                disabled={streaming}
+                                className="inline-flex items-center gap-1.5 hover:underline cursor-pointer disabled:opacity-50"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                <span>পুনরায় চেষ্টা করুন</span>
                               </button>
                             </div>
                           )}

@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { getBangladeshDateKey } from './bangladesh';
 import { auth, db, handleFirestoreError, isOwnerAdmin, OperationType } from './firebase';
+import { resolveAiApiUrl } from './aiTutorApi';
 import type { Question } from '../types';
 
 export const AI_GK_QUEUE_STORAGE_KEY = 'prg_ai_gk_confirmation_v1';
@@ -764,7 +765,8 @@ async function postOwnerAiJson<T>(url: string, body: unknown): Promise<T> {
     throw new Error('অ্যাডমিন সেশন যাচাই হয়নি।');
   }
   const token = await user.getIdToken();
-  const res = await fetch(url, {
+  const targetUrl = resolveAiApiUrl(url);
+  const res = await fetch(targetUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

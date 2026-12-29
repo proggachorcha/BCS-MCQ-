@@ -19,6 +19,7 @@ import {
   isValidAnimationHttpsUrl,
   type AnimationSourceType,
 } from './animationsApi';
+import { resolveAiApiUrl } from './aiTutorApi';
 
 export type GameSourceType = AnimationSourceType;
 
@@ -828,7 +829,7 @@ export async function checkGithubGamesStatus(): Promise<GithubGamesStatus | null
   if (!auth.currentUser) return null;
   try {
     const token = await auth.currentUser.getIdToken();
-    const res = await fetch('/api/github/games/status', {
+    const res = await fetch(resolveAiApiUrl('/api/github/games/status'), {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) return null;
@@ -854,7 +855,7 @@ export async function uploadGameToGithub(input: {
 }): Promise<{ url: string; filename: string; path: string; updated: boolean }> {
   const headers = await getAdminAuthHeaders();
   const compacted = compactAnimationHtml(input.html);
-  const res = await fetch('/api/github/games/upload', {
+  const res = await fetch(resolveAiApiUrl('/api/github/games/upload'), {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -885,7 +886,7 @@ export async function deleteGameFromGithub(
   filename: string,
 ): Promise<{ ok: boolean; alreadyMissing?: boolean }> {
   const headers = await getAdminAuthHeaders();
-  const res = await fetch('/api/github/games/delete', {
+  const res = await fetch(resolveAiApiUrl('/api/github/games/delete'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ filename }),

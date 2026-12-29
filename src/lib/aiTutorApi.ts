@@ -94,19 +94,51 @@ export function saveReplyToStudyNotes(params: {
   }
 }
 
+// Default Cloud Run backend URL for deployment / static CDN hosts (like GitHub Pages)
+export const CLOUD_RUN_BACKEND_URL =
+  'https://ais-pre-g7oevdpblgp4dz3nfymkkm-496822244345.asia-northeast1.run.app';
+
+export function getAiBackendOrigin(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const userOverride = localStorage.getItem('prg_ai_backend_url_v1')?.trim();
+    if (userOverride && /^https?:\/\//i.test(userOverride)) {
+      return userOverride.replace(/\/+$/, '');
+    }
+  } catch {}
+
+  const host = window.location.hostname;
+  // If hosted statically on GitHub Pages or custom domain, route to Cloud Run backend
+  if (host.includes('github.io')) {
+    return CLOUD_RUN_BACKEND_URL;
+  }
+  // Localhost, 127.0.0.1, or *.run.app preview hosts use relative URLs
+  return '';
+}
+
+export function resolveAiApiUrl(endpoint: string): string {
+  const origin = getAiBackendOrigin();
+  const clean = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  return origin ? `${origin}${clean}` : clean;
+}
+
 export async function fetchTutorQuota(): Promise<TutorQuota | null> {
   const user = auth.currentUser;
   if (!user) return null;
-  const token = await user.getIdToken();
-  const res = await fetch('/api/ai/tutor-quota', {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) return null;
-  if (!res.ok) return null;
-  return (await res.json()) as TutorQuota;
+  try {
+    const token = await user.getIdToken();
+    const url = resolveAiApiUrl('/api/ai/tutor-quota');
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json') || !res.ok) return null;
+    return (await res.json()) as TutorQuota;
+  } catch {
+    return null;
+  }
 }
 
 export interface StreamTutorChatParams {
@@ -126,30 +158,48 @@ export async function streamTutorChat(params: StreamTutorChatParams): Promise<vo
     throw new Error('AI টিউটর ব্যবহার করতে অনুগ্রহ করে প্রথমে লগইন করুন।');
   }
   const token = await user.getIdToken();
+  const url = resolveAiApiUrl('/api/ai/tutor-chat');
 
-  const res = await fetch('/api/ai/tutor-chat', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    signal: params.signal,
-    body: JSON.stringify({
-      message: params.message,
-      mode: params.mode,
-      history: params.history.slice(-10),
-      questionContext: params.questionContext
-        ? {
-            id: params.questionContext.id,
-            cat: params.questionContext.cat,
-            q: params.questionContext.q,
-            opts: params.questionContext.opts,
-            ans: params.questionContext.ans,
-            exp: params.questionContext.exp,
-          }
-        : undefined,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      signal: params.signal,
+      body: JSON.stringify({
+        message: params.message,
+        mode: params.mode,
+        history: params.history.slice(-10),
+        questionContext: params.questionContext
+          ? {
+              id: params.questionContext.id,
+              cat: params.questionContext.cat,
+              q: params.questionContext.q,
+              opts: params.questionContext.opts,
+              ans: params.questionContext.ans,
+              exp: params.questionContext.exp,
+            }
+          : undefined,
+      }),
+    });
+  } catch (fetchErr) {
+    if (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') {
+      throw fetchErr;
+    }
+    const rawMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+    if (/Failed to fetch|NetworkError|Network request failed/i.test(rawMsg)) {
+      if (typeof window !== 'undefined' && window.location.hostname.includes('github.io')) {
+        throw new Error(
+          'GitHub Pages থেকে AI ব্যাকএন্ডে সংযোগ করা যাচ্ছে না। আপনার ইন্টারনেট সংযোগ যাচাই করুন বা AI Studio থেকে অ্যাপটি Publish করুন।',
+        );
+      }
+      throw new Error('AI সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন।');
+    }
+    throw fetchErr;
+  }
 
   const contentType = res.headers.get('content-type') || '';
   if (!res.ok) {
@@ -157,7 +207,12 @@ export async function streamTutorChat(params: StreamTutorChatParams): Promise<vo
       const data = (await res.json()) as { error?: string };
       throw new Error(data.error || 'AI সেবা থেকে উত্তর পাওয়া যায়নি।');
     }
-    throw new Error('AI সার্ভার রুট পাওয়া যায়নি।');
+    if (typeof window !== 'undefined' && window.location.hostname.includes('github.io')) {
+      throw new Error(
+        `GitHub Pages থেকে AI ব্যাকএন্ড পাওয়া যায়নি (${res.status})। AI Studio থেকে অ্যাপটি Publish করা হয়েছে কিনা নিশ্চিত করুন।`,
+      );
+    }
+    throw new Error(`AI সার্ভার রুট পাওয়া যায়নি (${res.status})।`);
   }
 
   if (!contentType.includes('text/event-stream') || !res.body) {
