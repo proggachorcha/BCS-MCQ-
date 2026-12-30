@@ -404,6 +404,13 @@ export default function App() {
     }
   });
   const [storeConfigLoaded, setStoreConfigLoaded] = useState(false);
+  const [adminUiHint, setAdminUiHint] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('prg_admin_ui_hint') === '1';
+    } catch {
+      return false;
+    }
+  });
   const handleStoreVisibilityChange = useCallback((visible: boolean) => {
     setStoreVisible(visible);
     try {
@@ -1511,6 +1518,13 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       clearAnimationPayloadCache();
       setUser(nextUser);
+      const nextAdminHint = isOwnerAdmin(nextUser);
+      setAdminUiHint(nextAdminHint);
+      try {
+        localStorage.setItem('prg_admin_ui_hint', nextAdminHint ? '1' : '0');
+      } catch {
+        // ignore
+      }
       setAvatarFailed(false);
       setAuthReady(true);
       setAdminPanelUnlocked(false);
@@ -3927,10 +3941,11 @@ export default function App() {
   );
 
   const canSeeStore = storeVisible || isAdmin;
+  const canSeeStoreUi = canSeeStore || (!authReady && adminUiHint);
   const navItems: { id: TabId; label: string; bn: string; mobileBn?: string; icon: typeof BookOpen }[] = [
     { id: 'lib', label: 'Home', bn: 'প্রস্তুতি ও প্রশ্নব্যাংক', mobileBn: 'হোম', icon: Home },
     { id: 'blog', label: 'Blog', bn: 'ব্লগ ও টিপস', icon: Newspaper },
-    ...(canSeeStore
+    ...(canSeeStoreUi
       ? [
           {
             id: 'store' as TabId,
@@ -4587,7 +4602,7 @@ export default function App() {
                 onOpenAnimations={() => goTab('anim')}
                 onOpenGames={() => goTab('games')}
                 onOpenBlog={() => goTab('blog')}
-                onOpenStore={canSeeStore ? () => goTab('store') : undefined}
+                onOpenStore={canSeeStoreUi ? () => goTab('store') : undefined}
                 highlightQuestionRequest={highlightQuestionRequest}
                 bookmarkedIds={bookmarkedIds}
                 onToggleBookmark={handleToggleBookmark}
@@ -4876,13 +4891,20 @@ export default function App() {
               <LeaderboardView
                 entries={leaderboard}
                 loading={leaderboardLoading}
+                isAdmin={isAdmin}
                 currentUserId={user?.uid}
+                currentUserName={user?.displayName || user?.email?.split('@')[0] || undefined}
+                currentUserUsername={userUsername || undefined}
+                currentUserAvatarUrl={userAvatarUrl || undefined}
+                currentUserFrame={userRewards.equippedFrame}
+                currentUserTitle={userRewards.equippedTitle}
                 currentUserXp={userStats.xp}
                 currentUserWeeklyXp={userStats.weeklyXp}
                 currentUserMonthlyXp={userStats.monthlyXp}
                 isSignedIn={Boolean(user)}
                 onRefresh={() => void refreshLeaderboard()}
                 onOpenLogin={() => openLoginModal('login')}
+                onToast={showToast}
                 onChallengePlayer={(entry) => {
                   if (!user) {
                     openLoginModal('login');

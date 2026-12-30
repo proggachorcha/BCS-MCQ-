@@ -777,30 +777,62 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </button>
         </div>
 
-        {/* Dedicated Direct Blog & Tips Button */}
-        <button
-          type="button"
-          onClick={onOpenBlog}
-          className="group w-full flex items-center justify-between gap-3 rounded-2xl border border-emerald-brand/28 bg-gradient-to-r from-[#eefaf2] via-surface to-[#fbf7ea] px-4 py-3.5 sm:px-5 sm:py-4 text-left text-ink shadow-[var(--shadow-card)] transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-brand/65 hover:shadow-[var(--shadow-card-hover)] active:translate-y-0 active:scale-[0.99] dark:border-[#2a4a39] dark:from-[#12261c] dark:via-[#16261f] dark:to-[#1d231a] cursor-pointer"
+        {/* Dedicated Direct Blog & Digital Store Spotlight Row */}
+        <div
+          className={`grid gap-3 ${
+            onOpenStore ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+          }`}
         >
-          <div className="min-w-0 flex items-center gap-3.5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-brand/25 bg-emerald-tint text-emerald-brand dark:border-[#34654d] dark:bg-[#1f4231] dark:text-[#6fdba8]">
-              <Newspaper className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[15.5px] sm:text-[16px] font-bold text-ink leading-snug">
-                ব্লগ ও প্রস্তুতি টিপস
+          <button
+            type="button"
+            onClick={onOpenBlog}
+            className="group w-full flex items-center justify-between gap-3 rounded-2xl border border-emerald-brand/28 bg-gradient-to-r from-[#eefaf2] via-surface to-[#fbf7ea] px-4 py-3.5 sm:px-5 sm:py-4 text-left text-ink shadow-[var(--shadow-card)] transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-brand/65 hover:shadow-[var(--shadow-card-hover)] active:translate-y-0 active:scale-[0.99] dark:border-[#2a4a39] dark:from-[#12261c] dark:via-[#16261f] dark:to-[#1d231a] cursor-pointer"
+          >
+            <div className="min-w-0 flex items-center gap-3.5">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-brand/25 bg-emerald-tint text-emerald-brand dark:border-[#34654d] dark:bg-[#1f4231] dark:text-[#6fdba8]">
+                <Newspaper className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[15.5px] sm:text-[16px] font-bold text-ink leading-snug">
+                  ব্লগ ও প্রস্তুতি টিপস
+                </div>
+                <p className="mt-0.5 text-xs leading-relaxed text-ink-muted truncate sm:whitespace-normal">
+                  বিসিএস গাইডলাইন, শর্টকাট কৌশল ও বিষয়ভিত্তিক বিশ্লেষণ পড়ুন
+                </p>
               </div>
-              <p className="mt-0.5 text-xs leading-relaxed text-ink-muted truncate sm:whitespace-normal">
-                বিসিএস গাইডলাইন, শর্টকাট কৌশল ও বিষয়ভিত্তিক বিশ্লেষণ পড়ুন
-              </p>
             </div>
-          </div>
-          <span className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-brand/30 bg-surface px-3.5 text-xs font-bold text-emerald-deep whitespace-nowrap transition-colors group-hover:border-emerald-brand group-hover:bg-emerald-brand group-hover:text-white dark:border-[#34654d] dark:bg-[#1a3327] dark:text-[#86e3b6] dark:group-hover:bg-emerald-brand dark:group-hover:text-white">
-            <span>ব্লগ দেখুন</span>
-            <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
-          </span>
-        </button>
+            <span className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-brand/30 bg-surface px-3.5 text-xs font-bold text-emerald-deep whitespace-nowrap transition-colors group-hover:border-emerald-brand group-hover:bg-emerald-brand group-hover:text-white dark:border-[#34654d] dark:bg-[#1a3327] dark:text-[#86e3b6] dark:group-hover:bg-emerald-brand dark:group-hover:text-white">
+              <span>ব্লগ দেখুন</span>
+              <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+            </span>
+          </button>
+
+          {onOpenStore && (
+            <button
+              type="button"
+              onClick={onOpenStore}
+              className="group w-full flex items-center justify-between gap-3 rounded-2xl border border-brass-line bg-gradient-to-r from-[#fbf7ea] via-surface to-[#eefaf2] px-4 py-3.5 sm:px-5 sm:py-4 text-left text-ink shadow-[var(--shadow-card)] transition-all duration-150 hover:-translate-y-0.5 hover:border-brass hover:shadow-[var(--shadow-card-hover)] active:translate-y-0 active:scale-[0.99] dark:border-[#4b3e22] dark:from-[#1f1c13] dark:via-[#18221c] dark:to-[#12261c] cursor-pointer"
+            >
+              <div className="min-w-0 flex items-center gap-3.5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-brass/35 bg-emerald-deep text-[#f0d07a]">
+                  <ShoppingBag className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[15.5px] sm:text-[16px] font-bold text-ink leading-snug">
+                    ডিজিটাল স্টোর
+                  </div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-muted truncate sm:whitespace-normal">
+                    নোট ও গাইড PDF, প্রিমিয়াম কোর্স ও স্পেশাল প্যাক
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-brass-line bg-brass-tint/70 px-3.5 text-xs font-bold text-emerald-deep whitespace-nowrap transition-colors group-hover:border-emerald-deep group-hover:bg-emerald-deep group-hover:text-white dark:border-[#5b4b28] dark:bg-[#2a2315] dark:text-[#f0d07a] dark:group-hover:bg-brass dark:group-hover:text-[#11221c]">
+                <span>স্টোর দেখুন</span>
+                <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+              </span>
+            </button>
+          )}
+        </div>
 
         {/* Unified Compact Study Tools & Mini-Games Shelf */}
         <div className="surface-card rounded-2xl p-3 sm:p-4 space-y-3">
@@ -961,22 +993,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <p className="truncate text-[10.5px] text-ink-soft">ভিডিও ক্লাস</p>
                 </div>
               </button>
-
-              {onOpenStore && (
-                <button
-                  type="button"
-                  onClick={onOpenStore}
-                  className="flex min-h-[48px] items-center gap-2 rounded-xl border border-brass-line/80 bg-brass-tint/35 px-2.5 py-2 text-left text-ink transition-all hover:border-brass hover:bg-brass-tint/65 active:scale-[0.98] cursor-pointer"
-                >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-deep border border-brass/35 text-[#f0d07a]">
-                    <ShoppingBag className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12px] font-bold leading-tight">ডিজিটাল স্টোর</p>
-                    <p className="truncate text-[10.5px] text-ink-soft">প্যাক ও PDF</p>
-                  </div>
-                </button>
-              )}
 
               {onOpenSyllabus && (
                 <button

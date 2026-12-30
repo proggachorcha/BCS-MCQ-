@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
@@ -6,8 +6,13 @@ import {
   Clock,
   Film,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Pause,
   Play,
   RotateCcw,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { toBanglaDigits } from '../lib/bangladesh';
@@ -17,6 +22,8 @@ import {
   fetchAnimationPayload,
   fetchAnimationsList,
   isValidAnimationHttpsUrl,
+  loadAnimationMutedPref,
+  saveAnimationMutedPref,
 } from '../lib/animationsApi';
 import {
   fetchStoreLessons,
@@ -56,6 +63,12 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
   const [legacyHtmlMap, setLegacyHtmlMap] = useState<Record<string, string>>({});
   const [loadingLegacy, setLoadingLegacy] = useState(false);
   const [replayKey, setReplayKey] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isMuted, setIsMuted] = useState<boolean>(() => loadAnimationMutedPref());
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const playerIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const playerStageRef = useRef<HTMLDivElement | null>(null);
 
   useBackHandler(true, onClose, 'store-course-player');
 
@@ -169,9 +182,109 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
   const hasValidUrl = Boolean(
     activeItem && activeItem.sourceType === 'url' && isValidAnimationHttpsUrl(activeItem.url),
   );
+  const canPauseControl = Boolean(
+    activeItem &&
+      activeItem.sourceType === 'upload' &&
+      Boolean(activeSrcDoc) &&
+      !loadingLegacy &&
+      !error,
+  );
+
+  const sendPauseState = useCallback((pause: boolean) => {
+    try {
+      playerIframeRef.current?.contentWindow?.postMessage(
+        { type: 'prg-anim-control', action: pause ? 'pause' : 'play' },
+        '*',
+      );
+    } catch {
+      // ignore cross-origin or detached iframe errors
+    }
+  }, []);
+
+  const sendMuteState = useCallback((mute: boolean) => {
+    try {
+      playerIframeRef.current?.contentWindow?.postMessage(
+        { type: 'prg-anim-control', action: mute ? 'mute' : 'unmute' },
+        '*',
+      );
+    } catch {
+      // ignore cross-origin or detached iframe errors
+    }
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    if (!canPauseControl) return;
+    setIsPaused((prev) => {
+      const next = !prev;
+      sendPauseState(next);
+      return next;
+    });
+  }, [canPauseControl, sendPauseState]);
+
+  const handleToggleMute = useCallback(() => {
+    if (!canPauseControl) return;
+    setIsMuted((prev) => {
+      const next = !prev;
+      saveAnimationMutedPref(next);
+      sendMuteState(next);
+      return next;
+    });
+  }, [canPauseControl, sendMuteState]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const el = playerStageRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      }
+    } catch {
+      // ignore fullscreen denial
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === ' ' || e.code === 'Space') {
+        if (canPauseControl) {
+          e.preventDefault();
+          handleTogglePause();
+        }
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        if (canPauseControl) {
+          e.preventDefault();
+          handleToggleMute();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canPauseControl, handleToggleMute, handleTogglePause]);
 
   const canPrev = activeIndex > 0;
   const canNext = activeIndex < items.length - 1;
+
+  const selectLesson = useCallback((nextIndex: number) => {
+    setError('');
+    setIsPaused(false);
+    setActiveIndex(nextIndex);
+    setReplayKey((k) => k + 1);
+  }, []);
 
   return createPortal(
     <div
@@ -202,17 +315,75 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {activeItem && activeItem.sourceType === 'upload' && (
+            <>
+              <button
+                type="button"
+                disabled={!canPauseControl}
+                onClick={handleToggleMute}
+                aria-pressed={isMuted}
+                title={isMuted ? 'সাউন্ড চালু করুন (M)' : 'সাউন্ড মিউট করুন (M)'}
+                aria-label={isMuted ? 'আনমিউট করুন' : 'মিউট করুন'}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isMuted
+                    ? 'border-[#ffb4b4]/40 bg-bad/30 text-[#ffb4b4] hover:bg-bad/40'
+                    : 'border-white/20 bg-white/10 text-white hover:bg-white/18'
+                }`}
+              >
+                {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                disabled={!canPauseControl}
+                onClick={handleTogglePause}
+                aria-pressed={isPaused}
+                title={isPaused ? 'আবার চালু করুন (Space)' : 'বিরতি দিন (Space)'}
+                aria-label={isPaused ? 'চালু করুন' : 'বিরতি দিন'}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isPaused
+                    ? 'border-[#f7d881]/65 bg-[#f7d881]/22 text-[#f7d881] hover:bg-[#f7d881]/32'
+                    : 'border-white/20 bg-white/10 text-white hover:bg-white/18'
+                }`}
+              >
+                {isPaused ? (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>চালু</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5" />
+                    <span>বিরতি</span>
+                  </>
+                )}
+              </button>
+            </>
+          )}
           {activeItem && (
-            <button
-              type="button"
-              onClick={() => setReplayKey((k) => k + 1)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-bold text-white hover:bg-white/18 transition-colors cursor-pointer"
-              title="আবার চালু করুন"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">রিপ্লে</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPaused(false);
+                  setReplayKey((k) => k + 1);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-bold text-white hover:bg-white/18 transition-colors cursor-pointer"
+                title="আবার চালু করুন"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">রিপ্লে</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleFullscreen()}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/18 transition-colors cursor-pointer"
+                title={isFullscreen ? 'ফুলস্ক্রিন বন্ধ করুন' : 'ফুলস্ক্রিন'}
+                aria-label={isFullscreen ? 'ফুলস্ক্রিন বন্ধ করুন' : 'ফুলস্ক্রিন'}
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -247,8 +418,18 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
         <div className="flex flex-1 flex-col lg:flex-row min-h-0 overflow-y-auto lg:overflow-hidden">
           {/* Player Column */}
           <div className="flex flex-1 flex-col min-w-0 lg:overflow-y-auto p-3 sm:p-5 gap-3">
-            <div className="surface-card overflow-hidden rounded-3xl border border-line bg-black shadow-soft">
-              <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] max-h-[68vh] bg-[#0b1512]">
+            <div
+              ref={playerStageRef}
+              onContextMenu={(e) => e.preventDefault()}
+              className={`surface-card overflow-hidden border border-line bg-black shadow-soft select-none ${
+                isFullscreen ? 'flex h-screen w-screen flex-col rounded-none border-0' : 'rounded-3xl'
+              }`}
+            >
+              <div
+                className={`relative w-full bg-[#0b1512] ${
+                  isFullscreen ? 'flex-1 h-full' : 'aspect-[16/10] sm:aspect-[16/9] max-h-[68vh]'
+                }`}
+              >
                 {loadingLegacy ? (
                   <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-xs text-white/80">
                     <Loader2 className="h-6 w-6 animate-spin text-[#f0d07a]" />
@@ -260,20 +441,69 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
                     src={activeItem.url}
                     title={activeItem.title}
                     sandbox="allow-scripts"
+                    referrerPolicy="no-referrer"
                     className="h-full w-full border-0 bg-white"
                   />
                 ) : activeSrcDoc && activeItem ? (
                   <iframe
+                    ref={playerIframeRef}
                     key={`${activeItem.id}-${replayKey}`}
                     srcDoc={activeSrcDoc}
                     title={activeItem.title}
                     sandbox="allow-scripts"
+                    referrerPolicy="no-referrer"
+                    onLoad={() => {
+                      if (isMuted) sendMuteState(true);
+                      if (isPaused) sendPauseState(true);
+                    }}
                     className="h-full w-full border-0 bg-white"
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center text-xs font-semibold text-white/75 p-4 text-center">
                     {error || 'এই লেসনটি এখন দেখানো যাচ্ছে না।'}
                   </div>
+                )}
+
+                {/* Unobstructed Paused Indicator Bar */}
+                {canPauseControl && isPaused && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-[#f0d07a]/45 bg-[#050c0a]/10 transition-opacity"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleTogglePause}
+                      className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-2 rounded-full border border-[#f0d07a]/55 bg-[#071a14]/88 px-4 py-2 text-xs font-bold text-[#f7e7b4] shadow-[0_12px_30px_-8px_rgba(0,0,0,0.65)] backdrop-blur-md transition hover:scale-[1.03] hover:bg-[#0a261d] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f0d07a] text-[#072018]">
+                        <Play className="h-3 w-3 fill-current ml-0.5" />
+                      </span>
+                      <span>বিরতিতে আছে · আবার চালু করুন</span>
+                    </button>
+                  </>
+                )}
+
+                {isFullscreen && canPauseControl && (
+                  <button
+                    type="button"
+                    onClick={handleTogglePause}
+                    title={isPaused ? 'চালু করুন (Space)' : 'বিরতি দিন (Space)'}
+                    className="absolute top-3 right-14 z-10 inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-black/60 px-3 text-xs font-bold text-white backdrop-blur-xs hover:bg-black/80 cursor-pointer"
+                  >
+                    {isPaused ? <Play className="h-3.5 w-3.5 fill-current text-[#f0d07a]" /> : <Pause className="h-3.5 w-3.5" />}
+                    <span>{isPaused ? 'চালু' : 'বিরতি'}</span>
+                  </button>
+                )}
+                {isFullscreen && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFullscreen()}
+                    title="ফুলস্ক্রিন বন্ধ করুন"
+                    className="absolute top-3 right-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-black/60 text-white backdrop-blur-xs hover:bg-black/80 cursor-pointer"
+                  >
+                    <Minimize2 className="h-4 w-4" />
+                  </button>
                 )}
               </div>
             </div>
@@ -305,11 +535,7 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
                     <button
                       type="button"
                       disabled={!canPrev}
-                      onClick={() => {
-                        setError('');
-                        setActiveIndex((i) => Math.max(0, i - 1));
-                        setReplayKey((k) => k + 1);
-                      }}
+                      onClick={() => selectLesson(Math.max(0, activeIndex - 1))}
                       className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-surface px-3 text-xs font-bold text-ink hover:bg-canvas cursor-pointer disabled:opacity-40"
                     >
                       <ChevronLeft className="h-4 w-4" />
@@ -318,11 +544,7 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
                     <button
                       type="button"
                       disabled={!canNext}
-                      onClick={() => {
-                        setError('');
-                        setActiveIndex((i) => Math.min(items.length - 1, i + 1));
-                        setReplayKey((k) => k + 1);
-                      }}
+                      onClick={() => selectLesson(Math.min(items.length - 1, activeIndex + 1))}
                       className="inline-flex h-9 items-center gap-1 rounded-xl bg-emerald-deep px-3.5 text-xs font-bold text-[#f0d07a] hover:brightness-110 cursor-pointer disabled:opacity-40"
                     >
                       পরের
@@ -346,11 +568,7 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      setError('');
-                      setActiveIndex(idx);
-                      setReplayKey((k) => k + 1);
-                    }}
+                    onClick={() => selectLesson(idx)}
                     className={`w-full flex items-start gap-3 rounded-2xl p-3 text-left transition-all cursor-pointer border ${
                       active
                         ? 'border-emerald-brand bg-emerald-deep text-white shadow-xs'
