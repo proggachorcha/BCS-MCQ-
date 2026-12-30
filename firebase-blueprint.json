@@ -1308,6 +1308,9 @@
         "rocketType": { "type": "string", "enum": ["personal", "merchant", "agent"] },
         "paymentInstructions": { "type": "string", "maxLength": 1200 },
         "supportContact": { "type": "string", "maxLength": 160 },
+        "promoEnabled": { "type": "boolean" },
+        "promoText": { "type": "string", "maxLength": 160 },
+        "promoCode": { "type": "string", "maxLength": 24 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1392,11 +1395,14 @@
         "productTitle": { "type": "string", "maxLength": 140 },
         "productType": { "type": "string", "enum": ["animation_bundle", "pdf"] },
         "amountBdt": { "type": "number" },
-        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket"] },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "coupon"] },
         "senderNumber": { "type": "string", "maxLength": 24 },
         "trxId": { "type": "string", "maxLength": 48 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "adminNote": { "type": "string", "maxLength": 400 },
+        "couponCode": { "type": "string", "maxLength": 24 },
+        "discountBdt": { "type": "number" },
+        "accessRevoked": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "reviewedAt": { "type": "string", "format": "date-time" }
@@ -1428,6 +1434,7 @@
         "productType": { "type": "string", "enum": ["animation_bundle", "pdf"] },
         "orderId": { "type": "string", "maxLength": 128 },
         "amountBdt": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 24 },
         "grantedBy": { "type": "string", "maxLength": 128 },
         "grantedAt": { "type": "string", "format": "date-time" }
       },
@@ -1455,6 +1462,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["productIds", "updatedBy", "updatedAt"]
+    },
+    "StoreCoupon": {
+      "title": "StoreCoupon",
+      "description": "Promo/discount/free-unlock coupon code managed by owner admin with optional product lock, expiry date, usage cap, and one-time bulk gift flag.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9_-]{3,24}$" },
+        "discountBdt": { "type": "number" },
+        "freeUnlock": { "type": "boolean" },
+        "productId": { "type": "string", "maxLength": 128 },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "oneTime": { "type": "boolean" },
+        "batchLabel": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 160 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "discountBdt", "active", "note", "updatedBy", "updatedAt"]
+    },
+    "CouponRedemption": {
+      "title": "CouponRedemption",
+      "description": "Per-user single-use marker preventing the same buyer from redeeming a coupon more than once and anchoring atomic usedCount increments.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "couponCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9_-]{3,24}$" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "couponCode", "orderId", "productId", "createdAt"]
     }
   },
   "firestore": {
@@ -1641,6 +1682,14 @@
     "/animationLocks/{animationId}": {
       "schema": { "$ref": "#/entities/AnimationLock" },
       "description": "Server-enforced lock index for paid animation bundles; readable individually, listed/written strictly by owner admin."
+    },
+    "/storeCoupons/{couponId}": {
+      "schema": { "$ref": "#/entities/StoreCoupon" },
+      "description": "Promo discount and free-unlock coupons; exact code lookup for signed-in checkout, list/write strictly owner admin (atomic +1 usedCount with redemption doc)."
+    },
+    "/storeCoupons/{couponId}/redemptions/{userId}": {
+      "schema": { "$ref": "#/entities/CouponRedemption" },
+      "description": "Single-use per-buyer redemption markers preventing repeat use of the same coupon code."
     }
   }
 }

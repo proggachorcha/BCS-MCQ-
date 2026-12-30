@@ -4,11 +4,15 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
+  updateDoc,
   where,
   writeBatch,
   type DocumentData,
@@ -23,6 +27,7 @@ import {
 export type StoreProductType = 'animation_bundle' | 'pdf';
 export type StoreProductStatus = 'draft' | 'published';
 export type PaymentMethod = 'bkash' | 'nagad' | 'rocket';
+export type OrderPaymentMethod = PaymentMethod | 'coupon';
 export type PaymentAccountType = 'personal' | 'merchant' | 'agent';
 export type StoreOrderStatus = 'pending' | 'approved' | 'rejected';
 
@@ -37,6 +42,9 @@ export interface StoreConfig {
   rocketType: PaymentAccountType;
   paymentInstructions: string;
   supportContact: string;
+  promoEnabled?: boolean;
+  promoText?: string;
+  promoCode?: string;
   updatedBy: string;
   updatedAt?: Date | null;
 }
@@ -78,14 +86,33 @@ export interface StoreOrder {
   productTitle: string;
   productType: StoreProductType;
   amountBdt: number;
-  paymentMethod: PaymentMethod;
+  paymentMethod: OrderPaymentMethod;
   senderNumber: string;
   trxId: string;
   status: StoreOrderStatus;
   adminNote: string;
+  couponCode?: string;
+  discountBdt?: number;
+  accessRevoked?: boolean;
   createdAt?: Date | null;
   updatedAt?: Date | null;
   reviewedAt?: Date | null;
+}
+
+export interface StoreCoupon {
+  code: string;
+  discountBdt: number;
+  freeUnlock?: boolean;
+  productId?: string;
+  maxUses?: number;
+  usedCount?: number;
+  oneTime?: boolean;
+  batchLabel?: string;
+  active: boolean;
+  note: string;
+  expiresAt?: Date | null;
+  updatedBy?: string;
+  updatedAt?: Date | null;
 }
 
 export interface UserPurchase {
@@ -110,6 +137,9 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   paymentInstructions:
     'উপরের নম্বরে Send Money / Payment করে নিচে আপনার পাঠানো নম্বর এবং Transaction ID (TrxID) লিখুন। যাচাই সম্পন্ন হলে সাথে সাথে আনলক হয়ে যাবে।',
   supportContact: '',
+  promoEnabled: false,
+  promoText: '',
+  promoCode: '',
   updatedBy: '',
   updatedAt: null,
 };
@@ -128,7 +158,7 @@ export const STORE_TOPIC_SUGGESTIONS = [
 ];
 
 export const PAYMENT_METHOD_META: Record<
-  PaymentMethod,
+  OrderPaymentMethod,
   { label: string; bn: string; badgeCls: string; dotCls: string }
 > = {
   bkash: {
@@ -151,6 +181,13 @@ export const PAYMENT_METHOD_META: Record<
     badgeCls:
       'border-[#8c3494]/30 bg-[#8c3494]/8 text-[#72267a] dark:border-[#c084fc]/40 dark:bg-[#8c3494]/15 dark:text-[#d8b4fe]',
     dotCls: 'bg-[#8c3494]',
+  },
+  coupon: {
+    label: 'Coupon',
+    bn: 'ফ্রি কুপন',
+    badgeCls:
+      'border-emerald-brand/35 bg-emerald-tint text-emerald-deep dark:border-[#f0d07a]/40 dark:bg-emerald-deep/40 dark:text-[#f0d07a]',
+    dotCls: 'bg-emerald-brand',
   },
 };
 
@@ -259,6 +296,29 @@ export function sanitizePhone(raw: string): string {
     .slice(0, 24);
 }
 
+export function getBangladeshWhatsAppUrl(rawPhone: string, message?: string): string | null {
+  const digits = rawPhone.replace(/\D/g, '');
+  let normalized = '';
+  if (digits.startsWith('8801') && digits.length === 13) {
+    normalized = digits;
+  } else if (digits.startsWith('01') && digits.length === 11) {
+    normalized = `88${digits}`;
+  } else if (digits.startsWith('1') && digits.length === 10) {
+    normalized = `880${digits}`;
+  } else if (digits.length >= 10 && digits.length <= 15) {
+    normalized = digits;
+  }
+  if (!normalized) return null;
+  const queryText = message ? `?text=${encodeURIComponent(message)}` : '';
+  return `https://wa.me/${normalized}${queryText}`;
+}
+
+export function getTelHref(rawPhone: string): string | null {
+  const clean = rawPhone.replace(/[^0-9+]/g, '');
+  if (clean.replace(/\D/g, '').length < 6) return null;
+  return `tel:${clean}`;
+}
+
 export function getDiscountPercent(priceBdt: number, originalPriceBdt: number): number {
   if (!originalPriceBdt || originalPriceBdt <= priceBdt || priceBdt < 0) return 0;
   return Math.round(((originalPriceBdt - priceBdt) / originalPriceBdt) * 100);
@@ -352,15 +412,26 @@ function mapOrder(id: string, data: DocumentData): StoreOrder {
     productTitle: typeof data.productTitle === 'string' ? data.productTitle : '',
     productType: data.productType === 'animation_bundle' ? 'animation_bundle' : 'pdf',
     amountBdt: typeof data.amountBdt === 'number' ? data.amountBdt : 0,
-    paymentMethod: pm === 'nagad' || pm === 'rocket' ? pm : 'bkash',
+    paymentMethod: pm === 'nagad' || pm === 'rocket' || pm === 'coupon' ? pm : 'bkash',
     senderNumber: typeof data.senderNumber === 'string' ? data.senderNumber : '',
     trxId: typeof data.trxId === 'string' ? data.trxId : '',
     status: st === 'approved' || st === 'rejected' ? st : 'pending',
     adminNote: typeof data.adminNote === 'string' ? data.adminNote : '',
+    couponCode: typeof data.couponCode === 'string' && data.couponCode ? data.couponCode : undefined,
+    discountBdt: typeof data.discountBdt === 'number' && data.discountBdt > 0 ? data.discountBdt : undefined,
+    accessRevoked: Boolean(data.accessRevoked),
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
     reviewedAt: toDate(data.reviewedAt),
   };
+}
+
+export function sanitizeCouponCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
 }
 
 export async function fetchStoreConfig(): Promise<StoreConfig> {
@@ -386,6 +457,9 @@ export async function fetchStoreConfig(): Promise<StoreConfig> {
           ? d.paymentInstructions
           : DEFAULT_STORE_CONFIG.paymentInstructions,
       supportContact: typeof d.supportContact === 'string' ? d.supportContact : '',
+      promoEnabled: Boolean(d.promoEnabled),
+      promoText: typeof d.promoText === 'string' ? d.promoText : '',
+      promoCode: typeof d.promoCode === 'string' ? d.promoCode : '',
       updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : '',
       updatedAt: toDate(d.updatedAt),
     };
@@ -410,6 +484,9 @@ export async function saveStoreConfig(input: Omit<StoreConfig, 'updatedBy' | 'up
       rocketType: input.rocketType,
       paymentInstructions: input.paymentInstructions.trim().slice(0, 1200),
       supportContact: input.supportContact.trim().slice(0, 160),
+      promoEnabled: Boolean(input.promoEnabled),
+      promoText: (input.promoText || '').trim().slice(0, 160),
+      promoCode: sanitizeCouponCode(input.promoCode || ''),
       updatedBy: user.uid,
       updatedAt: serverTimestamp(),
     });
@@ -431,6 +508,9 @@ export async function setStoreVisibility(visible: boolean): Promise<StoreConfig>
     rocketType: current.rocketType,
     paymentInstructions: current.paymentInstructions,
     supportContact: current.supportContact,
+    promoEnabled: Boolean(current.promoEnabled),
+    promoText: current.promoText || '',
+    promoCode: current.promoCode || '',
   };
   await saveStoreConfig(next);
   return {
@@ -706,6 +786,8 @@ export async function submitStoreOrder(params: {
   senderNumber: string;
   trxId: string;
   buyerName?: string;
+  couponCode?: string;
+  discountBdt?: number;
 }): Promise<string> {
   const user = auth.currentUser;
   if (!user) throw new Error('অর্ডার করতে আগে লগইন করুন');
@@ -721,6 +803,13 @@ export async function submitStoreOrder(params: {
     throw new Error('সঠিক Transaction ID (TrxID) লিখুন');
   }
 
+  const cleanCoupon = sanitizeCouponCode(params.couponCode || '');
+  const discountBdt =
+    cleanCoupon && typeof params.discountBdt === 'number' && params.discountBdt > 0
+      ? Math.round(params.discountBdt)
+      : 0;
+  const finalAmountBdt = Math.max(1, params.product.priceBdt - discountBdt);
+
   const buyerName = (
     params.buyerName ||
     user.displayName ||
@@ -734,14 +823,14 @@ export async function submitStoreOrder(params: {
   const path = `storeOrders/${docRef.id}`;
 
   try {
-    await setDoc(docRef, {
+    const payload: Record<string, unknown> = {
       uid: user.uid,
       buyerName,
       buyerEmail: (user.email || '').trim().slice(0, 160),
       productId: params.product.id,
       productTitle: params.product.title.slice(0, 140),
       productType: params.product.type,
-      amountBdt: params.product.priceBdt,
+      amountBdt: cleanCoupon ? finalAmountBdt : params.product.priceBdt,
       paymentMethod: params.paymentMethod,
       senderNumber,
       trxId,
@@ -749,8 +838,101 @@ export async function submitStoreOrder(params: {
       adminNote: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (cleanCoupon && discountBdt > 0) {
+      payload.couponCode = cleanCoupon;
+      payload.discountBdt = discountBdt;
+      const batch = writeBatch(db);
+      batch.set(docRef, payload);
+      batch.set(doc(db, 'storeCoupons', cleanCoupon, 'redemptions', user.uid), {
+        uid: user.uid,
+        couponCode: cleanCoupon,
+        orderId: docRef.id,
+        productId: params.product.id,
+        createdAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'storeCoupons', cleanCoupon), {
+        usedCount: increment(1),
+      });
+      await batch.commit();
+    } else {
+      await setDoc(docRef, payload);
+    }
     return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function redeemFreeCouponOrder(params: {
+  product: StoreProduct;
+  couponCode: string;
+  buyerName?: string;
+}): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('কুপন ব্যবহার করতে আগে লগইন করুন');
+  const cleanCoupon = sanitizeCouponCode(params.couponCode);
+  if (cleanCoupon.length < 3) {
+    throw new Error('সঠিক কুপন কোড লিখুন');
+  }
+  const buyerName = (
+    params.buyerName ||
+    user.displayName ||
+    user.email?.split('@')[0] ||
+    'Student'
+  )
+    .trim()
+    .slice(0, 120);
+
+  const orderRef = doc(collection(db, 'storeOrders'));
+  const purchaseRef = doc(db, 'users', user.uid, 'purchases', params.product.id);
+  const redemptionRef = doc(db, 'storeCoupons', cleanCoupon, 'redemptions', user.uid);
+  const couponRef = doc(db, 'storeCoupons', cleanCoupon);
+  const path = `storeOrders/${orderRef.id}`;
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(orderRef, {
+      uid: user.uid,
+      buyerName,
+      buyerEmail: (user.email || '').trim().slice(0, 160),
+      productId: params.product.id,
+      productTitle: params.product.title.slice(0, 140),
+      productType: params.product.type,
+      amountBdt: 0,
+      paymentMethod: 'coupon',
+      senderNumber: '000000',
+      trxId: cleanCoupon,
+      status: 'approved',
+      adminNote: '',
+      couponCode: cleanCoupon,
+      discountBdt: Math.max(0, Math.round(params.product.priceBdt || 0)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      reviewedAt: serverTimestamp(),
+    });
+    batch.set(purchaseRef, {
+      productId: params.product.id,
+      productTitle: params.product.title.slice(0, 140),
+      productType: params.product.type,
+      orderId: orderRef.id,
+      amountBdt: 0,
+      couponCode: cleanCoupon,
+      grantedBy: user.uid,
+      grantedAt: serverTimestamp(),
+    });
+    batch.set(redemptionRef, {
+      uid: user.uid,
+      couponCode: cleanCoupon,
+      orderId: orderRef.id,
+      productId: params.product.id,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(couponRef, {
+      usedCount: increment(1),
+    });
+    await batch.commit();
+    return orderRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -887,5 +1069,386 @@ export async function revokeUserPurchase(targetUid: string, productId: string): 
     await deleteDoc(doc(db, 'users', targetUid, 'purchases', productId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function toggleOrderAccessRevoked(
+  order: StoreOrder,
+  revoke: boolean,
+): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+  const path = `storeOrders/${order.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'storeOrders', order.id), {
+      accessRevoked: revoke,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const purchaseRef = doc(db, 'users', order.uid, 'purchases', order.productId);
+    if (revoke) {
+      batch.delete(purchaseRef);
+    } else {
+      const restorePayload: Record<string, unknown> = {
+        productId: order.productId,
+        productTitle: order.productTitle.slice(0, 140),
+        productType: order.productType,
+        orderId: order.id,
+        amountBdt: order.amountBdt,
+        grantedBy: admin.uid,
+        grantedAt: serverTimestamp(),
+      };
+      if (order.couponCode) {
+        restorePayload.couponCode = order.couponCode;
+      }
+      batch.set(purchaseRef, restorePayload);
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function quickUpdateStoreProductFields(
+  product: StoreProduct,
+  patch: Partial<Pick<StoreProduct, 'status' | 'priceBdt'>>,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+  const path = `storeProducts/${product.id}`;
+  try {
+    const updates: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.status) updates.status = patch.status;
+    if (typeof patch.priceBdt === 'number') {
+      updates.priceBdt = Math.max(0, Math.min(100000, Math.round(patch.priceBdt)));
+    }
+    await updateDoc(doc(db, 'storeProducts', product.id), updates);
+    if (product.type === 'animation_bundle') {
+      await syncAllAnimationLocksAdmin().catch((err) => {
+        console.warn('Could not sync animation locks:', err);
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribePendingStoreOrderCount(
+  onCount: (count: number) => void,
+  onError?: () => void,
+): () => void {
+  const q = query(
+    collection(db, 'storeOrders'),
+    where('status', '==', 'pending'),
+    limit(50),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onCount(snap.size);
+    },
+    () => {
+      onError?.();
+    },
+  );
+}
+
+export function subscribeMyStoreOrders(
+  uid: string,
+  onOrders: (orders: StoreOrder[]) => void,
+  onError?: () => void,
+): () => void {
+  if (!uid) return () => {};
+  const q = query(
+    collection(db, 'storeOrders'),
+    where('uid', '==', uid),
+    limit(30),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => mapOrder(d.id, d.data()));
+      list.sort(
+        (a, b) =>
+          (b.updatedAt?.getTime() || b.createdAt?.getTime() || 0) -
+          (a.updatedAt?.getTime() || a.createdAt?.getTime() || 0),
+      );
+      onOrders(list);
+    },
+    () => {
+      onError?.();
+    },
+  );
+}
+
+// ---------- Store Coupons ----------
+
+function mapCoupon(id: string, data: DocumentData): StoreCoupon {
+  return {
+    code: typeof data.code === 'string' ? data.code : id,
+    discountBdt: typeof data.discountBdt === 'number' ? data.discountBdt : 0,
+    freeUnlock: Boolean(data.freeUnlock),
+    productId: typeof data.productId === 'string' && data.productId ? data.productId : '',
+    maxUses: typeof data.maxUses === 'number' && data.maxUses > 0 ? data.maxUses : 0,
+    usedCount: typeof data.usedCount === 'number' && data.usedCount >= 0 ? data.usedCount : 0,
+    oneTime: Boolean(data.oneTime),
+    batchLabel: typeof data.batchLabel === 'string' ? data.batchLabel : '',
+    active: Boolean(data.active),
+    note: typeof data.note === 'string' ? data.note : '',
+    expiresAt: toDate(data.expiresAt),
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export async function fetchStoreCouponsAdmin(): Promise<StoreCoupon[]> {
+  const path = 'storeCoupons';
+  try {
+    const snap = await getDocs(query(collection(db, 'storeCoupons'), limit(120)));
+    const items = snap.docs.map((d) => mapCoupon(d.id, d.data()));
+    items.sort((a, b) => {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      const aTime = a.updatedAt?.getTime() || 0;
+      const bTime = b.updatedAt?.getTime() || 0;
+      if (aTime !== bTime) return bTime - aTime;
+      return a.code.localeCompare(b.code);
+    });
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertStoreCoupon(input: {
+  code: string;
+  discountBdt: number;
+  freeUnlock?: boolean;
+  productId?: string;
+  maxUses?: number;
+  oneTime?: boolean;
+  batchLabel?: string;
+  active: boolean;
+  note?: string;
+  expiresDate?: string; // YYYY-MM-DD (end of day in local/BST)
+}): Promise<string> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+  const code = sanitizeCouponCode(input.code);
+  if (code.length < 3) {
+    throw new Error('কুপন কোড কমপক্ষে ৩ অক্ষরের হতে হবে (যেমন: BCS50)');
+  }
+  const freeUnlock = Boolean(input.freeUnlock);
+  const productId = (input.productId || '').trim();
+  const maxUses = Math.max(0, Math.min(10000, Math.round(Number(input.maxUses) || 0)));
+  const discountBdt = freeUnlock
+    ? 0
+    : Math.max(1, Math.min(100000, Math.round(Number(input.discountBdt) || 0)));
+  if (!freeUnlock && discountBdt < 1) {
+    throw new Error('ছাড়ের পরিমাণ কমপক্ষে ৳১ দিন');
+  }
+  let expiresAt: Timestamp | null = null;
+  if (input.expiresDate && /^\d{4}-\d{2}-\d{2}$/.test(input.expiresDate.trim())) {
+    const d = new Date(`${input.expiresDate.trim()}T23:59:59+06:00`);
+    if (!Number.isNaN(d.getTime())) {
+      expiresAt = Timestamp.fromDate(d);
+    }
+  }
+  const path = `storeCoupons/${code}`;
+  try {
+    await setDoc(doc(db, 'storeCoupons', code), {
+      code,
+      discountBdt,
+      freeUnlock,
+      productId,
+      maxUses,
+      usedCount: 0,
+      oneTime: Boolean(input.oneTime || maxUses === 1),
+      batchLabel: (input.batchLabel || '').trim().slice(0, 40),
+      active: Boolean(input.active),
+      note: (input.note || '').trim().slice(0, 160),
+      expiresAt,
+      updatedBy: admin.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return code;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+const GIFT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateGiftSuffix(len = 5): string {
+  const bytes = new Uint8Array(len);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < len; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = '';
+  for (let i = 0; i < len; i += 1) {
+    out += GIFT_ALPHABET[bytes[i] % GIFT_ALPHABET.length];
+  }
+  return out;
+}
+
+export async function createBulkGiftCoupons(input: {
+  prefix: string;
+  count: number;
+  productId?: string;
+  expiresDate?: string;
+}): Promise<string[]> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+  const cleanPrefix = sanitizeCouponCode(input.prefix || 'GIFT').slice(0, 12) || 'GIFT';
+  const count = Math.max(1, Math.min(25, Math.round(Number(input.count) || 5)));
+  const productId = (input.productId || '').trim();
+
+  let expiresAt: Timestamp | null = null;
+  if (input.expiresDate && /^\d{4}-\d{2}-\d{2}$/.test(input.expiresDate.trim())) {
+    const d = new Date(`${input.expiresDate.trim()}T23:59:59+06:00`);
+    if (!Number.isNaN(d.getTime())) {
+      expiresAt = Timestamp.fromDate(d);
+    }
+  }
+
+  const codes = new Set<string>();
+  let guard = 0;
+  while (codes.size < count && guard < count * 10) {
+    codes.add(`${cleanPrefix}-${generateGiftSuffix(5)}`);
+    guard += 1;
+  }
+  const codeList = Array.from(codes);
+  const path = 'storeCoupons';
+
+  try {
+    const batch = writeBatch(db);
+    for (const code of codeList) {
+      batch.set(doc(db, 'storeCoupons', code), {
+        code,
+        discountBdt: 0,
+        freeUnlock: true,
+        productId,
+        maxUses: 1,
+        usedCount: 0,
+        oneTime: true,
+        batchLabel: cleanPrefix,
+        active: true,
+        note: 'বাল্ক গিফট কোড (১ বার ব্যবহার্য)',
+        expiresAt,
+        updatedBy: admin.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return codeList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function toggleStoreCouponActive(code: string, active: boolean): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+  const clean = sanitizeCouponCode(code);
+  const path = `storeCoupons/${clean}`;
+  try {
+    await updateDoc(doc(db, 'storeCoupons', clean), {
+      active: Boolean(active),
+      updatedBy: admin.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStoreCoupon(code: string): Promise<void> {
+  const clean = sanitizeCouponCode(code);
+  const path = `storeCoupons/${clean}`;
+  try {
+    await deleteDoc(doc(db, 'storeCoupons', clean));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function validateStoreCoupon(
+  rawCode: string,
+  productPriceBdt: number,
+  productId?: string,
+): Promise<
+  | {
+      valid: true;
+      coupon: StoreCoupon;
+      discountBdt: number;
+      finalAmountBdt: number;
+      isFreeUnlock: boolean;
+    }
+  | { valid: false; message: string }
+> {
+  const code = sanitizeCouponCode(rawCode);
+  if (code.length < 3) {
+    return { valid: false, message: 'সঠিক কুপন কোড লিখুন (যেমন: BCS50)' };
+  }
+  const user = auth.currentUser;
+  try {
+    const snap = await getDoc(doc(db, 'storeCoupons', code));
+    if (!snap.exists()) {
+      return { valid: false, message: `"${code}" কুপন কোডটি পাওয়া যায়নি।` };
+    }
+    const coupon = mapCoupon(snap.id, snap.data());
+    if (!coupon.active) {
+      return { valid: false, message: 'এই কুপন কোডটি বর্তমানে বন্ধ আছে।' };
+    }
+    if (coupon.expiresAt && coupon.expiresAt.getTime() < Date.now()) {
+      return { valid: false, message: 'এই কুপন কোডটির মেয়াদ শেষ হয়ে গেছে।' };
+    }
+    if (coupon.productId && productId && coupon.productId !== productId) {
+      return { valid: false, message: 'এই কুপনটি এই কোর্স/প্যাকের জন্য প্রযোজ্য নয়।' };
+    }
+    if (coupon.maxUses && coupon.maxUses > 0 && (coupon.usedCount || 0) >= coupon.maxUses) {
+      return {
+        valid: false,
+        message: coupon.oneTime
+          ? 'এই গিফট কোডটি ইতিমধ্যেই ব্যবহৃত হয়ে গেছে।'
+          : 'এই কুপনের ব্যবহার সীমা শেষ হয়ে গেছে।',
+      };
+    }
+    if (user) {
+      const redSnap = await getDoc(doc(db, 'storeCoupons', code, 'redemptions', user.uid));
+      if (redSnap.exists()) {
+        return { valid: false, message: 'আপনি এই কুপন কোডটি আগেই ব্যবহার করেছেন।' };
+      }
+    }
+    if (coupon.freeUnlock) {
+      return {
+        valid: true,
+        coupon,
+        discountBdt: productPriceBdt,
+        finalAmountBdt: 0,
+        isFreeUnlock: true,
+      };
+    }
+    if (coupon.discountBdt >= productPriceBdt) {
+      return {
+        valid: false,
+        message: 'এই কুপনের ছাড় পণ্যের দামের সমান বা বেশি — অন্য পণ্যে চেষ্টা করুন।',
+      };
+    }
+    return {
+      valid: true,
+      coupon,
+      discountBdt: coupon.discountBdt,
+      finalAmountBdt: productPriceBdt - coupon.discountBdt,
+      isFreeUnlock: false,
+    };
+  } catch {
+    return { valid: false, message: 'কুপন যাচাই করা যায়নি। লগইন করে আবার চেষ্টা করুন।' };
   }
 }

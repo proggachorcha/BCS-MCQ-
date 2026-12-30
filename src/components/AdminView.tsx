@@ -260,9 +260,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
   }, [editSheetUrl]);
 
   // Admin top-level view tab + collapsible sections & feedback ticket inbox state
-  const [adminTab, setAdminTab] = useState<'sync' | 'inbox' | 'ai' | 'store'>(() =>
-    focusStoreSeq ? 'store' : focusTicketRequest ? 'inbox' : 'sync',
-  );
+  const [adminTab, setAdminTab] = useState<'sync' | 'inbox' | 'ai' | 'store'>(() => {
+    if (focusStoreSeq) return 'store';
+    if (focusTicketRequest) return 'inbox';
+    try {
+      const saved = sessionStorage.getItem('prg_admin_tab');
+      if (saved === 'sync' || saved === 'inbox' || saved === 'ai' || saved === 'store') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'sync';
+  });
+  React.useEffect(() => {
+    try {
+      sessionStorage.setItem('prg_admin_tab', adminTab);
+    } catch {
+      // ignore
+    }
+  }, [adminTab]);
   const [pendingStoreOrders, setPendingStoreOrders] = useState(0);
   const lastStoreFocusRef = React.useRef(0);
   React.useEffect(() => {

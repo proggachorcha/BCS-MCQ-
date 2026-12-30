@@ -1,19 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  BarChart3,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Eye,
   EyeOff,
   FileText,
+  Gift,
   Film,
   Image as ImageIcon,
   Loader2,
   Lock,
+  MessageCircle,
   Pencil,
+  Phone,
   Plus,
   RefreshCw,
   Save,
@@ -21,9 +26,11 @@ import {
   Settings,
   ShoppingBag,
   Sparkles,
+  Tag,
   Trash2,
   Unlock,
   Upload,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -36,23 +43,34 @@ import {
   STORE_TOPIC_SUGGESTIONS,
   approveStoreOrder,
   compressStoreCover,
+  createBulkGiftCoupons,
+  deleteStoreCoupon,
   deleteStoreOrder,
   deleteStoreProduct,
   fetchAllStoreOrdersAdmin,
   fetchStoreConfig,
+  fetchStoreCouponsAdmin,
   fetchStoreDelivery,
   fetchStoreProducts,
   formatStoreError,
+  getBangladeshWhatsAppUrl,
+  getTelHref,
   grantFreeOrManualPurchase,
   isValidHttpsUrl,
   normalizeHttpsUrlInput,
+  quickUpdateStoreProductFields,
   rejectStoreOrder,
+  sanitizeCouponCode,
   saveStoreConfig,
   setStoreVisibility,
   syncAllAnimationLocksAdmin,
+  toggleOrderAccessRevoked,
+  toggleStoreCouponActive,
+  upsertStoreCoupon,
   upsertStoreProduct,
   type PaymentAccountType,
   type StoreConfig,
+  type StoreCoupon,
   type StoreOrder,
   type StoreProduct,
   type StoreProductStatus,
@@ -67,7 +85,7 @@ interface AdminStoreSectionProps {
   onOpenStorePreview?: () => void;
 }
 
-type AdminStoreSubTab = 'orders' | 'products' | 'settings';
+type AdminStoreSubTab = 'orders' | 'buyers' | 'products' | 'reports' | 'settings';
 
 interface ProductDraft {
   id?: string;
@@ -120,7 +138,31 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   onStoreVisibilityChange,
   onOpenStorePreview,
 }) => {
-  const [subTab, setSubTab] = useState<AdminStoreSubTab>('orders');
+  const [subTab, setSubTab] = useState<AdminStoreSubTab>(() => {
+    try {
+      const saved = sessionStorage.getItem('prg_admin_store_tab');
+      if (
+        saved === 'orders' ||
+        saved === 'buyers' ||
+        saved === 'products' ||
+        saved === 'reports' ||
+        saved === 'settings'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'orders';
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('prg_admin_store_tab', subTab);
+    } catch {
+      // ignore
+    }
+  }, [subTab]);
+  const [showExtraSettings, setShowExtraSettings] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [orders, setOrders] = useState<StoreOrder[]>([]);
@@ -137,6 +179,9 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     rocketType: 'personal',
     paymentInstructions: DEFAULT_STORE_CONFIG.paymentInstructions,
     supportContact: '',
+    promoEnabled: false,
+    promoText: '',
+    promoCode: '',
   });
   const [togglingVisibility, setTogglingVisibility] = useState(false);
 
@@ -166,12 +211,27 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const [animPickerQuery, setAnimPickerQuery] = useState('');
   const [savingConfig, setSavingConfig] = useState(false);
 
+  const [buyerQuery, setBuyerQuery] = useState('');
+  const [busyProductId, setBusyProductId] = useState<string | null>(null);
+
+  const [coupons, setCoupons] = useState<StoreCoupon[]>([]);
+  const [couponCodeInput, setCouponCodeInput] = useState('');
+  const [couponMode, setCouponMode] = useState<'amount' | 'free' | 'bulk'>('amount');
+  const [couponDiscountInput, setCouponDiscountInput] = useState('50');
+  const [couponProductId, setCouponProductId] = useState('');
+  const [couponMaxUsesInput, setCouponMaxUsesInput] = useState('');
+  const [bulkCountInput, setBulkCountInput] = useState('5');
+  const [couponExpiresInput, setCouponExpiresInput] = useState('');
+  const [lastGeneratedCodes, setLastGeneratedCodes] = useState<string[]>([]);
+  const [savingCoupon, setSavingCoupon] = useState(false);
+  const [busyCouponCode, setBusyCouponCode] = useState<string | null>(null);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
       const errors: string[] = [];
-      const [ordList, prodList, cfg, animList] = await Promise.all([
+      const [ordList, prodList, cfg, animList, couponList] = await Promise.all([
         fetchAllStoreOrdersAdmin().catch((err) => {
           errors.push(formatStoreError(err, 'অর্ডার তালিকা লোড হয়নি।'));
           return [] as StoreOrder[];
@@ -185,6 +245,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
           return { ...DEFAULT_STORE_CONFIG };
         }),
         fetchAnimationsList().catch(() => [] as AnimationMetaItem[]),
+        fetchStoreCouponsAdmin().catch(() => [] as StoreCoupon[]),
       ]);
       if (errors.length) {
         setLoadError(errors[0]);
@@ -192,6 +253,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       setOrders(ordList);
       setProducts(prodList);
       setAnimations(animList);
+      setCoupons(couponList);
       if (prodList.length > 0) {
         setManualProductId((prev) => prev || prodList[0].id);
       }
@@ -206,6 +268,9 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
         rocketType: cfg.rocketType,
         paymentInstructions: cfg.paymentInstructions,
         supportContact: cfg.supportContact,
+        promoEnabled: Boolean(cfg.promoEnabled),
+        promoText: cfg.promoText || '',
+        promoCode: cfg.promoCode || '',
       });
       onStoreVisibilityChange?.(cfg.storeVisible);
       onPendingCountChange?.(ordList.filter((o) => o.status === 'pending').length);
@@ -223,6 +288,24 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     [orders],
   );
 
+  const approvedBuyers = useMemo(
+    () => orders.filter((o) => o.status === 'approved'),
+    [orders],
+  );
+
+  const filteredBuyers = useMemo(() => {
+    const q = buyerQuery.trim().toLowerCase();
+    if (!q) return approvedBuyers;
+    return approvedBuyers.filter(
+      (o) =>
+        o.buyerName.toLowerCase().includes(q) ||
+        o.buyerEmail.toLowerCase().includes(q) ||
+        o.productTitle.toLowerCase().includes(q) ||
+        o.trxId.toLowerCase().includes(q) ||
+        (o.couponCode || '').toLowerCase().includes(q),
+    );
+  }, [approvedBuyers, buyerQuery]);
+
   const totalApprovedRevenue = useMemo(
     () =>
       orders
@@ -230,6 +313,72 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
         .reduce((sum, o) => sum + (o.amountBdt || 0), 0),
     [orders],
   );
+
+  const salesReport = useMemo(() => {
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const approved = orders.filter((o) => o.status === 'approved');
+    let monthRevenue = 0;
+    let monthOrders = 0;
+    let couponUnlocks = 0;
+    let totalDiscountGiven = 0;
+
+    const byProduct = new Map<string, { id: string; title: string; count: number; revenue: number }>();
+    const byCouponOrders = new Map<string, { count: number; discount: number }>();
+
+    for (const o of approved) {
+      const ts = o.reviewedAt?.getTime() || o.createdAt?.getTime() || 0;
+      if (ts >= monthStart) {
+        monthRevenue += o.amountBdt || 0;
+        monthOrders += 1;
+      }
+      if (o.couponCode) {
+        couponUnlocks += 1;
+        totalDiscountGiven += o.discountBdt || 0;
+        const ce = byCouponOrders.get(o.couponCode) || { count: 0, discount: 0 };
+        ce.count += 1;
+        ce.discount += o.discountBdt || 0;
+        byCouponOrders.set(o.couponCode, ce);
+      }
+      const pe = byProduct.get(o.productId) || {
+        id: o.productId,
+        title: o.productTitle || 'পণ্য',
+        count: 0,
+        revenue: 0,
+      };
+      pe.count += 1;
+      pe.revenue += o.amountBdt || 0;
+      byProduct.set(o.productId, pe);
+    }
+
+    const topProducts = Array.from(byProduct.values()).sort(
+      (a, b) => b.revenue - a.revenue || b.count - a.count,
+    );
+    const maxProductRevenue = Math.max(1, topProducts[0]?.revenue || 1);
+    const couponStats = coupons.map((c) => {
+      const agg = byCouponOrders.get(c.code);
+      return {
+        ...c,
+        orderCount: Math.max(c.usedCount || 0, agg?.count || 0),
+        discountTotal: agg?.discount || 0,
+      };
+    });
+    const usedGiftCount = coupons.filter((c) => c.oneTime && (c.usedCount || 0) >= 1).length;
+    const totalGiftCount = coupons.filter((c) => c.oneTime).length;
+
+    return {
+      monthRevenue,
+      monthOrders,
+      totalSales: approved.length,
+      couponUnlocks,
+      totalDiscountGiven,
+      topProducts,
+      maxProductRevenue,
+      couponStats,
+      usedGiftCount,
+      totalGiftCount,
+    };
+  }, [coupons, orders]);
 
   const filteredOrders = useMemo(() => {
     const q = orderQuery.trim().toLowerCase();
@@ -241,7 +390,8 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
         o.senderNumber.toLowerCase().includes(q) ||
         o.buyerName.toLowerCase().includes(q) ||
         o.buyerEmail.toLowerCase().includes(q) ||
-        o.productTitle.toLowerCase().includes(q)
+        o.productTitle.toLowerCase().includes(q) ||
+        (o.couponCode || '').toLowerCase().includes(q)
       );
     });
   }, [orderFilter, orderQuery, orders]);
@@ -535,6 +685,168 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     }
   };
 
+  const handleToggleBuyerAccess = async (order: StoreOrder) => {
+    const nextRevoke = !order.accessRevoked;
+    setBusyOrderId(order.id);
+    try {
+      await toggleOrderAccessRevoked(order, nextRevoke);
+      setOrders((prev) =>
+        prev.map((o) => (o.id === order.id ? { ...o, accessRevoked: nextRevoke } : o)),
+      );
+      onToast(
+        nextRevoke
+          ? `${order.buyerName}-এর অ্যাক্সেস বন্ধ করা হয়েছে।`
+          : `${order.buyerName}-এর অ্যাক্সেস আবার চালু করা হয়েছে!`,
+      );
+    } catch (err) {
+      onToast(formatStoreError(err, 'অ্যাক্সেস পরিবর্তন করা যায়নি।'));
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleQuickToggleStatus = async (product: StoreProduct) => {
+    const nextStatus: StoreProductStatus = product.status === 'published' ? 'draft' : 'published';
+    setBusyProductId(product.id);
+    try {
+      await quickUpdateStoreProductFields(product, { status: nextStatus });
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, status: nextStatus } : p)),
+      );
+      onToast(nextStatus === 'published' ? 'পণ্য লাইভ হয়েছে!' : 'পণ্য ড্রাফটে নেওয়া হয়েছে।');
+    } catch (err) {
+      onToast(formatStoreError(err, 'স্ট্যাটাস পরিবর্তন করা যায়নি।'));
+    } finally {
+      setBusyProductId(null);
+    }
+  };
+
+  const handleQuickTogglePrice = async (product: StoreProduct) => {
+    const isFree = product.priceBdt <= 0;
+    const nextPrice = isFree
+      ? product.originalPriceBdt > 0
+        ? product.originalPriceBdt
+        : product.type === 'animation_bundle'
+          ? 149
+          : 99
+      : 0;
+    setBusyProductId(product.id);
+    try {
+      await quickUpdateStoreProductFields(product, { priceBdt: nextPrice });
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, priceBdt: nextPrice } : p)),
+      );
+      onToast(
+        nextPrice === 0
+          ? 'পণ্য এখন ফ্রি!'
+          : `পণ্য এখন পেইড (৳${toBanglaDigits(nextPrice)})`,
+      );
+    } catch (err) {
+      onToast(formatStoreError(err, 'মূল্য পরিবর্তন করা যায়নি।'));
+    } finally {
+      setBusyProductId(null);
+    }
+  };
+
+  const handleSaveCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCoupon(true);
+    try {
+      if (couponMode === 'bulk') {
+        const prefix = sanitizeCouponCode(couponCodeInput || 'GIFT').slice(0, 12) || 'GIFT';
+        const count = Math.max(1, Math.min(25, Math.round(Number(bulkCountInput) || 5)));
+        const created = await createBulkGiftCoupons({
+          prefix,
+          count,
+          productId: couponProductId,
+          expiresDate: couponExpiresInput.trim() || undefined,
+        });
+        setLastGeneratedCodes(created);
+        setCouponCodeInput('');
+        setCouponExpiresInput('');
+        setCouponProductId('');
+        const refreshed = await fetchStoreCouponsAdmin();
+        setCoupons(refreshed);
+        onToast(`${toBanglaDigits(created.length)}টি একবার ব্যবহার্য গিফট কোড তৈরি হয়েছে!`);
+        return;
+      }
+
+      const cleanCode = sanitizeCouponCode(couponCodeInput);
+      const isFree = couponMode === 'free';
+      const discountNum = isFree ? 0 : Math.round(Number(couponDiscountInput) || 0);
+      const maxUsesNum = Math.max(0, Math.min(10000, Math.round(Number(couponMaxUsesInput) || 0)));
+      if (cleanCode.length < 3) {
+        onToast('কুপন কোড কমপক্ষে ৩ অক্ষরের দিন (যেমন: FREEBCS)');
+        return;
+      }
+      if (!isFree && discountNum < 1) {
+        onToast('ছাড়ের পরিমাণ কমপক্ষে ৳১ দিন');
+        return;
+      }
+      await upsertStoreCoupon({
+        code: cleanCode,
+        discountBdt: discountNum,
+        freeUnlock: isFree,
+        productId: couponProductId,
+        maxUses: maxUsesNum,
+        active: true,
+        expiresDate: couponExpiresInput.trim() || undefined,
+      });
+      setCouponCodeInput('');
+      setCouponExpiresInput('');
+      setCouponProductId('');
+      setCouponMaxUsesInput('');
+      const refreshed = await fetchStoreCouponsAdmin();
+      setCoupons(refreshed);
+      onToast(
+        isFree
+          ? `১০০% ফ্রি কুপন "${cleanCode}" চালু হয়েছে!`
+          : `কুপন "${cleanCode}" (৳${toBanglaDigits(discountNum)} ছাড়) চালু হয়েছে!`,
+      );
+    } catch (err) {
+      onToast(formatStoreError(err, 'কুপন সেভ করা যায়নি।'));
+    } finally {
+      setSavingCoupon(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, toastMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(toastMsg);
+    } catch {
+      onToast('কপি করা যায়নি, হাতে সিলেক্ট করে কপি করুন।');
+    }
+  };
+
+  const handleToggleCoupon = async (coupon: StoreCoupon) => {
+    setBusyCouponCode(coupon.code);
+    try {
+      await toggleStoreCouponActive(coupon.code, !coupon.active);
+      setCoupons((prev) =>
+        prev.map((c) => (c.code === coupon.code ? { ...c, active: !coupon.active } : c)),
+      );
+      onToast(coupon.active ? 'কুপন বন্ধ করা হয়েছে' : 'কুপন চালু করা হয়েছে');
+    } catch (err) {
+      onToast(formatStoreError(err, 'কুপন পরিবর্তন করা যায়নি'));
+    } finally {
+      setBusyCouponCode(null);
+    }
+  };
+
+  const handleDeleteCoupon = async (coupon: StoreCoupon) => {
+    setBusyCouponCode(coupon.code);
+    try {
+      await deleteStoreCoupon(coupon.code);
+      setCoupons((prev) => prev.filter((c) => c.code !== coupon.code));
+      onToast(`কুপন "${coupon.code}" মুছে ফেলা হয়েছে`);
+    } catch (err) {
+      onToast(formatStoreError(err, 'কুপন মোছা যায়নি'));
+    } finally {
+      setBusyCouponCode(null);
+    }
+  };
+
   const previewProduct: StoreProduct = useMemo(
     () => ({
       id: draft.id || 'preview',
@@ -561,26 +873,31 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   );
 
   return (
-    <div className="space-y-3.5">
-      {/* Compact Top Bar: Title + Store ON/OFF + Tabs */}
-      <div className="surface-card rounded-3xl p-4 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <div className="space-y-4">
+      {/* Refined Editorial Header + Quiet KPIs + 4-Tab Bar */}
+      <div className="surface-card overflow-hidden rounded-3xl">
+        <div className="hero-surface px-5 py-4 text-white flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-base font-extrabold text-ink">
-              <ShoppingBag className="h-4.5 w-4.5 text-emerald-brand shrink-0" />
-              <span>ডিজিটাল স্টোর</span>
+            <h2 className="text-[17px] font-extrabold tracking-tight leading-snug">
+              ডিজিটাল স্টোর
             </h2>
-            <p className="text-[11.5px] text-ink-soft tabular-nums">
-              {toBanglaDigits(pendingOrdersCount)} পেন্ডিং · ৳{toBanglaDigits(totalApprovedRevenue)} আয় · {toBanglaDigits(products.length)} আইটেম
+            <p className="mt-0.5 text-[12px] text-white/78 tabular-nums">
+              {toBanglaDigits(pendingOrdersCount)} পেন্ডিং
+              <span className="mx-1.5 opacity-45">·</span>
+              {toBanglaDigits(approvedBuyers.length)} ক্রেতা
+              <span className="mx-1.5 opacity-45">·</span>
+              ৳{toBanglaDigits(totalApprovedRevenue)} আয়
+              <span className="mx-1.5 opacity-45">·</span>
+              {toBanglaDigits(products.length)} আইটেম
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {onOpenStorePreview && (
               <button
                 type="button"
                 onClick={onOpenStorePreview}
-                className="inline-flex items-center gap-1 rounded-xl border border-line bg-canvas/70 px-2.5 py-1.5 text-[11.5px] font-bold text-ink hover:border-emerald-brand/50 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 text-[11.5px] font-bold text-white hover:bg-white/18 transition-colors cursor-pointer"
                 title="স্টোর প্রিভিউ"
               >
                 <Eye className="h-3.5 w-3.5" />
@@ -590,7 +907,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
             <button
               type="button"
               onClick={() => void loadAll()}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-canvas/70 text-ink hover:border-emerald-brand/50 cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/18 transition-colors cursor-pointer"
               aria-label="রিফ্রেশ"
               title="রিফ্রেশ"
             >
@@ -600,10 +917,10 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
               type="button"
               disabled={togglingVisibility}
               onClick={() => void handleToggleStoreVisible()}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px] font-extrabold transition-all cursor-pointer disabled:opacity-60 ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-xl px-3.5 text-[11.5px] font-extrabold transition-all cursor-pointer disabled:opacity-60 ${
                 config.storeVisible
-                  ? 'bg-emerald-deep text-[#f0d07a]'
-                  : 'border border-line bg-canvas text-ink-muted hover:text-ink'
+                  ? 'bg-[#f0d07a] text-[#11221c] hover:brightness-95'
+                  : 'border border-white/25 bg-black/20 text-white/90 hover:bg-black/30'
               }`}
               title="অ্যাপে স্টোর অপশন দেখাবেন নাকি লুকাবেন"
             >
@@ -614,54 +931,55 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
               ) : (
                 <EyeOff className="h-3.5 w-3.5" />
               )}
-              <span>{config.storeVisible ? 'স্টোর চালু' : 'স্টোর লুকানো'}</span>
+              <span>{config.storeVisible ? 'স্টোর চালু' : 'লুকানো'}</span>
             </button>
           </div>
         </div>
 
-        {/* Clean 3-Tab Switcher */}
-        <div className="grid grid-cols-3 gap-1 rounded-2xl bg-canvas/70 p-1">
-          <button
-            type="button"
-            onClick={() => setSubTab('orders')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-all cursor-pointer ${
-              subTab === 'orders'
-                ? 'bg-emerald-deep text-white shadow-xs'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Clock className="h-3.5 w-3.5" />
-            <span>অর্ডার</span>
-            {pendingOrdersCount > 0 && (
-              <span className="rounded-md bg-[#f0d07a] px-1.5 py-0.5 text-[10px] font-extrabold text-[#11221c] tabular-nums">
-                {toBanglaDigits(pendingOrdersCount)}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('products')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-all cursor-pointer ${
-              subTab === 'products'
-                ? 'bg-emerald-deep text-white shadow-xs'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>প্রোডাক্ট</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('settings')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-all cursor-pointer ${
-              subTab === 'settings'
-                ? 'bg-emerald-deep text-white shadow-xs'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Settings className="h-3.5 w-3.5" />
-            <span>সেটিংস</span>
-          </button>
+        {/* Clean Underline-Style 5-Tab Bar */}
+        <div className="grid grid-cols-5 border-t border-line/60 bg-surface px-1 sm:px-2">
+          {(
+            [
+              { id: 'orders', label: 'অর্ডার', count: pendingOrdersCount, highlight: true },
+              { id: 'buyers', label: 'ক্রেতা', count: approvedBuyers.length, highlight: false },
+              { id: 'products', label: 'প্রোডাক্ট', count: products.length, highlight: false },
+              { id: 'reports', label: 'রিপোর্ট', count: 0, highlight: false },
+              { id: 'settings', label: 'সেটিংস', count: 0, highlight: false },
+            ] as const
+          ).map((t) => {
+            const active = subTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`relative flex items-center justify-center gap-1 py-3 text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'text-emerald-deep dark:text-[#f0d07a]'
+                    : 'text-ink-soft hover:text-ink'
+                }`}
+              >
+                <span>{t.label}</span>
+                {t.count > 0 && (
+                  <span
+                    className={`hidden sm:inline tabular-nums text-[11px] ${
+                      t.highlight
+                        ? 'font-extrabold text-amber-700 dark:text-[#f0d07a]'
+                        : 'opacity-70'
+                    }`}
+                  >
+                    ({toBanglaDigits(t.count)})
+                  </span>
+                )}
+                {t.highlight && t.count > 0 && (
+                  <span className="sm:hidden h-1.5 w-1.5 rounded-full bg-amber-500" />
+                )}
+                {active && (
+                  <span className="absolute bottom-0 left-2 right-2 h-[2.5px] rounded-full bg-emerald-brand dark:bg-[#f0d07a]" />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -688,37 +1006,40 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   key={f.id}
                   type="button"
                   onClick={() => setOrderFilter(f.id)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                     orderFilter === f.id
                       ? 'bg-emerald-deep text-white'
-                      : 'bg-canvas/70 text-ink-muted hover:text-ink'
+                      : 'text-ink-muted hover:bg-canvas hover:text-ink'
                   }`}
                 >
                   {f.label}
                 </button>
               ))}
+            </div>
+            <div className="flex items-center gap-2 sm:max-w-sm flex-1 justify-end">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
+                <input
+                  type="text"
+                  value={orderQuery}
+                  onChange={(e) => setOrderQuery(e.target.value)}
+                  placeholder="নাম বা TrxID খুঁজুন..."
+                  className="w-full rounded-xl border border-line bg-canvas/60 pl-8 pr-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => setShowManualUnlock((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                title="পেমেন্ট ছাড়া আনলক দিন"
+                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
                   showManualUnlock
-                    ? 'border-emerald-brand bg-emerald-tint text-emerald-deep'
-                    : 'border-line bg-surface text-ink-muted hover:text-ink'
+                    ? 'bg-emerald-tint text-emerald-deep'
+                    : 'text-ink-soft hover:bg-canvas hover:text-ink'
                 }`}
               >
-                <Unlock className="h-3 w-3" />
-                ম্যানুয়াল আনলক
+                <Unlock className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">ম্যানুয়াল</span>
               </button>
-            </div>
-            <div className="relative flex-1 sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
-              <input
-                type="text"
-                value={orderQuery}
-                onChange={(e) => setOrderQuery(e.target.value)}
-                placeholder="TrxID বা নাম খুঁজুন..."
-                className="w-full rounded-xl border border-line bg-canvas/60 pl-8 pr-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
-              />
             </div>
           </div>
 
@@ -769,117 +1090,272 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
 
 
           {filteredOrders.length === 0 ? (
-            <div className="surface-card rounded-2xl p-8 text-center text-xs text-ink-soft">
-              এই ফিল্টারে কোনো অর্ডার পাওয়া যায়নি।
+            <div className="surface-card rounded-3xl px-6 py-10 text-center space-y-1">
+              <p className="text-sm font-bold text-ink">এই তালিকায় কোনো অর্ডার নেই</p>
+              <p className="text-xs text-ink-soft">নতুন অর্ডার জমা পড়লে এখানেই সাথে সাথে দেখাবে।</p>
             </div>
           ) : (
-            filteredOrders.map((order) => {
-              const pm = PAYMENT_METHOD_META[order.paymentMethod];
-              const isBusy = busyOrderId === order.id;
-              return (
-                <article
-                  key={order.id}
-                  className="surface-card rounded-2xl p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${
-                          order.status === 'approved'
-                            ? 'border-ok-line bg-ok-bg text-ok'
-                            : order.status === 'rejected'
-                              ? 'border-bad-line bg-bad-bg text-bad'
-                              : 'border-warn-line bg-warn-bg text-warn'
-                        }`}
-                      >
-                        {order.status === 'approved'
-                          ? 'অনুমোদিত'
-                          : order.status === 'rejected'
-                            ? 'বাতিল'
-                            : 'যাচাই বাকি'}
-                      </span>
-                      <span className={`rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${pm.badgeCls}`}>
-                        {pm.bn}
-                      </span>
-                      <span className="rounded-md bg-canvas px-2 py-0.5 text-[11px] font-mono font-bold text-ink">
-                        {order.trxId}
-                      </span>
-                      <span className="text-xs font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
-                        ৳{toBanglaDigits(order.amountBdt)}
-                      </span>
+            <div className="surface-card overflow-hidden rounded-3xl divide-y divide-line/80">
+              {filteredOrders.map((order) => {
+                const pm = PAYMENT_METHOD_META[order.paymentMethod];
+                const isBusy = busyOrderId === order.id;
+                const statusLabel =
+                  order.status === 'approved'
+                    ? 'অনুমোদিত'
+                    : order.status === 'rejected'
+                      ? 'বাতিল'
+                      : 'যাচাই বাকি';
+                const statusCls =
+                  order.status === 'approved'
+                    ? 'text-ok'
+                    : order.status === 'rejected'
+                      ? 'text-bad'
+                      : 'text-warn';
+                return (
+                  <article
+                    key={order.id}
+                    className="px-4 py-4 sm:px-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between transition-colors hover:bg-canvas/40"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
+                        <span className={`font-bold ${statusCls}`}>{statusLabel}</span>
+                        <span className="text-ink-soft" aria-hidden="true">·</span>
+                        <span className="font-semibold text-ink-muted">{pm.bn}</span>
+                        <span className="text-ink-soft" aria-hidden="true">·</span>
+                        <span className="font-mono font-bold text-ink">{order.trxId}</span>
+                        {order.couponCode && (
+                          <>
+                            <span className="text-ink-soft" aria-hidden="true">·</span>
+                            <span className="font-semibold text-emerald-brand">
+                              কুপন {order.couponCode}
+                              {order.discountBdt ? ` (-৳${toBanglaDigits(order.discountBdt)})` : ''}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                        <p className="text-[14.5px] font-bold text-ink leading-snug">
+                          {order.productTitle}
+                        </p>
+                        <span className="text-sm font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
+                          {order.amountBdt <= 0 ? 'ফ্রি' : `৳${toBanglaDigits(order.amountBdt)}`}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-ink-soft">
+                        <span className="font-semibold text-ink-muted">{order.buyerName}</span>
+                        {order.buyerEmail ? ` · ${order.buyerEmail}` : ''}
+                        {order.paymentMethod !== 'coupon' && order.senderNumber && (
+                          <>
+                            {' · '}
+                            <span className="tabular-nums">{order.senderNumber}</span>
+                          </>
+                        )}
+                      </p>
+
+                      {order.paymentMethod !== 'coupon' && (() => {
+                        const waUrl = getBangladeshWhatsAppUrl(
+                          order.senderNumber,
+                          `আসসালামু আলাইকুম ${order.buyerName}, "${order.productTitle}" (TrxID: ${order.trxId}) অর্ডারের বিষয়ে যোগাযোগ করছি।`,
+                        );
+                        const telUrl = getTelHref(order.senderNumber);
+                        if (!waUrl && !telUrl) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-brand/30 bg-emerald-tint/50 px-2.5 py-1 text-[11px] font-bold text-emerald-deep hover:bg-emerald-tint transition-colors dark:text-[#9ef0c8]"
+                              >
+                                <MessageCircle className="h-3 w-3" />
+                                WhatsApp
+                              </a>
+                            )}
+                            {telUrl && (
+                              <a
+                                href={telUrl}
+                                className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-ink-muted hover:text-ink transition-colors"
+                              >
+                                <Phone className="h-3 w-3" />
+                                কল
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })()}
+                      {showManualUnlock && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualUid(order.uid);
+                            setManualProductId(order.productId);
+                            onToast('ম্যানুয়াল আনলক বক্সে বসানো হয়েছে');
+                          }}
+                          className="text-[11px] font-bold text-emerald-brand hover:underline cursor-pointer"
+                        >
+                          ম্যানুয়াল আনলক বক্সে বসান
+                        </button>
+                      )}
+                      {order.adminNote && (
+                        <p className="text-[11.5px] text-ink-muted">নোট: {order.adminNote}</p>
+                      )}
                     </div>
-                    <p className="text-sm font-bold text-ink">{order.productTitle}</p>
-                    <p className="text-xs text-ink-soft">
-                      <strong className="text-ink-muted">{order.buyerName}</strong>
-                      {order.buyerEmail ? ` (${order.buyerEmail})` : ''} · পাঠানো নম্বর:{' '}
-                      <strong className="text-ink tabular-nums">{order.senderNumber}</strong>
-                    </p>
-                    {showManualUnlock && (
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {order.status === 'pending' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleApprove(order)}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-deep px-4 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5 text-[#f0d07a]" />
+                            )}
+                            অনুমোদন
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setRejectTarget(order);
+                              setRejectNote('');
+                            }}
+                            className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-surface px-3.5 text-xs font-bold text-ink-muted hover:border-bad-line hover:text-bad transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            বাতিল
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setManualUid(order.uid);
-                          setManualProductId(order.productId);
-                          onToast('ম্যানুয়াল আনলক বক্সে বসানো হয়েছে');
-                        }}
-                        className="text-[11px] font-bold text-emerald-brand hover:underline cursor-pointer"
+                        disabled={isBusy}
+                        onClick={() => void handleDeleteOrder(order)}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-soft hover:bg-bad-bg hover:text-bad transition-colors cursor-pointer"
+                        aria-label="অর্ডার মুছুন"
                       >
-                        আনলক বক্সে বসান
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                    {order.adminNote && (
-                      <p className="text-[11px] text-ink-muted">নোট: {order.adminNote}</p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {order.status === 'pending' && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleApprove(order)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 cursor-pointer disabled:opacity-50"
-                        >
-                          {isBusy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[#f0d07a]" />
-                          )}
-                          অনুমোদন ও আনলক
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setRejectTarget(order);
-                            setRejectNote('');
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-bad-line bg-bad-bg px-3 py-2 text-xs font-bold text-bad cursor-pointer disabled:opacity-50"
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                          বাতিল
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleDeleteOrder(order)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line text-ink-soft hover:border-bad-line hover:text-bad cursor-pointer"
-                      aria-label="অর্ডার মুছুন"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </article>
-              );
-            })
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
-      {/* Sub-tab 2: Products & Bundles */}
+      {/* Sub-tab 2: Buyers List with Monogram Rows & 1-Click Access Switch */}
+      {subTab === 'buyers' && (
+        <div className="space-y-3">
+          <div className="surface-card rounded-2xl px-4 py-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-ink-muted">
+              মোট ক্রেতা{' '}
+              <strong className="text-ink tabular-nums">{toBanglaDigits(approvedBuyers.length)}</strong>
+              <span className="mx-1.5 text-ink-soft" aria-hidden="true">·</span>
+              এক ক্লিকে অ্যাক্সেস চালু বা বন্ধ করুন
+            </p>
+            <div className="relative flex-1 sm:max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
+              <input
+                type="text"
+                value={buyerQuery}
+                onChange={(e) => setBuyerQuery(e.target.value)}
+                placeholder="নাম, ইমেইল বা প্যাক খুঁজুন..."
+                className="w-full rounded-xl border border-line bg-canvas/60 pl-8 pr-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
+              />
+            </div>
+          </div>
+
+          {filteredBuyers.length === 0 ? (
+            <div className="surface-card rounded-3xl px-6 py-10 text-center space-y-1">
+              <p className="text-sm font-bold text-ink">কোনো অনুমোদিত ক্রেতা নেই</p>
+              <p className="text-xs text-ink-soft">অর্ডার অনুমোদন করলেই ক্রেতা এখানে যুক্ত হবেন।</p>
+            </div>
+          ) : (
+            <div className="surface-card overflow-hidden rounded-3xl divide-y divide-line/80">
+              {filteredBuyers.map((buyer) => {
+                const isBusy = busyOrderId === buyer.id;
+                const isRevoked = Boolean(buyer.accessRevoked);
+                const initial = (buyer.buyerName.trim()[0] || 'U').toUpperCase();
+                return (
+                  <article
+                    key={buyer.id}
+                    className="px-4 py-3.5 sm:px-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between transition-colors hover:bg-canvas/40"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
+                          isRevoked
+                            ? 'bg-bad-bg text-bad'
+                            : 'bg-emerald-tint text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#f0d07a]'
+                        }`}
+                      >
+                        {initial}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-x-2">
+                          <span className="text-[13.5px] font-bold text-ink truncate">
+                            {buyer.buyerName}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold ${
+                              isRevoked ? 'text-bad' : 'text-ok'
+                            }`}
+                          >
+                            {isRevoked ? 'বন্ধ' : 'সক্রিয়'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-ink-muted truncate">
+                          {buyer.productTitle}
+                          <span className="mx-1.5 text-ink-soft" aria-hidden="true">·</span>
+                          <span className="font-bold text-ink tabular-nums">
+                            {buyer.amountBdt <= 0 ? 'ফ্রি' : `৳${toBanglaDigits(buyer.amountBdt)}`}
+                          </span>
+                          {buyer.couponCode ? (
+                            <span className="text-emerald-brand font-semibold">
+                              {' '}
+                              ({buyer.couponCode})
+                            </span>
+                          ) : null}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleToggleBuyerAccess(buyer)}
+                      className={`inline-flex h-8.5 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-all cursor-pointer disabled:opacity-50 shrink-0 ${
+                        isRevoked
+                          ? 'bg-emerald-deep text-[#f0d07a] hover:brightness-110'
+                          : 'border border-line bg-surface text-ink-muted hover:border-bad-line hover:bg-bad-bg hover:text-bad'
+                      }`}
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : isRevoked ? (
+                        <Unlock className="h-3.5 w-3.5" />
+                      ) : (
+                        <Lock className="h-3.5 w-3.5" />
+                      )}
+                      {isRevoked ? 'চালু করুন' : 'বন্ধ করুন'}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Sub-tab 3: Products & Bundles */}
       {subTab === 'products' && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -942,15 +1418,20 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
               >
                 <div className="relative">
                   <ProductPosterCover product={product} compact />
-                  <span
-                    className={`absolute right-2.5 top-2.5 rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
+                  <button
+                    type="button"
+                    disabled={busyProductId === product.id}
+                    onClick={() => void handleQuickToggleStatus(product)}
+                    title="ক্লিক করে লাইভ ↔ ড্রাফট পরিবর্তন করুন"
+                    className={`absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold shadow-xs transition-all cursor-pointer disabled:opacity-60 ${
                       product.status === 'published'
-                        ? 'bg-emerald-deep text-[#f0d07a]'
-                        : 'bg-black/70 text-white'
+                        ? 'bg-emerald-deep text-[#f0d07a] hover:brightness-110'
+                        : 'bg-black/75 text-white hover:bg-black/90'
                     }`}
                   >
+                    {busyProductId === product.id && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
                     {product.status === 'published' ? 'লাইভ' : 'ড্রাফট'}
-                  </span>
+                  </button>
                 </div>
                 <div className="flex flex-1 flex-col p-4">
                   <p className="text-[11px] font-semibold text-emerald-brand">
@@ -964,15 +1445,30 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   <h4 className="mt-1 text-sm font-extrabold text-ink line-clamp-2">
                     {product.title}
                   </h4>
-                  <div className="mt-2 flex items-baseline gap-2">
-                    <span className="text-base font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
-                      {product.priceBdt <= 0 ? 'ফ্রি' : `৳${toBanglaDigits(product.priceBdt)}`}
-                    </span>
-                    {product.originalPriceBdt > product.priceBdt && (
-                      <span className="text-[11px] text-ink-soft line-through tabular-nums">
-                        ৳{toBanglaDigits(product.originalPriceBdt)}
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-base font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
+                        {product.priceBdt <= 0 ? 'ফ্রি' : `৳${toBanglaDigits(product.priceBdt)}`}
                       </span>
-                    )}
+                      {product.originalPriceBdt > product.priceBdt && (
+                        <span className="text-[11px] text-ink-soft line-through tabular-nums">
+                          ৳{toBanglaDigits(product.originalPriceBdt)}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyProductId === product.id}
+                      onClick={() => void handleQuickTogglePrice(product)}
+                      title="ক্লিক করে ফ্রি ↔ পেইড পরিবর্তন করুন"
+                      className={`rounded-lg border px-2 py-0.5 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                        product.priceBdt <= 0
+                          ? 'border-ok-line bg-ok-bg text-ok'
+                          : 'border-brass-line bg-brass-tint/60 text-[#6b4d12] dark:text-[#f0d07a]'
+                      }`}
+                    >
+                      {product.priceBdt <= 0 ? 'ফ্রি → পেইড' : 'পেইড → ফ্রি'}
+                    </button>
                   </div>
                   <div className="mt-auto flex items-center gap-2 pt-3 border-t border-line">
                     <button
@@ -999,103 +1495,537 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
         </div>
       )}
 
-      {/* Sub-tab 3: Payment Settings */}
-      {subTab === 'settings' && (
-        <form onSubmit={(e) => void handleSaveConfig(e)} className="surface-card rounded-3xl p-5 space-y-5">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-canvas/60 p-3.5">
-            <div>
-              <p className="text-sm font-bold text-ink">স্টোর সক্রিয় রাখুন</p>
-              <p className="text-xs text-ink-soft">
-                বন্ধ রাখলে নতুন অর্ডার নেওয়া বন্ধ থাকবে, তবে আগের ক্রেতারা সব পাবেন।
+      {/* Sub-tab 4: Sales & Coupon Report */}
+      {subTab === 'reports' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="surface-card rounded-2xl p-4">
+              <p className="text-[11px] font-semibold text-ink-soft">এই মাসের আয়</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
+                ৳{toBanglaDigits(salesReport.monthRevenue)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-ink-soft tabular-nums">
+                {toBanglaDigits(salesReport.monthOrders)}টি অর্ডার
               </p>
             </div>
-            <label className="relative inline-flex cursor-pointer items-center">
-              <input
-                type="checkbox"
-                checked={config.storeEnabled}
-                onChange={(e) => setConfig((c) => ({ ...c, storeEnabled: e.target.checked }))}
-                className="peer sr-only"
-              />
-              <div className="h-6 w-11 rounded-full bg-line-strong peer-checked:bg-emerald-brand after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-5" />
-            </label>
+            <div className="surface-card rounded-2xl p-4">
+              <p className="text-[11px] font-semibold text-ink-soft">মোট বিক্রি</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold text-ink tabular-nums">
+                {toBanglaDigits(salesReport.totalSales)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-ink-soft tabular-nums">
+                মোট ৳{toBanglaDigits(totalApprovedRevenue)}
+              </p>
+            </div>
+            <div className="surface-card rounded-2xl p-4">
+              <p className="text-[11px] font-semibold text-ink-soft">কুপনে আনলক</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold text-emerald-brand tabular-nums">
+                {toBanglaDigits(salesReport.couponUnlocks)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-ink-soft tabular-nums">
+                ছাড় ৳{toBanglaDigits(salesReport.totalDiscountGiven)}
+              </p>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {(
-              [
-                { key: 'bkash', label: 'bKash নম্বর', numKey: 'bkashNumber', typeKey: 'bkashType' },
-                { key: 'nagad', label: 'Nagad নম্বর', numKey: 'nagadNumber', typeKey: 'nagadType' },
-                { key: 'rocket', label: 'Rocket নম্বর', numKey: 'rocketNumber', typeKey: 'rocketType' },
-              ] as const
-            ).map((pm) => (
-              <div key={pm.key} className="rounded-2xl border border-line bg-canvas/40 p-3.5 space-y-2.5">
-                <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                  <span className={`h-2.5 w-2.5 rounded-full ${PAYMENT_METHOD_META[pm.key].dotCls}`} />
-                  {pm.label}
-                </p>
-                <input
-                  type="tel"
-                  value={config[pm.numKey]}
-                  onChange={(e) => setConfig((c) => ({ ...c, [pm.numKey]: e.target.value }))}
-                  placeholder="01XXXXXXXXX"
-                  className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink outline-none focus:border-emerald-brand"
-                />
-                <select
-                  value={config[pm.typeKey]}
-                  onChange={(e) =>
-                    setConfig((c) => ({
-                      ...c,
-                      [pm.typeKey]: e.target.value as PaymentAccountType,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-line bg-surface px-2.5 py-2 text-[11.5px] font-semibold text-ink outline-none focus:border-emerald-brand"
-                >
-                  {Object.entries(ACCOUNT_TYPE_LABELS).map(([val, lbl]) => (
-                    <option key={val} value={val}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
+          <div className="surface-card rounded-3xl p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-emerald-brand" />
+              <h3 className="text-sm font-extrabold text-ink">কোন কোর্স বেশি বিক্রি হয়েছে</h3>
+            </div>
+            {salesReport.topProducts.length === 0 ? (
+              <p className="py-4 text-center text-xs text-ink-soft">
+                এখনো কোনো অনুমোদিত বিক্রি নেই।
+              </p>
+            ) : (
+              <div className="divide-y divide-line/70">
+                {salesReport.topProducts.map((item) => {
+                  const pct = Math.max(8, Math.round((item.revenue / salesReport.maxProductRevenue) * 100));
+                  return (
+                    <div key={item.id} className="py-3 space-y-1.5">
+                      <div className="flex items-baseline justify-between gap-2 text-xs">
+                        <span className="font-bold text-ink truncate">{item.title}</span>
+                        <span className="shrink-0 font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
+                          {toBanglaDigits(item.count)} জন · ৳{toBanglaDigits(item.revenue)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+                        <div
+                          className="h-full rounded-full bg-emerald-brand"
+                          style={{ width: `${item.revenue > 0 ? pct : 12}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-ink mb-1.5">
-              চেকআউট নির্দেশনা
-            </label>
-            <textarea
-              rows={3}
-              value={config.paymentInstructions}
-              onChange={(e) => setConfig((c) => ({ ...c, paymentInstructions: e.target.value }))}
-              className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-xs text-ink outline-none focus:border-emerald-brand"
-            />
+          <div className="surface-card rounded-3xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-ink">কুপন ব্যবহারের হিসাব</h3>
+              {salesReport.totalGiftCount > 0 && (
+                <span className="text-[11px] font-semibold text-ink-soft tabular-nums">
+                  গিফট কোড ব্যবহৃত: {toBanglaDigits(salesReport.usedGiftCount)}/{toBanglaDigits(salesReport.totalGiftCount)}
+                </span>
+              )}
+            </div>
+            {salesReport.couponStats.length === 0 ? (
+              <p className="py-4 text-center text-xs text-ink-soft">এখনো কোনো কুপন তৈরি হয়নি।</p>
+            ) : (
+              <div className="divide-y divide-line/70">
+                {salesReport.couponStats.slice(0, 25).map((c) => (
+                  <div key={c.code} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-mono font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                        {c.code}
+                      </span>
+                      <span className="ml-2 text-ink-soft">
+                        {c.oneTime ? 'গিফট (১ বার)' : c.freeUnlock ? '১০০% ফ্রি' : `-৳${toBanglaDigits(c.discountBdt)}`}
+                      </span>
+                    </div>
+                    <div className="shrink-0 font-bold text-ink tabular-nums">
+                      {toBanglaDigits(c.orderCount)}
+                      {c.maxUses && c.maxUses > 0 ? `/${toBanglaDigits(c.maxUses)}` : ''} বার
+                      {c.discountTotal > 0 && (
+                        <span className="ml-2 text-[11px] font-normal text-ink-soft">
+                          (৳{toBanglaDigits(c.discountTotal)} ছাড়)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
+        </div>
+      )}
 
-          <div>
-            <label className="block text-xs font-bold text-ink mb-1.5">
-              সাপোর্ট যোগাযোগ (হোয়াটসঅ্যাপ / টেলিগ্রাম / ইমেইল)
-            </label>
-            <input
-              type="text"
-              value={config.supportContact}
-              onChange={(e) => setConfig((c) => ({ ...c, supportContact: e.target.value }))}
-              placeholder="যেমন: WhatsApp 01XXXXXXXXX"
-              className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-xs text-ink outline-none focus:border-emerald-brand"
-            />
-          </div>
+      {/* Sub-tab 5: Payment Settings + Offer Banner + Coupons & Bulk Gift Codes */}
+      {subTab === 'settings' && (
+        <div className="space-y-4">
+          <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-4">
+            {/* Card 1: Store Switch + Payment Numbers */}
+            <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-ink">পেমেন্ট ও স্টোর সেটিংস</h3>
+                  <p className="text-xs text-ink-soft">
+                    বন্ধ রাখলে নতুন অর্ডার নেওয়া থামবে; আগের ক্রেতারা সব পাবেন।
+                  </p>
+                </div>
+                <label className="relative inline-flex cursor-pointer items-center shrink-0" title="অর্ডার চালু/বন্ধ">
+                  <input
+                    type="checkbox"
+                    checked={config.storeEnabled}
+                    onChange={(e) => setConfig((c) => ({ ...c, storeEnabled: e.target.checked }))}
+                    className="peer sr-only"
+                  />
+                  <div className="h-6 w-11 rounded-full bg-line-strong peer-checked:bg-emerald-brand after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-5" />
+                </label>
+              </div>
 
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={savingConfig}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-deep px-5 py-2.5 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer disabled:opacity-60"
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {(
+                  [
+                    { key: 'bkash', label: 'bKash', numKey: 'bkashNumber', typeKey: 'bkashType' },
+                    { key: 'nagad', label: 'Nagad', numKey: 'nagadNumber', typeKey: 'nagadType' },
+                    { key: 'rocket', label: 'Rocket', numKey: 'rocketNumber', typeKey: 'rocketType' },
+                  ] as const
+                ).map((pm) => (
+                  <div key={pm.key} className="rounded-2xl border border-line bg-canvas/40 p-3 space-y-2">
+                    <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+                      <span className={`h-2 w-2 rounded-full ${PAYMENT_METHOD_META[pm.key].dotCls}`} />
+                      {pm.label}
+                    </p>
+                    <input
+                      type="tel"
+                      value={config[pm.numKey]}
+                      onChange={(e) => setConfig((c) => ({ ...c, [pm.numKey]: e.target.value }))}
+                      placeholder="01XXXXXXXXX"
+                      className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink outline-none focus:border-emerald-brand"
+                    />
+                    <select
+                      value={config[pm.typeKey]}
+                      onChange={(e) =>
+                        setConfig((c) => ({
+                          ...c,
+                          [pm.typeKey]: e.target.value as PaymentAccountType,
+                        }))
+                      }
+                      className="w-full rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-semibold text-ink outline-none focus:border-emerald-brand"
+                    >
+                      {Object.entries(ACCOUNT_TYPE_LABELS).map(([val, lbl]) => (
+                        <option key={val} value={val}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowExtraSettings((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-brand hover:underline cursor-pointer"
+              >
+                {showExtraSettings ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                নির্দেশনা ও সাপোর্ট নম্বর {showExtraSettings ? 'লুকান' : 'দেখুন'}
+              </button>
+
+              {showExtraSettings && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-bold text-ink-muted mb-1">
+                      চেকআউট নির্দেশনা
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={config.paymentInstructions}
+                      onChange={(e) => setConfig((c) => ({ ...c, paymentInstructions: e.target.value }))}
+                      className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-ink-muted mb-1">
+                      সাপোর্ট যোগাযোগ
+                    </label>
+                    <input
+                      type="text"
+                      value={config.supportContact}
+                      onChange={(e) => setConfig((c) => ({ ...c, supportContact: e.target.value }))}
+                      placeholder="WhatsApp 01XXXXXXXXX"
+                      className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Card 2: Store Offer Banner */}
+            <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-ink">অফার ব্যানার</h3>
+                  <p className="text-xs text-ink-soft">
+                    স্টোরের উপরে ছোট অফার বার ও ১-ট্যাপ কপি বাটন দেখাবে।
+                  </p>
+                </div>
+                <label className="relative inline-flex cursor-pointer items-center shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.promoEnabled)}
+                    onChange={(e) => setConfig((c) => ({ ...c, promoEnabled: e.target.checked }))}
+                    className="peer sr-only"
+                  />
+                  <div className="h-6 w-11 rounded-full bg-line-strong peer-checked:bg-emerald-brand after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-5" />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_160px]">
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={config.promoText || ''}
+                  onChange={(e) => setConfig((c) => ({ ...c, promoText: e.target.value }))}
+                  placeholder="যেমন: আজকের অফার: BCS50 কোডে ৫০ টাকা ছাড়!"
+                  className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                />
+                <input
+                  type="text"
+                  value={config.promoCode || ''}
+                  onChange={(e) => setConfig((c) => ({ ...c, promoCode: sanitizeCouponCode(e.target.value) }))}
+                  placeholder="কোড (BCS50)"
+                  className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs font-mono font-bold uppercase text-ink outline-none focus:border-emerald-brand"
+                />
+              </div>
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={savingConfig}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-deep px-5 py-2.5 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer disabled:opacity-60"
+                >
+                  {savingConfig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5 text-[#f0d07a]" />}
+                  সব সেটিংস সেভ করুন
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Clean Voucher-Style Coupon & Bulk Gift Code Manager */}
+          <div className="surface-card rounded-3xl p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-ink">কুপন ও গিফট কোড</h3>
+                <p className="mt-0.5 text-xs text-ink-soft">
+                  ছাড়, <strong className="text-emerald-deep dark:text-[#f0d07a]">১০০% ফ্রি আনলক</strong>, ব্যবহার সীমা অথবা একবার ব্যবহার্য বাল্ক গিফট কোড।
+                </p>
+              </div>
+              <div className="inline-flex flex-wrap rounded-xl bg-canvas/80 p-0.5 border border-line/70">
+                <button
+                  type="button"
+                  onClick={() => setCouponMode('amount')}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                    couponMode === 'amount'
+                      ? 'bg-emerald-deep text-white'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  ছাড় (৳)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCouponMode('free')}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                    couponMode === 'free'
+                      ? 'bg-emerald-deep text-[#f0d07a]'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  ১০০% ফ্রি
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCouponMode('bulk')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                    couponMode === 'bulk'
+                      ? 'bg-emerald-deep text-[#f0d07a]'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Gift className="h-3 w-3" />
+                  বাল্ক গিফট
+                </button>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSaveCoupon(e)}
+              className="rounded-2xl border border-line bg-canvas/35 p-3.5 space-y-3"
             >
-              {savingConfig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5 text-[#f0d07a]" />}
-              সেটিংস সংরক্ষণ করুন
-            </button>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-ink-muted mb-1">
+                    {couponMode === 'bulk' ? 'কোড প্রিফিক্স' : 'কুপন কোড'}
+                  </label>
+                  <input
+                    type="text"
+                    value={couponCodeInput}
+                    onChange={(e) => setCouponCodeInput(sanitizeCouponCode(e.target.value))}
+                    placeholder={couponMode === 'bulk' ? 'GIFT' : couponMode === 'free' ? 'FREEBCS' : 'BCS50'}
+                    className="w-full h-9 rounded-xl border border-line bg-surface px-3 text-xs font-mono font-bold uppercase text-ink outline-none focus:border-emerald-brand"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-ink-muted mb-1">কোন কোর্স / প্যাক</label>
+                  <select
+                    value={couponProductId}
+                    onChange={(e) => setCouponProductId(e.target.value)}
+                    className="w-full h-9 rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-emerald-brand"
+                  >
+                    <option value="">সব কোর্স / প্যাক</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_1fr_1fr_auto] items-end">
+                {couponMode === 'amount' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-ink-muted mb-1">ছাড় (৳)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={couponDiscountInput}
+                      onChange={(e) => setCouponDiscountInput(e.target.value)}
+                      placeholder="50"
+                      className="w-full h-9 rounded-xl border border-line bg-surface px-3 text-xs font-bold text-ink outline-none focus:border-emerald-brand"
+                    />
+                  </div>
+                )}
+                {couponMode === 'bulk' ? (
+                  <div>
+                    <label className="block text-[11px] font-bold text-ink-muted mb-1">কয়টি (১–২৫)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={25}
+                      value={bulkCountInput}
+                      onChange={(e) => setBulkCountInput(e.target.value)}
+                      placeholder="5"
+                      className="w-full h-9 rounded-xl border border-line bg-surface px-3 text-xs font-bold text-ink outline-none focus:border-emerald-brand"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] font-bold text-ink-muted mb-1">ব্যবহার সীমা</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={couponMaxUsesInput}
+                      onChange={(e) => setCouponMaxUsesInput(e.target.value)}
+                      placeholder="সীমাহীন"
+                      className="w-full h-9 rounded-xl border border-line bg-surface px-3 text-xs font-bold text-ink outline-none focus:border-emerald-brand"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="block text-[11px] font-bold text-ink-muted mb-1">শেষ তারিখ</label>
+                  <input
+                    type="date"
+                    value={couponExpiresInput}
+                    onChange={(e) => setCouponExpiresInput(e.target.value)}
+                    className="w-full h-9 rounded-xl border border-line bg-surface px-2.5 text-xs text-ink outline-none focus:border-emerald-brand"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingCoupon}
+                  className="col-span-2 sm:col-span-1 inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-5 text-xs font-extrabold text-[#f0d07a] hover:brightness-110 transition-all cursor-pointer disabled:opacity-60 shrink-0"
+                >
+                  {savingCoupon ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : couponMode === 'bulk' ? <Gift className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                  {couponMode === 'bulk' ? 'তৈরি করুন' : 'যোগ করুন'}
+                </button>
+              </div>
+            </form>
+
+            {lastGeneratedCodes.length > 0 && (
+              <div className="rounded-2xl border border-emerald-brand/35 bg-emerald-tint/40 p-3.5 space-y-2.5 dark:bg-emerald-deep/20">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                    নতুন তৈরি হওয়া গিফট কোড ({toBanglaDigits(lastGeneratedCodes.length)}টি — প্রতি কোড ১ বার ব্যবহার্য)
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(lastGeneratedCodes.join('\n'), 'সব গিফট কোড কপি হয়েছে!')}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-deep px-2.5 py-1 text-[11px] font-bold text-[#f0d07a] cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" /> সব কপি
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLastGeneratedCodes([])}
+                      className="text-[11px] font-bold text-ink-soft hover:text-ink cursor-pointer"
+                    >
+                      লুকান
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {lastGeneratedCodes.map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => void handleCopyText(code, `"${code}" কপি হয়েছে`)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 font-mono text-[11.5px] font-bold text-ink hover:border-emerald-brand cursor-pointer"
+                    >
+                      {code}
+                      <Copy className="h-2.5 w-2.5 text-ink-soft" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {coupons.length === 0 ? (
+              <p className="border-t border-line/70 pt-4 text-center text-xs text-ink-soft">
+                এখনো কোনো কুপন কোড নেই।
+              </p>
+            ) : (
+              <div className="border-t border-line/70 divide-y divide-line/70">
+                {coupons.map((c) => {
+                  const expired = Boolean(c.expiresAt && c.expiresAt.getTime() < Date.now());
+                  const exhausted = Boolean(c.maxUses && c.maxUses > 0 && (c.usedCount || 0) >= c.maxUses);
+                  const isBusy = busyCouponCode === c.code;
+                  const linkedProduct = c.productId
+                    ? products.find((p) => p.id === c.productId)
+                    : undefined;
+                  return (
+                    <div
+                      key={c.code}
+                      className="flex flex-wrap items-center justify-between gap-2 py-3"
+                    >
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+                        <span className="font-mono text-[13px] font-extrabold tracking-wide text-emerald-deep dark:text-[#f0d07a]">
+                          {c.code}
+                        </span>
+                        <span
+                          className={`text-xs font-bold tabular-nums ${
+                            c.freeUnlock ? 'text-emerald-brand' : 'text-ink'
+                          }`}
+                        >
+                          {c.oneTime
+                            ? 'গিফট (১ বার)'
+                            : c.freeUnlock
+                              ? '১০০% ফ্রি'
+                              : `-৳${toBanglaDigits(c.discountBdt)} ছাড়`}
+                        </span>
+                        <span className="text-[11px] text-ink-muted">
+                          · {linkedProduct ? linkedProduct.title : c.productId ? 'নির্দিষ্ট কোর্স (মুছে গেছে)' : 'সব কোর্স'}
+                        </span>
+                        <span className={`text-[11px] tabular-nums ${exhausted ? 'font-bold text-bad' : 'text-ink-soft'}`}>
+                          · ব্যবহার {toBanglaDigits(c.usedCount || 0)}
+                          {c.maxUses && c.maxUses > 0 ? `/${toBanglaDigits(c.maxUses)}` : ''}
+                          {exhausted ? ' (শেষ)' : ''}
+                        </span>
+                        <span
+                          className={`text-[11px] ${
+                            expired ? 'font-bold text-bad' : 'text-ink-soft'
+                          }`}
+                        >
+                          ·{' '}
+                          {!c.expiresAt
+                            ? 'মেয়াদহীন'
+                            : expired
+                              ? 'মেয়াদোত্তীর্ণ'
+                              : `শেষ ${c.expiresAt.toLocaleDateString('bn-BD', { day: 'numeric', month: 'short' })}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(c.code, `"${c.code}" কপি হয়েছে`)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-soft hover:bg-canvas hover:text-ink transition-colors cursor-pointer"
+                          aria-label="কুপন কপি করুন"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleToggleCoupon(c)}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                            c.active
+                              ? 'bg-emerald-tint text-emerald-deep dark:bg-emerald-deep/50 dark:text-[#f0d07a]'
+                              : 'bg-canvas text-ink-soft hover:text-ink'
+                          }`}
+                        >
+                          {c.active ? 'চালু' : 'বন্ধ'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDeleteCoupon(c)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-soft hover:bg-bad-bg hover:text-bad transition-colors cursor-pointer disabled:opacity-50"
+                          aria-label="কুপন মুছুন"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </form>
+        </div>
       )}
 
       {/* Reject Order Modal */}

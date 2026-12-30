@@ -6,9 +6,11 @@ import {
   CheckCheck,
   Inbox,
   MessageSquare,
+  ShoppingBag,
   Sparkles,
   X,
 } from 'lucide-react';
+import { toBanglaDigits } from '../lib/bangladesh';
 import { formatRelativeTime } from '../lib/parser';
 import type { FeedbackMessage } from '../types';
 
@@ -26,6 +28,8 @@ interface AdminNotificationsModalProps {
   open: boolean;
   items: FeedbackMessage[];
   seenKeys: string[];
+  pendingStoreOrdersCount?: number;
+  onOpenStoreOrders?: () => void;
   onClose: () => void;
   onMarkAllSeen: () => void;
   onSelectTicket: (ticket: FeedbackMessage) => void;
@@ -37,6 +41,8 @@ export const AdminNotificationsModal: React.FC<AdminNotificationsModalProps> = (
   open,
   items,
   seenKeys,
+  pendingStoreOrdersCount = 0,
+  onOpenStoreOrders,
   onClose,
   onMarkAllSeen,
   onSelectTicket,
@@ -172,6 +178,28 @@ export const AdminNotificationsModal: React.FC<AdminNotificationsModalProps> = (
 
         {/* Notification List */}
         <div className="overflow-y-auto px-5 py-4 space-y-3">
+          {pendingStoreOrdersCount > 0 && onOpenStoreOrders && (
+            <button
+              type="button"
+              onClick={onOpenStoreOrders}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-brass-line bg-brass-tint/50 px-3.5 py-3 text-left transition-colors hover:bg-brass-tint/80 cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#f0d07a]">
+                  <ShoppingBag className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-ink">
+                    {toBanglaDigits(pendingStoreOrdersCount)}টি নতুন স্টোর অর্ডার যাচাই বাকি
+                  </p>
+                  <p className="text-[11px] text-ink-muted">
+                    ক্লিক করে সরাসরি ডিজিটাল স্টোর অর্ডার খুলুন
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="h-4 w-4 shrink-0 text-emerald-deep dark:text-[#f0d07a]" />
+            </button>
+          )}
           {actionable.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-line bg-canvas/55 px-4 py-6 text-center space-y-1.5">
               <Sparkles className="mx-auto h-5 w-5 text-emerald-brand" />

@@ -146,8 +146,19 @@ import { ContestView } from './components/ContestView';
 import { BlogModal } from './components/BlogModal';
 import { AnimationGalleryModal } from './components/AnimationGalleryModal';
 import { clearAnimationPayloadCache } from './lib/animationsApi';
-import { DigitalStoreView } from './components/DigitalStoreView';
-import { fetchStoreConfig, type StoreProduct } from './lib/storeApi';
+import {
+  BuyerNotificationsModal,
+  getBuyerOrderNotifKey,
+  isBuyerOrderUpdated,
+} from './components/BuyerNotificationsModal';
+import { DigitalStoreView, type StoreTab } from './components/DigitalStoreView';
+import {
+  fetchStoreConfig,
+  subscribeMyStoreOrders,
+  subscribePendingStoreOrderCount,
+  type StoreOrder,
+  type StoreProduct,
+} from './lib/storeApi';
 import { GameRoomModal } from './components/GameRoomModal';
 import { syncPostUrlParam } from './lib/blogApi';
 import { SubmitQuestionModal } from './components/SubmitQuestionModal';
@@ -373,9 +384,29 @@ export default function App() {
     }
   });
   const [storeFocusProductId, setStoreFocusProductId] = useState<string | null>(null);
+  const [storeInitialTab, setStoreInitialTab] = useState<StoreTab>('all');
   const [animBundleFilter, setAnimBundleFilter] = useState<StoreProduct | null>(null);
   const [adminStoreFocusSeq, setAdminStoreFocusSeq] = useState(0);
-  const [storeVisible, setStoreVisible] = useState(false);
+  const [pendingStoreOrderCount, setPendingStoreOrderCount] = useState(0);
+  const [buyerOrders, setBuyerOrders] = useState<StoreOrder[]>([]);
+  const [buyerNotifOpen, setBuyerNotifOpen] = useState(false);
+  const [seenBuyerOrderKeys, setSeenBuyerOrderKeys] = useState<string[]>([]);
+  const [storeVisible, setStoreVisible] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('prg_store_visible') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [storeConfigLoaded, setStoreConfigLoaded] = useState(false);
+  const handleStoreVisibilityChange = useCallback((visible: boolean) => {
+    setStoreVisible(visible);
+    try {
+      localStorage.setItem('prg_store_visible', visible ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
   const [tab, setTab] = useState<TabId>(() => {
     try {
       const url = new URL(window.location.href);
@@ -393,11 +424,13 @@ export default function App() {
         'exam',
         'contest',
         'anim',
+        'store',
         'games',
         'blog',
         'hist',
         'rank',
         'profile',
+        'up',
       ];
       const urlTab = url.searchParams.get('tab')?.trim();
       if (urlTab && validTabs.includes(urlTab as TabId)) {
@@ -1467,8 +1500,9 @@ export default function App() {
   useEffect(() => {
     void testConnection();
     void fetchStoreConfig()
-      .then((cfg) => setStoreVisible(Boolean(cfg.storeVisible)))
-      .catch(() => {});
+      .then((cfg) => handleStoreVisibilityChange(Boolean(cfg.storeVisible)))
+      .catch(() => {})
+      .finally(() => setStoreConfigLoaded(true));
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       clearAnimationPayloadCache();
       setUser(nextUser);
@@ -1675,11 +1709,71 @@ export default function App() {
       },
     );
 
+    const unsubStoreOrders = subscribePendingStoreOrderCount(
+      (count) => {
+        setPendingStoreOrderCount(count);
+      },
+      () => {
+        setPendingStoreOrderCount(0);
+      },
+    );
+
     return () => {
       unsub();
       unsubReports();
+      unsubStoreOrders();
+      setPendingStoreOrderCount(0);
     };
   }, [authReady, isAdmin, loadTicketReplies, showToast]);
+
+  // Real-time store order status notifications for signed-in non-admin buyers
+  useEffect(() => {
+    if (!authReady || !user?.uid || isAdmin) {
+      setBuyerOrders([]);
+      setSeenBuyerOrderKeys([]);
+      return;
+    }
+    const uid = user.uid;
+    try {
+      const raw = localStorage.getItem(`prg_seen_buyer_order_notifs_${uid}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setSeenBuyerOrderKeys(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      setSeenBuyerOrderKeys([]);
+    }
+    const unsubBuyerOrders = subscribeMyStoreOrders(
+      uid,
+      (list) => setBuyerOrders(list),
+      () => setBuyerOrders([]),
+    );
+    return () => {
+      unsubBuyerOrders();
+    };
+  }, [authReady, isAdmin, user?.uid]);
+
+  const markBuyerOrderNotifsSeen = useCallback(
+    (keys: string[]) => {
+      if (!user?.uid || !keys.length) return;
+      setSeenBuyerOrderKeys((prev) => {
+        const merged = Array.from(new Set([...prev, ...keys])).slice(-120);
+        try {
+          localStorage.setItem(`prg_seen_buyer_order_notifs_${user.uid}`, JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+        return merged;
+      });
+    },
+    [user?.uid],
+  );
+
+  const unseenBuyerOrderNotifCount = useMemo(() => {
+    if (isAdmin || !buyerOrders.length) return 0;
+    const seen = new Set(seenBuyerOrderKeys);
+    return buyerOrders.filter(
+      (o) => isBuyerOrderUpdated(o) && !seen.has(getBuyerOrderNotifKey(o)),
+    ).length;
+  }, [buyerOrders, isAdmin, seenBuyerOrderKeys]);
 
   // Auto-publish due contest results, merit lists & certificate verification docs while admin is online
   useEffect(() => {
@@ -3865,8 +3959,14 @@ export default function App() {
     (item) => item.id !== 'up' && item.id !== 'hist' && item.id !== 'blog' && item.id !== 'store',
   );
 
+  const waitingForStoreAccess =
+    tab === 'store' && !canSeeStore && (!storeConfigLoaded || !authReady);
+  const waitingForAdminAccess = tab === 'up' && !isAdmin && !authReady;
   const activeTab: TabId =
-    (tab === 'up' && !isAdmin) || (tab === 'store' && !canSeeStore) ? 'lib' : tab;
+    (tab === 'up' && !isAdmin && authReady) ||
+    (tab === 'store' && !canSeeStore && storeConfigLoaded && authReady)
+      ? 'lib'
+      : tab;
 
   // Real-time leaderboard updates while on Rank tab
   useEffect(() => {
@@ -3891,13 +3991,18 @@ export default function App() {
     [adminMistakeReports],
   );
   const unreadFeedbackCount =
-    adminActionableTickets.length + openMistakeReportCount + aiPendingCount;
+    adminActionableTickets.length +
+    openMistakeReportCount +
+    aiPendingCount +
+    pendingStoreOrderCount;
   const unseenAdminNotifCount = useMemo(() => {
     const seenSet = new Set(seenNotifKeys);
-    return adminActionableTickets.filter(
-      (item) => !seenSet.has(getAdminNotificationKey(item)),
-    ).length;
-  }, [adminActionableTickets, seenNotifKeys]);
+    return (
+      adminActionableTickets.filter(
+        (item) => !seenSet.has(getAdminNotificationKey(item)),
+      ).length + pendingStoreOrderCount
+    );
+  }, [adminActionableTickets, pendingStoreOrderCount, seenNotifKeys]);
 
   if (verifyCertId) {
     return (
@@ -4092,6 +4197,22 @@ export default function App() {
                         )}
                       </button>
                     </>
+                  )}
+                  {!isAdmin && user && buyerOrders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setBuyerNotifOpen(true)}
+                      aria-label="অর্ডার আপডেট"
+                      title="আমার অর্ডার আপডেট"
+                      className="relative flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Bell className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                      {unseenBuyerOrderNotifCount > 0 && (
+                        <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-brass px-0.5 text-[9px] font-bold leading-none text-[#11221c] tabular-nums">
+                          {unseenBuyerOrderNotifCount > 99 ? '99+' : unseenBuyerOrderNotifCount}
+                        </span>
+                      )}
+                    </button>
                   )}
                 </div>
               </div>
@@ -4556,6 +4677,13 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'store' && waitingForStoreAccess && (
+              <div className="surface-card flex flex-col items-center justify-center gap-2 rounded-3xl py-16 text-xs font-semibold text-ink-soft">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-brand border-t-transparent" />
+                <span>ডিজিটাল স্টোর লোড হচ্ছে...</span>
+              </div>
+            )}
+
             {activeTab === 'store' && canSeeStore && (
               <DigitalStoreView
                 onClose={closeTabOverlay}
@@ -4576,6 +4704,7 @@ export default function App() {
                       }
                     : undefined
                 }
+                initialFilter={storeInitialTab}
                 focusProductId={storeFocusProductId}
                 onClearFocusProduct={() => setStoreFocusProductId(null)}
               />
@@ -4818,6 +4947,13 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'up' && waitingForAdminAccess && (
+              <div className="surface-card flex flex-col items-center justify-center gap-2 rounded-3xl py-16 text-xs font-semibold text-ink-soft">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-brand border-t-transparent" />
+                <span>অ্যাকাউন্ট যাচাই হচ্ছে...</span>
+              </div>
+            )}
+
             {activeTab === 'up' && isAdmin && !adminPanelUnlocked && (
               <AdminLockScreen
                 adminEmail={user?.email || ''}
@@ -4934,7 +5070,7 @@ export default function App() {
                 onOpenContestTab={() => setTab('contest')}
                 onConfirm={setConfirmState}
                 focusStoreSeq={adminStoreFocusSeq}
-                onStoreVisibilityChange={setStoreVisible}
+                onStoreVisibilityChange={handleStoreVisibilityChange}
                 onOpenStorePreview={() => goTab('store')}
                 onToast={showToast}
                 onApprovedSubmissionsChanged={() => void loadApprovedSubmitted()}
@@ -5124,6 +5260,12 @@ export default function App() {
         open={isAdmin && adminNotifOpen}
         items={adminFeedback}
         seenKeys={seenNotifKeys}
+        pendingStoreOrdersCount={pendingStoreOrderCount}
+        onOpenStoreOrders={() => {
+          setAdminNotifOpen(false);
+          setAdminStoreFocusSeq((n) => n + 1);
+          goTab('up');
+        }}
         onClose={() => setAdminNotifOpen(false)}
         onMarkAllSeen={() => {
           markNotifKeysSeen(adminActionableTickets.map(getAdminNotificationKey));
@@ -5147,6 +5289,23 @@ export default function App() {
           goTab('up');
         }}
         onToast={showToast}
+      />
+
+      <BuyerNotificationsModal
+        open={!isAdmin && Boolean(user) && buyerNotifOpen}
+        orders={buyerOrders}
+        seenKeys={seenBuyerOrderKeys}
+        onClose={() => setBuyerNotifOpen(false)}
+        onMarkAllSeen={() => {
+          markBuyerOrderNotifsSeen(buyerOrders.filter(isBuyerOrderUpdated).map(getBuyerOrderNotifKey));
+          showToast('সব অর্ডার আপডেট দেখা হয়েছে হিসেবে চিহ্নিত');
+        }}
+        onOpenStoreOrders={(targetTab) => {
+          markBuyerOrderNotifsSeen(buyerOrders.filter(isBuyerOrderUpdated).map(getBuyerOrderNotifKey));
+          setBuyerNotifOpen(false);
+          setStoreInitialTab(targetTab);
+          goTab('store');
+        }}
       />
 
       <ChallengeModal

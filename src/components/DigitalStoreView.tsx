@@ -37,9 +37,12 @@ import {
   fetchUserPurchases,
   getDiscountPercent,
   isValidHttpsUrl,
+  redeemFreeCouponOrder,
+  sanitizeCouponCode,
   sanitizePhone,
   sanitizeTrxId,
   submitStoreOrder,
+  validateStoreCoupon,
   type PaymentMethod,
   type StoreConfig,
   type StoreDelivery,
@@ -156,20 +159,8 @@ export const ProductPosterCover: React.FC<{
       <div className="pointer-events-none absolute bottom-0 right-0 left-0 h-1/2 bg-gradient-to-t from-black/25 to-transparent" />
 
       <div className="relative z-10 flex items-center justify-between gap-2">
-        <span
-          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold tracking-wide ${tone.badge}`}
-        >
-          {product.type === 'animation_bundle' ? (
-            <>
-              <Film className="h-3 w-3" />
-              অ্যানিমেশন প্যাক
-            </>
-          ) : (
-            <>
-              <FileText className="h-3 w-3" />
-              PDF বান্ডেল
-            </>
-          )}
+        <span className={`text-[11px] font-bold tracking-wide opacity-90 ${tone.accent}`}>
+          {product.type === 'animation_bundle' ? 'অ্যানিমেশন সিরিজ' : 'PDF নোট'}
         </span>
       </div>
 
@@ -203,7 +194,24 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   focusProductId,
   onClearFocusProduct,
 }) => {
-  const [tab, setTab] = useState<StoreTab>(initialFilter);
+  const [tab, setTab] = useState<StoreTab>(() => {
+    if (initialFilter && initialFilter !== 'all') return initialFilter;
+    try {
+      const saved = sessionStorage.getItem('prg_store_filter');
+      if (
+        saved === 'all' ||
+        saved === 'animation_bundle' ||
+        saved === 'pdf' ||
+        saved === 'owned' ||
+        saved === 'orders'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'all';
+  });
   const [config, setConfig] = useState<StoreConfig>({ ...DEFAULT_STORE_CONFIG });
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [purchases, setPurchases] = useState<UserPurchase[]>([]);
@@ -218,6 +226,14 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discountBdt: number;
+    isFreeUnlock: boolean;
+  } | null>(null);
+  const [couponMsg, setCouponMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checkingCoupon, setCheckingCoupon] = useState(false);
 
   const [deliveryModal, setDeliveryModal] = useState<{
     product: StoreProduct;
@@ -262,8 +278,18 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   }, [loadData]);
 
   useEffect(() => {
-    setTab(initialFilter);
+    if (initialFilter && initialFilter !== 'all') {
+      setTab(initialFilter);
+    }
   }, [initialFilter]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('prg_store_filter', tab);
+    } catch {
+      // ignore
+    }
+  }, [tab]);
 
   const ownedIdSet = useMemo(() => {
     const s = new Set<string>();
@@ -322,6 +348,9 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       setCheckoutError('');
       setSenderNumber('');
       setTrxId('');
+      setCouponInput('');
+      setAppliedCoupon(null);
+      setCouponMsg(null);
       setCheckoutProduct(product);
     },
     [currentUserId, onRequireLogin, onToast],
@@ -355,10 +384,44 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      onToast('নম্বর কপি হয়েছে');
+      onToast(key === 'promo_banner' ? 'কুপন কোড কপি হয়েছে' : 'নম্বর কপি হয়েছে');
       window.setTimeout(() => setCopiedKey(null), 1600);
     } catch {
       onToast('কপি করা যায়নি, অনুগ্রহ করে হাতে লিখে নিন');
+    }
+  };
+
+  const handleApplyCoupon = async () => {
+    if (!checkoutProduct) return;
+    const clean = sanitizeCouponCode(couponInput);
+    if (clean.length < 3) {
+      setCouponMsg({ ok: false, text: 'সঠিক কুপন কোড লিখুন' });
+      return;
+    }
+    setCheckingCoupon(true);
+    setCouponMsg(null);
+    setCheckoutError('');
+    try {
+      const res = await validateStoreCoupon(clean, checkoutProduct.priceBdt, checkoutProduct.id);
+      if (res.valid) {
+        setAppliedCoupon({
+          code: res.coupon.code,
+          discountBdt: res.discountBdt,
+          isFreeUnlock: res.isFreeUnlock,
+        });
+        setCouponInput(res.coupon.code);
+        setCouponMsg({
+          ok: true,
+          text: res.isFreeUnlock
+            ? `${res.coupon.code} প্রয়োগ হয়েছে — এই কোর্সটি ১০০% ফ্রি!`
+            : `${res.coupon.code} প্রয়োগ হয়েছে — ৳${toBanglaDigits(res.discountBdt)} ছাড়!`,
+        });
+      } else {
+        setAppliedCoupon(null);
+        setCouponMsg({ ok: false, text: res.message });
+      }
+    } finally {
+      setCheckingCoupon(false);
     }
   };
 
@@ -366,6 +429,28 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     e.preventDefault();
     if (!checkoutProduct) return;
     setCheckoutError('');
+
+    if (appliedCoupon?.isFreeUnlock) {
+      setSubmittingOrder(true);
+      try {
+        await redeemFreeCouponOrder({
+          product: checkoutProduct,
+          couponCode: appliedCoupon.code,
+          buyerName: currentUserName,
+        });
+        onToast(`"${checkoutProduct.title}" কুপনে সাথে সাথে ফ্রি আনলক হয়েছে!`);
+        setCheckoutProduct(null);
+        setTab('owned');
+        await loadData(true);
+      } catch (err) {
+        console.error(err);
+        setCheckoutError('কুপন দিয়ে আনলক করা যায়নি। কুপনটি এই কোর্সের জন্য সক্রিয় কিনা যাচাই করুন।');
+      } finally {
+        setSubmittingOrder(false);
+      }
+      return;
+    }
+
     const cleanPhone = sanitizePhone(senderNumber);
     const cleanTrx = sanitizeTrxId(trxId);
     if (cleanPhone.replace(/\D/g, '').length < 6) {
@@ -389,6 +474,8 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         senderNumber: cleanPhone,
         trxId: cleanTrx,
         buyerName: currentUserName,
+        couponCode: appliedCoupon?.code,
+        discountBdt: appliedCoupon?.discountBdt,
       });
       onToast('অর্ডার জমা হয়েছে! যাচাই শেষে আনলক করে দেওয়া হবে।');
       setCheckoutProduct(null);
@@ -460,94 +547,97 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   const selectedMethodObj = availableMethods.find((m) => m.method === paymentMethod);
 
   return (
-    <div className="space-y-5 pb-10">
-      {/* Editorial Hero Header */}
-      <section className="hero-surface relative overflow-hidden rounded-3xl p-5 sm:p-7 text-white shadow-soft">
-        <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full border border-[#f0d07a]/20" />
-        <div className="pointer-events-none absolute right-10 bottom-0 h-24 w-24 rounded-full bg-[#f0d07a]/10 blur-2xl" />
+    <div className="space-y-4 pb-10">
+      {/* Compact, Calm Store Header */}
+      <section className="hero-surface relative overflow-hidden rounded-3xl px-4 py-4 sm:px-6 sm:py-5 text-white shadow-soft">
+        <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full border border-[#f0d07a]/20" />
 
-        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="max-w-xl">
-            <div className="flex items-center gap-2">
-              {onClose && (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/20 transition-colors cursor-pointer"
-                  aria-label="ফিরে যান"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </button>
-              )}
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#f0d07a]/35 bg-[#f0d07a]/15 px-2.5 py-1 text-[11px] font-bold text-[#f7e2a3]">
-                <ShoppingBag className="h-3.5 w-3.5" />
-                প্রজ্ঞাচর্চা ডিজিটাল স্টোর
-              </span>
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/20 transition-colors cursor-pointer"
+                aria-label="ফিরে যান"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            )}
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-xl font-extrabold leading-tight tracking-tight">
+                ডিজিটাল স্টোর
+              </h2>
+              <p className="mt-0.5 text-[12px] text-white/80 leading-snug">
+                অ্যানিমেশন প্যাক ও PDF বান্ডেল · একবার কিনলেই আজীবন অ্যাক্সেস
+              </p>
             </div>
-            <h2 className="mt-3 text-xl sm:text-2xl font-extrabold leading-snug tracking-tight">
-              প্রিমিয়াম অ্যানিমেশন প্যাক ও সাজেশন PDF বান্ডেল
-            </h2>
-            <p className="mt-1.5 text-[13px] sm:text-[13.5px] leading-relaxed text-white/80">
-              একবার পেমেন্টে আজীবন অ্যাক্সেস। টপিকভিত্তিক অ্যানিমেশন সিরিজ, শর্টকাট ফর্মুলা ও আপডেটেড ডাইজেস্ট PDF আনলক করুন bKash, Nagad বা Rocket-এ।
-            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void loadData(true)}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/18 transition-colors cursor-pointer disabled:opacity-60"
+              aria-label="রিফ্রেশ"
+              title="রিফ্রেশ"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/18 transition-colors cursor-pointer disabled:opacity-60"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              রিফ্রেশ
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             {isAdmin && onOpenAdminStore && (
               <button
                 type="button"
                 onClick={onOpenAdminStore}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#f0d07a]/50 bg-[#f0d07a] px-3.5 py-2 text-xs font-extrabold text-[#11221c] hover:brightness-95 transition-all cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#f0d07a] px-3.5 text-xs font-extrabold text-[#11221c] hover:brightness-95 transition-all cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                স্টোর ম্যানেজ
+                ম্যানেজ
               </button>
             )}
           </div>
         </div>
-
-        {/* Summary Strip */}
-        <div className="relative z-10 mt-5 grid grid-cols-3 gap-2.5 sm:max-w-md border-t border-white/15 pt-4 text-center">
-          <div>
-            <div className="text-lg font-extrabold text-[#f0d07a] tabular-nums leading-none">
-              {toBanglaDigits(animCount)}
-            </div>
-            <div className="mt-1 text-[11px] text-white/75">অ্যানিমেশন প্যাক</div>
-          </div>
-          <div className="border-x border-white/15">
-            <div className="text-lg font-extrabold text-[#f0d07a] tabular-nums leading-none">
-              {toBanglaDigits(pdfCount)}
-            </div>
-            <div className="mt-1 text-[11px] text-white/75">PDF বান্ডেল</div>
-          </div>
-          <div>
-            <div className="text-lg font-extrabold text-[#f0d07a] tabular-nums leading-none">
-              {toBanglaDigits(ownedCount)}
-            </div>
-            <div className="mt-1 text-[11px] text-white/75">আমার কেনাকাটা</div>
-          </div>
-        </div>
       </section>
 
-      {/* Filter Tabs */}
-      <div className="surface-card flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-2xl p-1.5">
+      {/* Slim Offer Banner with 1-Tap Copy */}
+      {config.promoEnabled && (config.promoText || '').trim() && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-brass-line bg-brass-tint/55 px-4 py-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Tag className="h-3.5 w-3.5 shrink-0 text-[#7c5910] dark:text-[#f0d07a]" />
+            <span className="font-bold text-ink leading-snug">{config.promoText}</span>
+          </div>
+          {config.promoCode && (
+            <button
+              type="button"
+              onClick={() => void handleCopy('promo_banner', config.promoCode || '')}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-deep px-3 py-1 font-mono text-[11px] font-extrabold text-[#f0d07a] hover:brightness-110 transition-all cursor-pointer"
+            >
+              {copiedKey === 'promo_banner' ? (
+                <>
+                  <Check className="h-3 w-3" />
+                  কপি হয়েছে
+                </>
+              ) : (
+                <>
+                  <span>{config.promoCode}</span>
+                  <Copy className="h-3 w-3 opacity-85" />
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Simple Filter Tabs */}
+      <div className="surface-card flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl p-1">
         {(
           [
-            { id: 'all', label: 'সব আইটেম', icon: ShoppingBag },
-            { id: 'animation_bundle', label: 'অ্যানিমেশন প্যাক', icon: Film },
-            { id: 'pdf', label: 'PDF নোট বান্ডেল', icon: FileText },
-            { id: 'owned', label: 'আমার কেনাকাটা', icon: PackageCheck },
-            { id: 'orders', label: 'অর্ডার স্ট্যাটাস', icon: Clock },
-          ] as { id: StoreTab; label: string; icon: typeof ShoppingBag }[]
+            { id: 'all', label: 'সব', count: products.length, icon: ShoppingBag },
+            { id: 'animation_bundle', label: 'অ্যানিমেশন', count: animCount, icon: Film },
+            { id: 'pdf', label: 'PDF', count: pdfCount, icon: FileText },
+            { id: 'owned', label: 'আমার প্যাক', count: ownedCount, icon: PackageCheck },
+            { id: 'orders', label: 'অর্ডার', count: pendingOrderCount, icon: Clock },
+          ] as { id: StoreTab; label: string; count: number; icon: typeof ShoppingBag }[]
         ).map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -564,7 +654,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
             >
               <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#f0d07a]' : ''}`} />
               <span>{item.label}</span>
-              {item.id === 'orders' && pendingOrderCount > 0 && (
+              {item.count > 0 && item.id === 'orders' ? (
                 <span
                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
                     active
@@ -572,9 +662,13 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       : 'bg-warn-bg text-warn border border-warn-line'
                   }`}
                 >
-                  {toBanglaDigits(pendingOrderCount)}
+                  {toBanglaDigits(item.count)}
                 </span>
-              )}
+              ) : item.count > 0 && item.id !== 'all' ? (
+                <span className={`text-[10.5px] tabular-nums ${active ? 'text-white/80' : 'text-ink-soft'}`}>
+                  {toBanglaDigits(item.count)}
+                </span>
+              ) : null}
             </button>
           );
         })}
@@ -631,89 +725,83 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
               </p>
             </div>
           ) : (
-            orders.map((order) => {
-              const pm = PAYMENT_METHOD_META[order.paymentMethod];
-              const product = products.find((p) => p.id === order.productId);
-              return (
-                <article
-                  key={order.id}
-                  className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${
-                          order.status === 'approved'
-                            ? 'border-ok-line bg-ok-bg text-ok'
-                            : order.status === 'rejected'
-                              ? 'border-bad-line bg-bad-bg text-bad'
-                              : 'border-warn-line bg-warn-bg text-warn'
-                        }`}
-                      >
-                        {order.status === 'approved' ? (
+            <div className="surface-card overflow-hidden rounded-3xl divide-y divide-line/80">
+              {orders.map((order) => {
+                const pm = PAYMENT_METHOD_META[order.paymentMethod];
+                const product = products.find((p) => p.id === order.productId);
+                const statusText =
+                  order.status === 'approved'
+                    ? 'অনুমোদিত'
+                    : order.status === 'rejected'
+                      ? 'বাতিল'
+                      : 'যাচাই চলছে';
+                const statusCls =
+                  order.status === 'approved'
+                    ? 'text-ok'
+                    : order.status === 'rejected'
+                      ? 'text-bad'
+                      : 'text-warn';
+                return (
+                  <article
+                    key={order.id}
+                    className="px-4 py-4 sm:px-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
+                        <span className={`font-bold ${statusCls}`}>{statusText}</span>
+                        <span className="text-ink-soft" aria-hidden="true">·</span>
+                        <span className="font-semibold text-ink-muted">{pm.bn}</span>
+                        <span className="text-ink-soft" aria-hidden="true">·</span>
+                        <span className="font-mono text-ink-soft">{order.trxId}</span>
+                      </div>
+                      <h4 className="text-[15px] font-bold text-ink leading-snug">
+                        {order.productTitle}
+                      </h4>
+                      <p className="text-xs text-ink-soft">
+                        <strong className="text-ink tabular-nums">{formatBdt(order.amountBdt)}</strong>
+                        {order.couponCode ? ` (কুপন ${order.couponCode})` : ''}
+                        {order.paymentMethod !== 'coupon' && order.senderNumber && (
                           <>
-                            <CheckCircle2 className="h-3 w-3" /> অনুমোদিত
+                            {' · '}
+                            <span className="tabular-nums">{order.senderNumber}</span>
                           </>
-                        ) : order.status === 'rejected' ? (
+                        )}
+                        {order.createdAt ? ` · ${formatDateBn(order.createdAt)}` : ''}
+                      </p>
+                      {order.adminNote && (
+                        <p className="text-xs text-ink-muted pt-0.5">
+                          <strong>নোট:</strong> {order.adminNote}
+                        </p>
+                      )}
+                    </div>
+
+                    {order.status === 'approved' && product && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          product.type === 'pdf'
+                            ? void handleOpenPdfDelivery(product)
+                            : onOpenAnimationBundle(product)
+                        }
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
+                      >
+                        {product.type === 'pdf' ? (
                           <>
-                            <XCircle className="h-3 w-3" /> বাতিল
+                            <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                            PDF খুলুন
                           </>
                         ) : (
                           <>
-                            <Clock className="h-3 w-3" /> যাচাই চলছে
+                            <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
+                            অ্যানিমেশন দেখুন
                           </>
                         )}
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${pm.badgeCls}`}
-                      >
-                        {pm.bn}
-                      </span>
-                      <span className="text-[11px] font-mono text-ink-soft">
-                        TrxID: {order.trxId}
-                      </span>
-                    </div>
-                    <h4 className="mt-1.5 text-[15px] font-bold text-ink">
-                      {order.productTitle}
-                    </h4>
-                    <p className="mt-0.5 text-xs text-ink-soft">
-                      পরিমাণ: <strong className="text-ink">{formatBdt(order.amountBdt)}</strong> · নম্বর:{' '}
-                      <span className="tabular-nums">{order.senderNumber}</span>
-                      {order.createdAt ? ` · ${formatDateBn(order.createdAt)}` : ''}
-                    </p>
-                    {order.adminNote && (
-                      <p className="mt-2 rounded-xl border border-line bg-canvas/70 px-3 py-1.5 text-xs text-ink-muted">
-                        <strong>অ্যাডমিন নোট:</strong> {order.adminNote}
-                      </p>
+                      </button>
                     )}
-                  </div>
-
-                  {order.status === 'approved' && product && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        product.type === 'pdf'
-                          ? void handleOpenPdfDelivery(product)
-                          : onOpenAnimationBundle(product)
-                      }
-                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
-                    >
-                      {product.type === 'pdf' ? (
-                        <>
-                          <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
-                          PDF খুলুন
-                        </>
-                      ) : (
-                        <>
-                          <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
-                          অ্যানিমেশন দেখুন
-                        </>
-                      )}
-                    </button>
-                  )}
-                </article>
-              );
-            })
+                  </article>
+                );
+              })}
+            </div>
           )}
         </section>
       ) : filteredProducts.length === 0 ? (
@@ -776,42 +864,39 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-1 flex-col p-4 sm:p-5">
-                  {/* Meta row */}
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-ink-soft">
-                    <span className="inline-flex items-center gap-1 text-emerald-brand">
-                      <Tag className="h-3 w-3" />
-                      {product.topic}
-                    </span>
-                    <span aria-hidden="true">·</span>
+                <div className="flex flex-1 flex-col p-4">
+                  {/* Quiet metadata line */}
+                  <p className="text-[11px] font-semibold text-ink-soft">
+                    <span className="text-emerald-brand">{product.topic}</span>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
                     {product.type === 'animation_bundle' ? (
                       <span className="tabular-nums">
-                        {toBanglaDigits(product.animationIds.length)}টি অ্যানিমেশন
+                        {toBanglaDigits(product.animationIds.length)}টি ভিডিও
                       </span>
                     ) : (
                       <span className="tabular-nums">
-                        {product.pageCount > 0 ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা` : 'PDF নোট'}
+                        {product.pageCount > 0 ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা` : 'PDF'}
                         {product.fileSizeLabel ? ` · ${product.fileSizeLabel}` : ''}
                       </span>
                     )}
-                  </div>
+                  </p>
 
-                  <h3 className="mt-1.5 text-[16px] font-extrabold leading-snug text-ink">
+                  <h3 className="mt-1 text-[15.5px] font-extrabold leading-snug text-ink">
                     {product.title}
                   </h3>
 
                   {product.description && (
-                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-muted line-clamp-2">
+                    <p className="mt-1 text-[12px] leading-relaxed text-ink-muted line-clamp-2">
                       {product.description}
                     </p>
                   )}
 
                   {product.highlights.length > 0 && (
-                    <ul className="mt-3 space-y-1.5">
-                      {product.highlights.slice(0, 3).map((hl, i) => (
+                    <ul className="mt-2.5 space-y-1">
+                      {product.highlights.slice(0, 2).map((hl, i) => (
                         <li
                           key={i}
-                          className="flex items-start gap-1.5 text-[12px] text-ink-muted"
+                          className="flex items-start gap-1.5 text-[11.5px] text-ink-muted"
                         >
                           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-brand" />
                           <span className="line-clamp-1">{hl}</span>
@@ -821,14 +906,14 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                   )}
 
                   {/* Footer price + CTA */}
-                  <div className="mt-auto pt-4">
-                    <div className="flex items-baseline justify-between gap-2 border-t border-line pt-3">
-                      <div className="flex items-baseline gap-2">
-                        <span className="text-xl font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
+                  <div className="mt-auto pt-3.5">
+                    <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="text-lg font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
                           {formatBdt(product.priceBdt)}
                         </span>
                         {product.originalPriceBdt > product.priceBdt && product.priceBdt > 0 && (
-                          <span className="text-xs text-ink-soft line-through tabular-nums">
+                          <span className="text-[11.5px] text-ink-soft line-through tabular-nums">
                             {formatBdt(product.originalPriceBdt)}
                           </span>
                         )}
@@ -846,7 +931,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       )}
                     </div>
 
-                    <div className="mt-3 flex gap-2">
+                    <div className="mt-2.5 flex gap-2">
                       {unlocked ? (
                         <button
                           type="button"
@@ -855,17 +940,17 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                               ? void handleOpenPdfDelivery(product)
                               : onOpenAnimationBundle(product)
                           }
-                          className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
                         >
                           {product.type === 'pdf' ? (
                             <>
-                              <Download className="h-4 w-4 text-[#f0d07a]" />
-                              PDF ডাউনলোড করুন
+                              <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                              PDF খুলুন
                             </>
                           ) : (
                             <>
-                              <Film className="h-4 w-4 text-[#f0d07a]" />
-                              সিরিজ চালু করুন
+                              <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
+                              চালু করুন
                             </>
                           )}
                         </button>
@@ -873,20 +958,20 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setTab('orders')}
-                          className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-warn-line bg-warn-bg px-4 py-2.5 text-xs font-bold text-warn cursor-pointer"
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-warn-line bg-warn-bg px-4 py-2.5 text-xs font-bold text-warn cursor-pointer"
                         >
-                          <Clock className="h-4 w-4" />
-                          পেমেন্ট যাচাই চলছে
+                          <Clock className="h-3.5 w-3.5" />
+                          যাচাই চলছে
                         </button>
                       ) : (
                         <button
                           type="button"
                           disabled={!config.storeEnabled && !isAdmin}
                           onClick={() => handleOpenCheckout(product)}
-                          className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white shadow-xs hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white shadow-xs hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
                         >
                           <Lock className="h-3.5 w-3.5 text-[#f0d07a]" />
-                          এখনই আনলক করুন
+                          এখনই নিন
                         </button>
                       )}
                     </div>
@@ -912,16 +997,29 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
               <div className="hero-surface flex items-start justify-between gap-3 px-5 py-4 text-white">
                 <div>
                   <span className="text-[11px] font-bold text-[#f0d07a]">
-                    নিরাপদ পেমেন্ট যাচাই
+                    {appliedCoupon?.isFreeUnlock ? '১০০% ফ্রি কুপন আনলক' : 'নিরাপদ পেমেন্ট যাচাই'}
                   </span>
                   <h3 className="mt-0.5 text-base font-extrabold leading-snug">
                     {checkoutProduct.title}
                   </h3>
-                  <p className="mt-1 text-xs text-white/80">
-                    মোট মূল্য:{' '}
-                    <strong className="text-sm text-[#f0d07a] tabular-nums">
-                      {formatBdt(checkoutProduct.priceBdt)}
-                    </strong>
+                  <p className="mt-1 text-xs text-white/80 flex flex-wrap items-center gap-2">
+                    <span>মোট মূল্য:</span>
+                    {appliedCoupon ? (
+                      <>
+                        <span className="line-through opacity-75 tabular-nums">
+                          {formatBdt(checkoutProduct.priceBdt)}
+                        </span>
+                        <strong className="text-sm text-[#f0d07a] tabular-nums">
+                          {appliedCoupon.isFreeUnlock
+                            ? 'ফ্রি (১০০% ছাড়)'
+                            : formatBdt(Math.max(1, checkoutProduct.priceBdt - appliedCoupon.discountBdt))}
+                        </strong>
+                      </>
+                    ) : (
+                      <strong className="text-sm text-[#f0d07a] tabular-nums">
+                        {formatBdt(checkoutProduct.priceBdt)}
+                      </strong>
+                    )}
                   </p>
                 </div>
                 <button
@@ -935,9 +1033,94 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
               </div>
 
               <form onSubmit={(e) => void handleSubmitOrder(e)} className="overflow-y-auto p-5 space-y-4">
-                {availableMethods.length === 0 ? (
+                {/* Optional Coupon Code — placed before payment check so 100% free coupons work anytime */}
+                <div className="rounded-2xl border border-dashed border-line bg-canvas/45 p-3 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Tag className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
+                    <input
+                      type="text"
+                      value={couponInput}
+                      disabled={Boolean(appliedCoupon) || checkingCoupon}
+                      onChange={(e) => setCouponInput(sanitizeCouponCode(e.target.value))}
+                      placeholder="কুপন কোড থাকলে লিখুন (ঐচ্ছিক)"
+                      className="min-w-0 flex-1 bg-transparent text-xs font-mono font-bold uppercase text-ink placeholder:font-sans placeholder:normal-case placeholder:font-normal placeholder:text-ink-soft outline-none disabled:opacity-75"
+                    />
+                    {appliedCoupon ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppliedCoupon(null);
+                          setCouponMsg(null);
+                          setCouponInput('');
+                          setCheckoutError('');
+                        }}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-ink-soft hover:bg-canvas hover:text-bad cursor-pointer"
+                        aria-label="কুপন সরান"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={checkingCoupon || couponInput.trim().length < 3}
+                        onClick={() => void handleApplyCoupon()}
+                        className="rounded-lg bg-emerald-deep px-3 py-1.5 text-[11px] font-bold text-[#f0d07a] hover:brightness-110 cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {checkingCoupon ? <Loader2 className="h-3 w-3 animate-spin" /> : 'প্রয়োগ'}
+                      </button>
+                    )}
+                  </div>
+                  {couponMsg && (
+                    <p className={`text-[11px] font-semibold ${couponMsg.ok ? 'text-ok' : 'text-bad'}`}>
+                      {couponMsg.text}
+                    </p>
+                  )}
+                </div>
+
+                {appliedCoupon?.isFreeUnlock ? (
+                  <>
+                    <div className="rounded-2xl border border-emerald-brand/35 bg-emerald-tint/50 p-4 space-y-1.5 dark:bg-emerald-deep/25">
+                      <p className="flex items-center gap-2 text-sm font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                        <Unlock className="h-4 w-4" />
+                        পেমেন্ট লাগবে না — সাথে সাথে আনলক!
+                      </p>
+                      <p className="text-xs leading-relaxed text-ink-muted">
+                        <strong>{appliedCoupon.code}</strong> কুপনের মাধ্যমে এই কোর্স/প্যাকটি সম্পূর্ণ ফ্রিতে আপনার অ্যাকাউন্টে যুক্ত হয়ে যাবে।
+                      </p>
+                    </div>
+
+                    {checkoutError && (
+                      <p className="rounded-xl border border-bad-line bg-bad-bg px-3 py-2 text-xs font-semibold text-bad">
+                        {checkoutError}
+                      </p>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={submittingOrder}
+                        onClick={() => setCheckoutProduct(null)}
+                        className="rounded-xl border border-line px-4 py-2.5 text-xs font-bold text-ink-muted hover:bg-canvas cursor-pointer"
+                      >
+                        বাতিল
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submittingOrder}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-deep px-5 py-2.5 text-xs font-extrabold text-[#f0d07a] hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
+                      >
+                        {submittingOrder ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Unlock className="h-3.5 w-3.5" />
+                        )}
+                        এখনই ফ্রি আনলক করুন
+                      </button>
+                    </div>
+                  </>
+                ) : availableMethods.length === 0 ? (
                   <div className="rounded-2xl border border-warn-line bg-warn-bg p-4 text-xs font-semibold text-warn leading-relaxed">
-                    অ্যাডমিন এখনো bKash / Nagad / Rocket নম্বর সেট করেননি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।
+                    অ্যাডমিন এখনো bKash / Nagad / Rocket নম্বর সেট করেননি। কুপন থাকলে উপরে প্রয়োগ করুন অথবা কিছুক্ষণ পর আবার চেষ্টা করুন।
                   </div>
                 ) : (
                   <>

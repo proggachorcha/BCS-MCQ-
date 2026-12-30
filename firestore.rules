@@ -882,6 +882,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'storeEnabled', 'storeVisible', 'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
           'rocketNumber', 'rocketType', 'paymentInstructions', 'supportContact',
+          'promoEnabled', 'promoText', 'promoCode',
           'updatedBy', 'updatedAt'
         ])
         && data.storeEnabled is bool
@@ -894,6 +895,9 @@ service cloud.firestore {
         && isValidPaymentAccountType(data.rocketType)
         && data.paymentInstructions is string && data.paymentInstructions.size() <= 1200
         && data.supportContact is string && data.supportContact.size() <= 160
+        && (!('promoEnabled' in data) || data.promoEnabled is bool)
+        && (!('promoText' in data) || (data.promoText is string && data.promoText.size() <= 160))
+        && (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 24 && (data.promoCode == '' || data.promoCode.matches('^[A-Z0-9_-]{3,24}$'))))
         && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
     }
@@ -950,7 +954,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'buyerName', 'buyerEmail', 'productId', 'productTitle',
           'productType', 'amountBdt', 'paymentMethod', 'senderNumber',
-          'trxId', 'status', 'adminNote', 'createdAt', 'updatedAt', 'reviewedAt'
+          'trxId', 'status', 'adminNote', 'couponCode', 'discountBdt',
+          'accessRevoked', 'createdAt', 'updatedAt', 'reviewedAt'
         ])
         && data.uid is string && isValidId(data.uid)
         && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120
@@ -958,17 +963,124 @@ service cloud.firestore {
         && data.productId is string && isValidId(data.productId)
         && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 140
         && data.productType is string && (data.productType in ['animation_bundle', 'pdf'])
-        && data.amountBdt is number && data.amountBdt > 0 && data.amountBdt <= 100000
-        && data.paymentMethod is string && (data.paymentMethod in ['bkash', 'nagad', 'rocket'])
+        && data.amountBdt is number && data.amountBdt >= 0 && data.amountBdt <= 100000
+        && data.paymentMethod is string && (data.paymentMethod in ['bkash', 'nagad', 'rocket', 'coupon'])
         && data.senderNumber is string && data.senderNumber.size() >= 6 && data.senderNumber.size() <= 24
         && data.senderNumber.matches('^[0-9+\\-\\s]+$')
-        && data.trxId is string && data.trxId.size() >= 4 && data.trxId.size() <= 48
+        && data.trxId is string && data.trxId.size() >= 3 && data.trxId.size() <= 48
         && data.trxId.matches('^[A-Za-z0-9\\-_]+$')
         && data.status is string && (data.status in ['pending', 'approved', 'rejected'])
         && data.adminNote is string && data.adminNote.size() <= 400
+        && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 24 && (data.couponCode == '' || data.couponCode.matches('^[A-Z0-9_-]{3,24}$'))))
+        && (!('discountBdt' in data) || (data.discountBdt is number && data.discountBdt >= 0 && data.discountBdt <= 100000))
+        && (!('accessRevoked' in data) || data.accessRevoked is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && (!('reviewedAt' in data) || data.reviewedAt is timestamp);
+    }
+
+    function couponUsedCount(couponData) {
+      return ('usedCount' in couponData && couponData.usedCount is number) ? couponData.usedCount : 0;
+    }
+
+    function couponUnderLimit(couponData) {
+      return !('maxUses' in couponData)
+        || couponData.maxUses <= 0
+        || couponUsedCount(couponData) < couponData.maxUses;
+    }
+
+    function isValidStoreCoupon(data, couponId) {
+      return data.keys().hasAll(['code', 'discountBdt', 'active', 'note', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'code', 'discountBdt', 'freeUnlock', 'productId', 'maxUses',
+          'usedCount', 'oneTime', 'batchLabel', 'active', 'note',
+          'expiresAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.code is string && data.code == couponId && data.code.matches('^[A-Z0-9_-]{3,24}$')
+        && (!('freeUnlock' in data) || data.freeUnlock is bool)
+        && (!('productId' in data) || (data.productId is string && (data.productId == '' || isValidId(data.productId))))
+        && (!('maxUses' in data) || (data.maxUses is number && data.maxUses >= 0 && data.maxUses <= 10000))
+        && (!('usedCount' in data) || (data.usedCount is number && data.usedCount >= 0 && data.usedCount <= 100000))
+        && (!('oneTime' in data) || data.oneTime is bool)
+        && (!('batchLabel' in data) || (data.batchLabel is string && data.batchLabel.size() <= 40))
+        && data.discountBdt is number && data.discountBdt >= 0 && data.discountBdt <= 100000
+        && (('freeUnlock' in data && data.freeUnlock == true) || data.discountBdt >= 1)
+        && data.active is bool
+        && data.note is string && data.note.size() <= 160
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCouponRedemption(data, couponId, userId) {
+      return data.keys().hasAll(['uid', 'couponCode', 'orderId', 'productId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'couponCode', 'orderId', 'productId', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.couponCode is string && data.couponCode == couponId && data.couponCode.matches('^[A-Z0-9_-]{3,24}$')
+        && data.orderId is string && isValidId(data.orderId)
+        && data.productId is string && isValidId(data.productId)
+        && data.createdAt is timestamp;
+    }
+
+    function isCouponValidForProduct(couponData, productId) {
+      return couponData.active == true
+        && (!('expiresAt' in couponData) || couponData.expiresAt == null || request.time <= couponData.expiresAt)
+        && (!('productId' in couponData) || couponData.productId == '' || couponData.productId == productId)
+        && couponUnderLimit(couponData);
+    }
+
+    function matchesStoreCoupon(orderData, productPrice, couponData) {
+      return isCouponValidForProduct(couponData, orderData.productId)
+        && (!('freeUnlock' in couponData) || couponData.freeUnlock == false)
+        && orderData.discountBdt == couponData.discountBdt
+        && orderData.amountBdt == productPrice - couponData.discountBdt
+        && orderData.amountBdt > 0
+        && !exists(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)/redemptions/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)/redemptions/$(request.auth.uid));
+    }
+
+    function isValidOrderPrice(orderData, productPrice) {
+      return (
+        (!('couponCode' in orderData) || orderData.couponCode == '')
+        && (!('discountBdt' in orderData) || orderData.discountBdt == 0)
+        && orderData.amountBdt == productPrice
+        && orderData.amountBdt > 0
+      ) || (
+        ('couponCode' in orderData)
+        && orderData.couponCode is string
+        && orderData.couponCode.matches('^[A-Z0-9_-]{3,24}$')
+        && ('discountBdt' in orderData)
+        && orderData.discountBdt is number
+        && orderData.discountBdt > 0
+        && exists(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode))
+        && matchesStoreCoupon(
+          orderData,
+          productPrice,
+          get(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)).data
+        )
+      );
+    }
+
+    function isValidFreeCouponOrder(orderData, productData) {
+      return orderData.status == 'approved'
+        && orderData.paymentMethod == 'coupon'
+        && orderData.amountBdt == 0
+        && orderData.discountBdt == productData.priceBdt
+        && orderData.productType == productData.type
+        && orderData.reviewedAt == request.time
+        && ('couponCode' in orderData)
+        && orderData.couponCode is string
+        && orderData.couponCode.matches('^[A-Z0-9_-]{3,24}$')
+        && orderData.trxId == orderData.couponCode
+        && exists(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode))
+        && isCouponValidForProduct(
+          get(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)).data,
+          orderData.productId
+        )
+        && ('freeUnlock' in get(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)).data)
+        && get(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)).data.freeUnlock == true
+        && !exists(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)/redemptions/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/storeCoupons/$(orderData.couponCode)/redemptions/$(request.auth.uid));
     }
 
     function isValidUserPurchase(data, productId) {
@@ -978,15 +1090,35 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'productId', 'productTitle', 'productType', 'orderId',
-          'amountBdt', 'grantedBy', 'grantedAt'
+          'amountBdt', 'couponCode', 'grantedBy', 'grantedAt'
         ])
         && data.productId is string && data.productId == productId && isValidId(data.productId)
         && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 140
         && data.productType is string && (data.productType in ['animation_bundle', 'pdf'])
         && data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128
         && data.amountBdt is number && data.amountBdt >= 0 && data.amountBdt <= 100000
+        && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.matches('^[A-Z0-9_-]{3,24}$')))
         && data.grantedBy is string && isValidId(data.grantedBy) && data.grantedBy == request.auth.uid
         && data.grantedAt is timestamp;
+    }
+
+    function isValidSelfFreeCouponPurchase(data, productId) {
+      return data.amountBdt == 0
+        && ('couponCode' in data)
+        && data.couponCode is string
+        && data.couponCode.matches('^[A-Z0-9_-]{3,24}$')
+        && exists(/databases/$(database)/documents/storeProducts/$(productId))
+        && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'
+        && data.productType == get(/databases/$(database)/documents/storeProducts/$(productId)).data.type
+        && exists(/databases/$(database)/documents/storeCoupons/$(data.couponCode))
+        && isCouponValidForProduct(
+          get(/databases/$(database)/documents/storeCoupons/$(data.couponCode)).data,
+          productId
+        )
+        && ('freeUnlock' in get(/databases/$(database)/documents/storeCoupons/$(data.couponCode)).data)
+        && get(/databases/$(database)/documents/storeCoupons/$(data.couponCode)).data.freeUnlock == true
+        && !exists(/databases/$(database)/documents/storeCoupons/$(data.couponCode)/redemptions/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/storeCoupons/$(data.couponCode)/redemptions/$(request.auth.uid));
     }
 
     function isValidAnimationLock(data) {
@@ -1128,10 +1260,18 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // ---------- /users/{userId}/purchases/{productId} (Paid Store Entitlements, Admin-Only Write) ----------
+      // ---------- /users/{userId}/purchases/{productId} (Paid Store Entitlements: Admin Write or Verified 100% Free Coupon) ----------
       match /purchases/{productId} {
         allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-        allow create, update: if isValidId(userId)
+        allow create: if isValidId(userId)
+          && isValidId(productId)
+          && isValidUserPurchase(incoming(), productId)
+          && incoming().grantedAt == request.time
+          && (
+            isAdmin()
+            || (isOwner(userId) && isValidSelfFreeCouponPurchase(incoming(), productId))
+          );
+        allow update: if isValidId(userId)
           && isValidId(productId)
           && isAdmin()
           && isValidUserPurchase(incoming(), productId)
@@ -2296,15 +2436,28 @@ service cloud.firestore {
         && isSignedIn()
         && isValidStoreOrder(incoming())
         && incoming().uid == request.auth.uid
-        && incoming().status == 'pending'
         && incoming().adminNote == ''
-        && !('reviewedAt' in incoming())
+        && !('accessRevoked' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/storeProducts/$(incoming().productId))
         && get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.status == 'published'
-        && incoming().amountBdt == get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.priceBdt
-        && incoming().productType == get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.type;
+        && (
+          (
+            incoming().status == 'pending'
+            && (incoming().paymentMethod in ['bkash', 'nagad', 'rocket'])
+            && !('reviewedAt' in incoming())
+            && isValidOrderPrice(
+              incoming(),
+              get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.priceBdt
+            )
+            && incoming().productType == get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data.type
+          )
+          || isValidFreeCouponOrder(
+            incoming(),
+            get(/databases/$(database)/documents/storeProducts/$(incoming().productId)).data
+          )
+        );
       allow update: if isValidId(orderId)
         && isAdmin()
         && isValidStoreOrder(incoming())
@@ -2319,9 +2472,57 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().reviewedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'adminNote', 'reviewedAt', 'updatedAt'
+          'status', 'adminNote', 'accessRevoked', 'reviewedAt', 'updatedAt'
         ]);
       allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // ---------- /storeCoupons/{couponId} (Promo Codes: Exact Get for Checkout, Admin Write, Atomic Buyer Redemption Counter) ----------
+    match /storeCoupons/{couponId} {
+      allow get: if isValidId(couponId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(couponId)
+        && isAdmin()
+        && isValidStoreCoupon(incoming(), couponId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(couponId) && (
+        (
+          isAdmin()
+          && isValidStoreCoupon(incoming(), couponId)
+          && incoming().updatedAt == request.time
+        ) || (
+          isSignedIn()
+          && existing().active == true
+          && (!('expiresAt' in existing()) || existing().expiresAt == null || request.time <= existing().expiresAt)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount'])
+          && incoming().usedCount is number
+          && incoming().usedCount == couponUsedCount(existing()) + 1
+          && (!('maxUses' in existing()) || existing().maxUses <= 0 || incoming().usedCount <= existing().maxUses)
+          && !exists(/databases/$(database)/documents/storeCoupons/$(couponId)/redemptions/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/storeCoupons/$(couponId)/redemptions/$(request.auth.uid))
+        )
+      );
+      allow delete: if isValidId(couponId) && isAdmin();
+
+      match /redemptions/{userId} {
+        allow get: if isValidId(couponId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(couponId) && isAdmin();
+        allow create: if isValidId(couponId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && !exists(/databases/$(database)/documents/storeCoupons/$(couponId)/redemptions/$(userId))
+          && isValidCouponRedemption(incoming(), couponId, userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/storeCoupons/$(couponId))
+          && isCouponValidForProduct(
+            get(/databases/$(database)/documents/storeCoupons/$(couponId)).data,
+            incoming().productId
+          )
+          && couponUsedCount(getAfter(/databases/$(database)/documents/storeCoupons/$(couponId)).data)
+            == couponUsedCount(get(/databases/$(database)/documents/storeCoupons/$(couponId)).data) + 1;
+        allow update: if false;
+        allow delete: if isValidId(couponId) && isValidId(userId) && isAdmin();
+      }
     }
   }
 }
