@@ -152,6 +152,7 @@ import {
   isBuyerOrderUpdated,
 } from './components/BuyerNotificationsModal';
 import { DigitalStoreView, type StoreTab } from './components/DigitalStoreView';
+import { LastLessonResumeBanner } from './components/LastLessonResumeBanner';
 import {
   fetchStoreConfig,
   subscribeMyStoreOrders,
@@ -384,6 +385,10 @@ export default function App() {
     }
   });
   const [storeFocusProductId, setStoreFocusProductId] = useState<string | null>(null);
+  const [storeResumeTarget, setStoreResumeTarget] = useState<{
+    productId: string;
+    lessonId: string;
+  } | null>(null);
   const [storeInitialTab, setStoreInitialTab] = useState<StoreTab>('all');
   const [animBundleFilter, setAnimBundleFilter] = useState<StoreProduct | null>(null);
   const [adminStoreFocusSeq, setAdminStoreFocusSeq] = useState(0);
@@ -4529,6 +4534,20 @@ export default function App() {
             ) : (
             <>
             {activeTab === 'lib' && (
+              <>
+              {canSeeStore && (
+                <LastLessonResumeBanner
+                  currentUserId={user?.uid}
+                  className="mb-3"
+                  onResume={(entry) => {
+                    setStoreResumeTarget({
+                      productId: entry.productId,
+                      lessonId: entry.lessonId,
+                    });
+                    goTab('store');
+                  }}
+                />
+              )}
               <LibraryView
                 questions={allQuestions}
                 sync={db.sync}
@@ -4619,6 +4638,7 @@ export default function App() {
                 themeMode={theme}
                 onSelectThemeMode={(nextTheme) => setTheme(nextTheme)}
               />
+              </>
             )}
 
             {activeTab === 'contest' && (
@@ -4703,6 +4723,8 @@ export default function App() {
                 initialFilter={storeInitialTab}
                 focusProductId={storeFocusProductId}
                 onClearFocusProduct={() => setStoreFocusProductId(null)}
+                resumeTarget={storeResumeTarget}
+                onClearResumeTarget={() => setStoreResumeTarget(null)}
               />
             )}
 

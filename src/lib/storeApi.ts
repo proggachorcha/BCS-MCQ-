@@ -23,6 +23,7 @@ import {
   db,
   handleFirestoreError,
 } from './firebase';
+import { resolveAiApiUrl } from './aiTutorApi';
 
 export type StoreProductType = 'animation_bundle' | 'pdf';
 export type StoreProductStatus = 'draft' | 'published';
@@ -49,6 +50,12 @@ export interface StoreConfig {
   updatedAt?: Date | null;
 }
 
+export interface StoreCurriculumItem {
+  id: string;
+  title: string;
+  duration: string;
+}
+
 export interface StoreProduct {
   id: string;
   title: string;
@@ -61,6 +68,7 @@ export interface StoreProduct {
   coverUrl: string;
   animationIds: string[];
   lessonCount?: number;
+  curriculum?: StoreCurriculumItem[];
   pageCount: number;
   fileSizeLabel: string;
   previewUrl: string;
@@ -87,6 +95,10 @@ export interface StoreLesson {
 
 export interface StoreDelivery {
   downloadUrl: string;
+  storageType?: 'github' | 'link';
+  githubPdfPath?: string;
+  pdfFileName?: string;
+  pdfSizeBytes?: number;
   accessNote: string;
   updatedBy?: string;
   updatedAt?: Date | null;
@@ -405,6 +417,19 @@ function mapProduct(id: string, data: DocumentData): StoreProduct {
       ? data.animationIds.filter((item): item is string => typeof item === 'string').slice(0, 60)
       : [],
     lessonCount: typeof data.lessonCount === 'number' && data.lessonCount >= 0 ? data.lessonCount : 0,
+    curriculum: Array.isArray(data.curriculum)
+      ? data.curriculum
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && typeof (item as { title?: unknown }).title === 'string',
+          )
+          .slice(0, 60)
+          .map((item) => ({
+            id: typeof item.id === 'string' ? item.id : '',
+            title: String(item.title || '').slice(0, 140),
+            duration: typeof item.duration === 'string' ? item.duration.slice(0, 30) : '',
+          }))
+      : [],
     pageCount: typeof data.pageCount === 'number' ? data.pageCount : 0,
     fileSizeLabel: typeof data.fileSizeLabel === 'string' ? data.fileSizeLabel : '',
     previewUrl: typeof data.previewUrl === 'string' ? data.previewUrl : '',
@@ -563,6 +588,17 @@ export async function fetchStoreDelivery(productId: string): Promise<StoreDelive
     const d = snap.data();
     return {
       downloadUrl: typeof d.downloadUrl === 'string' ? d.downloadUrl : '',
+      storageType:
+        d.storageType === 'github'
+          ? 'github'
+          : d.storageType === 'link'
+            ? 'link'
+            : typeof d.githubPdfPath === 'string' && d.githubPdfPath
+              ? 'github'
+              : 'link',
+      githubPdfPath: typeof d.githubPdfPath === 'string' ? d.githubPdfPath : '',
+      pdfFileName: typeof d.pdfFileName === 'string' ? d.pdfFileName : '',
+      pdfSizeBytes: typeof d.pdfSizeBytes === 'number' && d.pdfSizeBytes >= 0 ? d.pdfSizeBytes : 0,
       accessNote: typeof d.accessNote === 'string' ? d.accessNote : '',
       updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
       updatedAt: toDate(d.updatedAt),
@@ -626,7 +662,35 @@ export interface UpsertStoreLessonInput {
   sizeKb?: number;
 }
 
-export async function upsertStoreLesson(input: UpsertStoreLessonInput): Promise<{ id: string; count: number }> {
+export async function syncStoreProductCurriculum(
+  productId: string,
+): Promise<{ count: number; curriculum: StoreCurriculumItem[] }> {
+  const colRef = collection(db, 'storeProducts', productId, 'lessons');
+  const snap = await getDocs(query(colRef, limit(60)));
+  const lessons = snap.docs
+    .map((d) => mapLesson(d.id, d.data()))
+    .sort(
+      (a, b) =>
+        a.sortOrder - b.sortOrder ||
+        (a.updatedAt?.getTime() || 0) - (b.updatedAt?.getTime() || 0),
+    );
+  const curriculum: StoreCurriculumItem[] = lessons.slice(0, 60).map((l) => ({
+    id: l.id,
+    title: l.title.slice(0, 140),
+    duration: l.duration.slice(0, 30),
+  }));
+  const count = Math.min(100, snap.size);
+  await updateDoc(doc(db, 'storeProducts', productId), {
+    lessonCount: count,
+    curriculum,
+    updatedAt: serverTimestamp(),
+  });
+  return { count, curriculum };
+}
+
+export async function upsertStoreLesson(
+  input: UpsertStoreLessonInput,
+): Promise<{ id: string; count: number; curriculum: StoreCurriculumItem[] }> {
   const admin = auth.currentUser;
   if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
   const title = input.title.trim().slice(0, 140);
@@ -668,30 +732,22 @@ export async function upsertStoreLesson(input: UpsertStoreLessonInput): Promise<
       updatedBy: admin.uid,
       updatedAt: serverTimestamp(),
     });
-    const allSnap = await getDocs(query(colRef, limit(100)));
-    const count = Math.min(100, allSnap.size);
-    await updateDoc(doc(db, 'storeProducts', input.productId), {
-      lessonCount: count,
-      updatedAt: serverTimestamp(),
-    });
-    return { id: docRef.id, count };
+    const { count, curriculum } = await syncStoreProductCurriculum(input.productId);
+    return { id: docRef.id, count, curriculum };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function deleteStoreLesson(productId: string, lessonId: string): Promise<number> {
+export async function deleteStoreLesson(
+  productId: string,
+  lessonId: string,
+): Promise<{ count: number; curriculum: StoreCurriculumItem[] }> {
   const colRef = collection(db, 'storeProducts', productId, 'lessons');
   const path = `storeProducts/${productId}/lessons/${lessonId}`;
   try {
     await deleteDoc(doc(colRef, lessonId));
-    const allSnap = await getDocs(query(colRef, limit(100)));
-    const count = Math.min(100, allSnap.size);
-    await updateDoc(doc(db, 'storeProducts', productId), {
-      lessonCount: count,
-      updatedAt: serverTimestamp(),
-    });
-    return count;
+    return await syncStoreProductCurriculum(productId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -701,7 +757,7 @@ export async function swapStoreLessonOrder(
   productId: string,
   a: StoreLesson,
   b: StoreLesson,
-): Promise<void> {
+): Promise<StoreCurriculumItem[]> {
   const admin = auth.currentUser;
   if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
   const path = `storeProducts/${productId}/lessons`;
@@ -719,6 +775,8 @@ export async function swapStoreLessonOrder(
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
+    const { curriculum } = await syncStoreProductCurriculum(productId);
+    return curriculum;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -743,6 +801,10 @@ export interface UpsertStoreProductInput {
   sortOrder: number;
   deliveryUrl?: string;
   deliveryNote?: string;
+  storageType?: 'github' | 'link';
+  githubPdfPath?: string;
+  pdfFileName?: string;
+  pdfSizeBytes?: number;
 }
 
 export async function upsertStoreProduct(input: UpsertStoreProductInput): Promise<string> {
@@ -830,10 +892,25 @@ export async function upsertStoreProduct(input: UpsertStoreProductInput): Promis
       });
     }
 
-    if (input.type === 'pdf' && (input.id || deliveryUrl || (input.deliveryNote || '').trim())) {
+    const hasPdfDeliveryPayload =
+      input.type === 'pdf' &&
+      (input.id ||
+        deliveryUrl ||
+        Boolean(input.githubPdfPath) ||
+        Boolean(input.pdfFileName) ||
+        (input.deliveryNote || '').trim());
+
+    if (hasPdfDeliveryPayload) {
       const delivRef = doc(db, 'storeProducts', docRef.id, 'delivery', 'main');
+      const isGithub = input.storageType === 'github' && Boolean(input.githubPdfPath || input.pdfFileName);
       batch.set(delivRef, {
-        downloadUrl: deliveryUrl,
+        downloadUrl: isGithub ? '' : deliveryUrl,
+        storageType: isGithub ? 'github' : 'link',
+        githubPdfPath: isGithub ? (input.githubPdfPath || '').trim().slice(0, 260) : '',
+        pdfFileName: isGithub ? (input.pdfFileName || '').trim().slice(0, 160) : '',
+        pdfSizeBytes: isGithub
+          ? Math.max(0, Math.min(10000000000, Math.round(Number(input.pdfSizeBytes) || 0)))
+          : 0,
         accessNote: (input.deliveryNote || '').trim().slice(0, 1200),
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
@@ -1632,3 +1709,278 @@ export async function validateStoreCoupon(
     return { valid: false, message: 'কুপন যাচাই করা যায়নি। লগইন করে আবার চেষ্টা করুন।' };
   }
 }
+
+// ---------- Last Lesson Resume Tracking (Local Device) ----------
+
+export interface LastCourseLesson {
+  uid?: string;
+  productId: string;
+  productTitle: string;
+  lessonId: string;
+  lessonTitle: string;
+  lessonIndex: number;
+  totalLessons: number;
+  duration?: string;
+  updatedAt: number;
+}
+
+const LAST_LESSON_KEY = 'prg_last_course_lesson_v1';
+export const LAST_LESSON_EVENT = 'prg-last-lesson-changed';
+
+export function readLastCourseLesson(currentUid?: string): LastCourseLesson | null {
+  try {
+    const raw = localStorage.getItem(LAST_LESSON_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastCourseLesson>;
+    if (!parsed || !parsed.productId || !parsed.lessonTitle) return null;
+    if (parsed.uid && currentUid && parsed.uid !== currentUid) return null;
+    return {
+      uid: parsed.uid,
+      productId: String(parsed.productId),
+      productTitle: String(parsed.productTitle || ''),
+      lessonId: String(parsed.lessonId || ''),
+      lessonTitle: String(parsed.lessonTitle || ''),
+      lessonIndex: Math.max(0, Number(parsed.lessonIndex) || 0),
+      totalLessons: Math.max(1, Number(parsed.totalLessons) || 1),
+      duration: parsed.duration ? String(parsed.duration) : '',
+      updatedAt: Number(parsed.updatedAt) || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastCourseLesson(entry: Omit<LastCourseLesson, 'updatedAt'>): void {
+  try {
+    const payload: LastCourseLesson = {
+      ...entry,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(LAST_LESSON_KEY, JSON.stringify(payload));
+    window.dispatchEvent(new Event(LAST_LESSON_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearLastCourseLesson(): void {
+  try {
+    localStorage.removeItem(LAST_LESSON_KEY);
+    window.dispatchEvent(new Event(LAST_LESSON_EVENT));
+  } catch {
+    // ignore
+  }
+}
+
+// ---------- GitHub PDF Storage Client Helpers ----------
+
+export interface GithubPdfStatus {
+  configured: boolean;
+  owner: string;
+  repo: string;
+  branch: string;
+  folder: string;
+  storageMode?: string;
+  maxSizeMb: number;
+}
+
+export function formatFileSizeLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function sanitizePdfFilenameClient(rawName: string, fallback = 'note'): string {
+  const base = rawName
+    .toLowerCase()
+    .replace(/\.pdf$/i, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  const stamp = Date.now().toString(36).slice(-4);
+  const safeBase = base || fallback.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'note';
+  return `${safeBase}-${stamp}.pdf`;
+}
+
+export function estimatePdfPageCount(bytes: Uint8Array): number {
+  try {
+    const decoder = new TextDecoder('latin1');
+    const text = decoder.decode(bytes);
+    const matches = text.match(/\/Type\s*\/Page(?![sA-Za-z])/g);
+    return matches ? Math.min(5000, matches.length) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function getBearerHeaders(withJson = false): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('আগে লগইন করুন।');
+  const token = await user.getIdToken();
+  return withJson
+    ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+    : { Authorization: `Bearer ${token}` };
+}
+
+export async function checkGithubPdfStatus(): Promise<GithubPdfStatus | null> {
+  if (!auth.currentUser) return null;
+  try {
+    const headers = await getBearerHeaders(false);
+    const res = await fetch(resolveAiApiUrl('/api/github/pdfs/status'), { headers });
+    if (!res.ok) return null;
+    const d = (await res.json()) as Partial<GithubPdfStatus>;
+    return {
+      configured: Boolean(d.configured),
+      owner: typeof d.owner === 'string' ? d.owner : 'proggachorcha',
+      repo: typeof d.repo === 'string' ? d.repo : 'bcs-animations',
+      branch: typeof d.branch === 'string' ? d.branch : 'main',
+      folder: typeof d.folder === 'string' ? d.folder : 'store-pdfs',
+      storageMode: typeof d.storageMode === 'string' ? d.storageMode : 'release',
+      maxSizeMb: typeof d.maxSizeMb === 'number' ? d.maxSizeMb : 2048,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadPdfToGithub(input: {
+  file: File;
+  filename?: string;
+  title?: string;
+  onProgress?: (percent: number) => void;
+}): Promise<{ filename: string; path: string; sizeBytes: number; pageCount: number; updated: boolean }> {
+  const githubReleaseMaxBytes = 2 * 1024 * 1024 * 1024; // 2 GB (GitHub Release Asset platform max)
+  if (input.file.size > githubReleaseMaxBytes) {
+    throw new Error(
+      `PDF ফাইলটি (${formatFileSizeLabel(input.file.size)}) GitHub-এর সর্বোচ্চ একক ফাইল সীমা ২ GB-এর চেয়ে বড়।`,
+    );
+  }
+  // Only inspect first 5 bytes so giant PDFs never spike browser memory
+  const headBuf = new Uint8Array(await input.file.slice(0, 5).arrayBuffer());
+  const header = String.fromCharCode(...headBuf);
+  if (header !== '%PDF-') {
+    throw new Error('এটি সঠিক PDF ফাইল নয়। অনুগ্রহ করে আসল .pdf ফাইল দিন।');
+  }
+
+  // Only auto-estimate page count for files <= 80 MB to keep browser UI snappy
+  let pageCount = 0;
+  if (input.file.size <= 80 * 1024 * 1024) {
+    try {
+      const ab = await input.file.arrayBuffer();
+      pageCount = estimatePdfPageCount(new Uint8Array(ab));
+    } catch {
+      pageCount = 0;
+    }
+  }
+
+  const user = auth.currentUser;
+  if (!user) throw new Error('আগে লগইন করুন।');
+  const token = await user.getIdToken();
+  const filename = sanitizePdfFilenameClient(input.filename || input.file.name);
+  const title = (input.title || input.file.name.replace(/\.pdf$/i, '')).slice(0, 80);
+  const url = `${resolveAiApiUrl('/api/github/pdfs/upload')}?filename=${encodeURIComponent(filename)}&title=${encodeURIComponent(title)}`;
+
+  const data = await new Promise<{
+    error?: string;
+    filename?: string;
+    path?: string;
+    sizeBytes?: number;
+    updated?: boolean;
+  }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/pdf');
+    xhr.setRequestHeader('X-Pdf-Filename', filename);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && input.onProgress) {
+        input.onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}') as {
+          error?: string;
+          filename?: string;
+          path?: string;
+          sizeBytes?: number;
+          updated?: boolean;
+        };
+        if (xhr.status >= 200 && xhr.status < 300) {
+          input.onProgress?.(100);
+          resolve(parsed);
+        } else {
+          reject(new Error(parsed.error || `আপলোড ব্যর্থ হয়েছে (কোড ${xhr.status})।`));
+        }
+      } catch {
+        reject(new Error(xhr.status === 413 ? 'ফাইলটি সার্ভারের আপলোড সীমার বাইরে চলে গেছে।' : 'GitHub-এ PDF আপলোড করা যায়নি।'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। ইন্টারনেট চেক করে আবার চেষ্টা করুন।'));
+    xhr.send(input.file);
+  });
+
+  if (!data.filename || !data.path) {
+    throw new Error(data.error || 'GitHub-এ PDF আপলোড করা যায়নি।');
+  }
+  return {
+    filename: data.filename,
+    path: data.path,
+    sizeBytes: data.sizeBytes || input.file.size,
+    pageCount,
+    updated: Boolean(data.updated),
+  };
+}
+
+export async function deletePdfFromGithub(pathOrFilename: string): Promise<void> {
+  const headers = await getBearerHeaders(true);
+  const res = await fetch(resolveAiApiUrl('/api/github/pdfs/delete'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ path: pathOrFilename }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; ok?: boolean };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'GitHub থেকে PDF ফাইলটি মোছা যায়নি।');
+  }
+}
+
+export async function fetchBuyerPdfBlob(productId: string, mode: 'download' | 'preview' = 'download'): Promise<Blob> {
+  const headers = await getBearerHeaders(false);
+  const url = `${resolveAiApiUrl('/api/github/pdfs/download')}?productId=${encodeURIComponent(productId)}&mode=${mode}`;
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || 'PDF ফাইলটি ডাউনলোড করা যায়নি।');
+  }
+  return await res.blob();
+}
+
+export async function fetchAdminPdfBlob(pathOrFilename: string): Promise<Blob> {
+  const headers = await getBearerHeaders(false);
+  const url = `${resolveAiApiUrl('/api/github/pdfs/admin-download')}?path=${encodeURIComponent(pathOrFilename)}`;
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || 'PDF ফাইলটি ডাউনলোড করা যায়নি।');
+  }
+  return await res.blob();
+}
+
+export function triggerPdfBlobDownload(blob: Blob, filename: string): void {
+  const safeName = filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+

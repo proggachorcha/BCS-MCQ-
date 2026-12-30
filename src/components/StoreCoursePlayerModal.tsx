@@ -20,6 +20,7 @@ import {
 } from '../lib/animationsApi';
 import {
   fetchStoreLessons,
+  saveLastCourseLesson,
   type StoreLesson,
   type StoreProduct,
 } from '../lib/storeApi';
@@ -37,11 +38,15 @@ interface PlayableItem {
 
 interface StoreCoursePlayerModalProps {
   product: StoreProduct;
+  currentUserId?: string;
+  initialLessonId?: string;
   onClose: () => void;
 }
 
 export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
   product,
+  currentUserId,
+  initialLessonId,
   onClose,
 }) => {
   const [items, setItems] = useState<PlayableItem[]>([]);
@@ -91,7 +96,10 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
       }
 
       setItems(combined);
-      setActiveIndex(0);
+      const resumeIdx = initialLessonId
+        ? combined.findIndex((item) => item.id === initialLessonId)
+        : -1;
+      setActiveIndex(resumeIdx >= 0 ? resumeIdx : 0);
       if (combined.length === 0) {
         setError('এই কোর্সে এখনো কোনো HTML লেসন যুক্ত করা হয়নি।');
       }
@@ -100,13 +108,27 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [product.animationIds, product.id]);
+  }, [initialLessonId, product.animationIds, product.id]);
 
   useEffect(() => {
     void loadCourse();
   }, [loadCourse]);
 
   const activeItem = items[activeIndex] || null;
+
+  useEffect(() => {
+    if (!activeItem || items.length === 0) return;
+    saveLastCourseLesson({
+      uid: currentUserId,
+      productId: product.id,
+      productTitle: product.title,
+      lessonId: activeItem.id,
+      lessonTitle: activeItem.title,
+      lessonIndex: activeIndex,
+      totalLessons: items.length,
+      duration: activeItem.duration || '',
+    });
+  }, [activeIndex, activeItem, currentUserId, items.length, product.id, product.title]);
 
   useEffect(() => {
     if (!activeItem || activeItem.kind !== 'legacy_anim' || activeItem.sourceType !== 'upload') {

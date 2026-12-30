@@ -1,7 +1,11 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -12,20 +16,30 @@ const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 interface FirebaseConfigSubset {
   apiKey?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
 }
 
-function loadFirebaseWebApiKey(): string {
+function loadFirebaseConfig(): { apiKey: string; projectId: string; firestoreDatabaseId: string } {
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     const raw = fs.readFileSync(cfgPath, 'utf8');
     const parsed = JSON.parse(raw) as FirebaseConfigSubset;
-    return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+    return {
+      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
+      projectId: typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '',
+      firestoreDatabaseId:
+        typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()
+          ? parsed.firestoreDatabaseId.trim()
+          : '(default)',
+    };
   } catch {
-    return '';
+    return { apiKey: '', projectId: '', firestoreDatabaseId: '(default)' };
   }
 }
 
-const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
+const FIREBASE_CFG = loadFirebaseConfig();
+const FIREBASE_WEB_API_KEY = FIREBASE_CFG.apiKey;
 
 interface AuthedAdminRequest extends Request {
   adminEmail?: string;
@@ -1424,6 +1438,587 @@ async function startServer(): Promise<void> {
     } catch (err) {
       console.error('GitHub game delete error:', err);
       res.status(502).json({ error: 'GitHub সার্ভারে সংযোগ করা যায়নি।' });
+    }
+  });
+
+  // 4. GitHub Digital Store PDF Storage
+  // Uses GitHub Release Assets for streaming binary uploads/downloads (up to GitHub's 2 GB per-file max,
+  // no artificial 20 MB cap and no base64 memory bloat). Keeps full backward compatibility with legacy Contents API paths.
+  const GITHUB_RELEASE_MAX_PDF_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB (GitHub Release Asset platform max)
+  const SAFE_PDF_FILE_RE = /^[a-z0-9][a-z0-9._-]{0,95}\.pdf$/;
+  const SAFE_PDF_FOLDER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._\-/]{0,80}$/;
+  const SAFE_RELEASE_TAG_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+  const SAFE_PRODUCT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  function getGithubPdfConfig(): {
+    token: string;
+    owner: string;
+    repo: string;
+    branch: string;
+    folder: string;
+    releaseTag: string;
+  } | null {
+    const token = (process.env.GITHUB_PDF_TOKEN || process.env.GITHUB_GAMES_TOKEN || '').trim();
+    const owner = (process.env.GITHUB_PDF_OWNER || GITHUB_GAMES_OWNER || 'proggachorcha').trim();
+    const repo = (process.env.GITHUB_PDF_REPO || GITHUB_GAMES_REPO || 'bcs-animations').trim();
+    const branch = (process.env.GITHUB_PDF_BRANCH || GITHUB_GAMES_BRANCH || 'main').trim();
+    const rawFolder = (process.env.GITHUB_PDF_FOLDER || 'store-pdfs').trim().replace(/^\/+|\/+$/g, '');
+    const rawTag = (process.env.GITHUB_PDF_RELEASE_TAG || 'store-pdfs-v1').trim();
+    if (!token) return null;
+    if (
+      !SAFE_REPO_PART_RE.test(owner) ||
+      !SAFE_REPO_PART_RE.test(repo) ||
+      !SAFE_REPO_PART_RE.test(branch) ||
+      !SAFE_PDF_FOLDER_RE.test(rawFolder) ||
+      !SAFE_RELEASE_TAG_RE.test(rawTag) ||
+      rawFolder.includes('..')
+    ) {
+      return null;
+    }
+    return { token, owner, repo, branch, folder: rawFolder, releaseTag: rawTag };
+  }
+
+  function sanitizePdfFilename(raw: unknown): string | null {
+    const cleaned = String(raw || '').trim().toLowerCase();
+    if (!SAFE_PDF_FILE_RE.test(cleaned)) return null;
+    return cleaned;
+  }
+
+  function parseReleaseAssetRef(rawPath: unknown): { assetId: string; filename: string } | null {
+    const str = String(rawPath || '').trim();
+    const match = /^release:(\d{1,20}):([a-z0-9][a-z0-9._-]{0,95}\.pdf)$/i.exec(str);
+    if (!match) return null;
+    return { assetId: match[1], filename: match[2].toLowerCase() };
+  }
+
+  function sanitizePdfRelativePath(rawPath: unknown, fallbackFolder: string): string | null {
+    const str = String(rawPath || '').trim().replace(/^\/+/, '');
+    if (!str || str.includes('..') || str.includes('\\')) return null;
+    const parts = str.split('/').filter(Boolean);
+    if (parts.length === 1) {
+      const f = sanitizePdfFilename(parts[0]);
+      return f ? `${fallbackFolder}/${f}` : null;
+    }
+    const last = sanitizePdfFilename(parts[parts.length - 1]);
+    if (!last) return null;
+    const dir = parts.slice(0, -1).join('/');
+    if (!SAFE_PDF_FOLDER_RE.test(dir)) return null;
+    return `${dir}/${last}`;
+  }
+
+  function buildContentDisposition(filename: string, inline: boolean): string {
+    const safeAscii = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const mode = inline ? 'inline' : 'attachment';
+    return `${mode}; filename="${safeAscii}"; filename*=UTF-8''${encodeURIComponent(safeAscii)}`;
+  }
+
+  function githubHeaders(token: string, accept = 'application/vnd.github+json'): Record<string, string> {
+    return {
+      Authorization: `Bearer ${token}`,
+      Accept: accept,
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'proggachorcha-server',
+    };
+  }
+
+  async function ensureStorePdfRelease(cfg: {
+    token: string;
+    owner: string;
+    repo: string;
+    branch: string;
+    releaseTag: string;
+  }): Promise<{ ok: true; id: number; uploadBaseUrl: string } | { ok: false; status: number; error: string }> {
+    const base = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
+    const tagRes = await fetch(`${base}/releases/tags/${encodeURIComponent(cfg.releaseTag)}`, {
+      method: 'GET',
+      headers: githubHeaders(cfg.token),
+    });
+
+    if (tagRes.ok) {
+      const data = (await tagRes.json()) as { id?: number; upload_url?: string };
+      if (data.id) {
+        const uploadBaseUrl = (data.upload_url || `https://uploads.github.com/repos/${cfg.owner}/${cfg.repo}/releases/${data.id}/assets`).replace(/\{.*$/, '');
+        return { ok: true, id: data.id, uploadBaseUrl };
+      }
+    }
+
+    if (tagRes.status === 401 || tagRes.status === 403) {
+      return {
+        ok: false,
+        status: tagRes.status,
+        error: 'GitHub টোকেনের অনুমতি নেই বা মেয়াদ শেষ। Contents: Read and write পারমিশনসহ টোকেন চেক করুন।',
+      };
+    }
+
+    if (tagRes.status !== 404) {
+      return {
+        ok: false,
+        status: 502,
+        error: 'GitHub রিলিজ স্টোরেজ যাচাই করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+      };
+    }
+
+    // Create the dedicated release container automatically on first upload
+    const createRes = await fetch(`${base}/releases`, {
+      method: 'POST',
+      headers: {
+        ...githubHeaders(cfg.token),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        tag_name: cfg.releaseTag,
+        target_commitish: cfg.branch,
+        name: 'Digital Store PDFs',
+        body: 'Server-managed PDF storage for Digital Store (supports large files up to 2 GB per asset).',
+        draft: false,
+        prerelease: false,
+      }),
+    });
+
+    if (!createRes.ok) {
+      if (createRes.status === 401 || createRes.status === 403) {
+        return {
+          ok: false,
+          status: createRes.status,
+          error: 'GitHub টোকেনের লেখার অনুমতি নেই (Contents: Read and write প্রয়োজন)।',
+        };
+      }
+      if (createRes.status === 404) {
+        return {
+          ok: false,
+          status: 404,
+          error: `GitHub রিপোজিটরি (${cfg.owner}/${cfg.repo}) খুঁজে পাওয়া যায়নি বা টোকেনে অ্যাক্সেস নেই।`,
+        };
+      }
+      const errTxt = await createRes.text().catch(() => '');
+      return {
+        ok: false,
+        status: 502,
+        error: errTxt.includes('Repository is empty')
+          ? 'GitHub রিপোজিটরিটি সম্পূর্ণ খালি — কমপক্ষে একটি ফাইল (যেমন README.md) থাকা প্রয়োজন।'
+          : 'GitHub রিলিজ স্টোরেজ তৈরি করা যায়নি।',
+      };
+    }
+
+    const created = (await createRes.json()) as { id?: number; upload_url?: string };
+    if (!created.id) {
+      return { ok: false, status: 502, error: 'GitHub রিলিজ আইডি পাওয়া যায়নি।' };
+    }
+    const uploadBaseUrl = (created.upload_url || `https://uploads.github.com/repos/${cfg.owner}/${cfg.repo}/releases/${created.id}/assets`).replace(/\{.*$/, '');
+    return { ok: true, id: created.id, uploadBaseUrl };
+  }
+
+  async function pipeFetchResponseAsPdf(
+    ghRes: globalThis.Response,
+    downloadName: string,
+    inline: boolean,
+    res: Response,
+  ): Promise<void> {
+    if (ghRes.status === 404) {
+      res.status(404).json({ error: 'GitHub স্টোরেজে PDF ফাইলটি খুঁজে পাওয়া যায়নি।' });
+      return;
+    }
+    if (!ghRes.ok || !ghRes.body) {
+      res.status(502).json({ error: 'GitHub থেকে PDF ফাইলটি আনা যায়নি।' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    const contentLen = ghRes.headers.get('content-length');
+    if (contentLen && /^\d+$/.test(contentLen)) {
+      res.setHeader('Content-Length', contentLen);
+    }
+    res.setHeader('Content-Disposition', buildContentDisposition(downloadName, inline));
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.status(200);
+
+    const nodeStream = Readable.fromWeb(ghRes.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>);
+    await pipeline(nodeStream, res);
+  }
+
+  async function streamGithubPdfToResponse(
+    cfg: { token: string; owner: string; repo: string; branch: string; folder: string },
+    rawRef: string,
+    downloadName: string,
+    inline: boolean,
+    res: Response,
+  ): Promise<void> {
+    const releaseRef = parseReleaseAssetRef(rawRef);
+    if (releaseRef) {
+      const assetUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${encodeURIComponent(releaseRef.assetId)}`;
+      const ghRes = await fetch(assetUrl, {
+        method: 'GET',
+        headers: githubHeaders(cfg.token, 'application/octet-stream'),
+        redirect: 'follow',
+      });
+      await pipeFetchResponseAsPdf(ghRes, downloadName || releaseRef.filename, inline, res);
+      return;
+    }
+
+    const safePath = sanitizePdfRelativePath(rawRef, cfg.folder);
+    if (!safePath) {
+      res.status(400).json({ error: 'অবৈধ PDF ফাইলের নাম।' });
+      return;
+    }
+    const encodedPath = safePath.split('/').map(encodeURIComponent).join('/');
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(cfg.branch)}`;
+    const ghRes = await fetch(apiUrl, {
+      method: 'GET',
+      headers: githubHeaders(cfg.token, 'application/vnd.github.raw+json'),
+    });
+    await pipeFetchResponseAsPdf(ghRes, downloadName || path.basename(safePath), inline, res);
+  }
+
+  app.get('/api/github/pdfs/status', requireOwnerAdmin, (_req: AuthedAdminRequest, res: Response) => {
+    const cfg = getGithubPdfConfig();
+    const owner = cfg?.owner || (process.env.GITHUB_PDF_OWNER || GITHUB_GAMES_OWNER || 'proggachorcha').trim();
+    const repo = cfg?.repo || (process.env.GITHUB_PDF_REPO || GITHUB_GAMES_REPO || 'bcs-animations').trim();
+    const branch = cfg?.branch || (process.env.GITHUB_PDF_BRANCH || GITHUB_GAMES_BRANCH || 'main').trim();
+    const folder = cfg?.folder || (process.env.GITHUB_PDF_FOLDER || 'store-pdfs').trim().replace(/^\/+|\/+$/g, '');
+    res.json({
+      configured: Boolean(cfg),
+      owner,
+      repo,
+      branch,
+      folder,
+      storageMode: 'release',
+      maxSizeMb: Math.round(GITHUB_RELEASE_MAX_PDF_BYTES / (1024 * 1024)),
+    });
+  });
+
+  // Streams raw application/pdf bytes straight to a temp file and pipes directly to GitHub Release Assets.
+  // Supports very large PDFs (up to GitHub's 2 GB single-asset maximum) with minimal server RAM usage.
+  app.post(
+    '/api/github/pdfs/upload',
+    requireOwnerAdmin,
+    async (req: AuthedAdminRequest, res: Response) => {
+      const cfg = getGithubPdfConfig();
+      if (!cfg) {
+        res.status(503).json({
+          error: 'সার্ভারে GITHUB_PDF_TOKEN (বা GITHUB_GAMES_TOKEN) সেট করা নেই। Settings > Secrets প্যানেলে GitHub টোকেন যুক্ত করুন।',
+        });
+        return;
+      }
+
+      const rawFilename = String(req.query.filename || req.headers['x-pdf-filename'] || '').trim();
+      const filename = sanitizePdfFilename(rawFilename);
+      if (!filename) {
+        res.status(400).json({
+          error: 'ফাইলের নামটি শুধু ছোট হাতের ইংরেজি অক্ষর, সংখ্যা, হাইফেন (-) বা আন্ডারস্কোর (_) দিয়ে .pdf শেষে হতে হবে।',
+        });
+        return;
+      }
+
+      const safeTitle = String(req.query.title || filename)
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim()
+        .slice(0, 80);
+
+      const tmpFile = path.join(os.tmpdir(), `prg-pdf-${crypto.randomBytes(10).toString('hex')}.pdf`);
+      let totalBytes = 0;
+
+      try {
+        const writeStream = fs.createWriteStream(tmpFile);
+        let headChunks: Buffer[] = [];
+        let headLen = 0;
+
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const fail = (err: Error) => {
+            if (settled) return;
+            settled = true;
+            writeStream.destroy();
+            reject(err);
+          };
+
+          req.on('data', (chunk: Buffer) => {
+            if (settled) return;
+            totalBytes += chunk.length;
+            if (totalBytes > GITHUB_RELEASE_MAX_PDF_BYTES) {
+              fail(new Error('TOO_LARGE'));
+              return;
+            }
+            if (headLen < 5) {
+              headChunks.push(chunk);
+              headLen += chunk.length;
+            }
+            if (!writeStream.write(chunk)) {
+              req.pause();
+              writeStream.once('drain', () => req.resume());
+            }
+          });
+          req.on('end', () => {
+            if (settled) return;
+            writeStream.end(() => {
+              if (!settled) {
+                settled = true;
+                resolve();
+              }
+            });
+          });
+          req.on('error', (err) => fail(err));
+          writeStream.on('error', (err) => fail(err));
+        });
+
+        const header = Buffer.concat(headChunks).subarray(0, 5).toString('ascii');
+        if (totalBytes < 100 || header !== '%PDF-') {
+          res.status(400).json({ error: 'সঠিক PDF ফাইল নির্বাচন করুন (%PDF ফরম্যাট পাওয়া যায়নি)।' });
+          return;
+        }
+
+        const rel = await ensureStorePdfRelease(cfg);
+        if (!rel.ok) {
+          res.status(rel.status).json({ error: rel.error });
+          return;
+        }
+
+        const uploadUrl = `${rel.uploadBaseUrl}?name=${encodeURIComponent(filename)}&label=${encodeURIComponent(safeTitle || filename)}`;
+        const readStream = fs.createReadStream(tmpFile);
+        const webReadable = Readable.toWeb(readStream) as unknown as BodyInit;
+
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: {
+            ...githubHeaders(cfg.token),
+            'Content-Type': 'application/pdf',
+            'Content-Length': String(totalBytes),
+          },
+          body: webReadable,
+          // @ts-expect-error Node 20+ undici requires duplex: 'half' when streaming request bodies
+          duplex: 'half',
+        });
+
+        if (!uploadRes.ok) {
+          if (uploadRes.status === 401 || uploadRes.status === 403) {
+            res.status(uploadRes.status).json({
+              error: 'GitHub টোকেনের লেখার অনুমতি নেই (Contents: Read and write প্রয়োজন)।',
+            });
+            return;
+          }
+          if (uploadRes.status === 422) {
+            res.status(409).json({
+              error: 'এই নামের একটি PDF ফাইল আগেই আছে। আবার চেষ্টা করুন।',
+            });
+            return;
+          }
+          res.status(502).json({
+            error: 'GitHub-এ PDF ফাইল আপলোড করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+          });
+          return;
+        }
+
+        const asset = (await uploadRes.json()) as { id?: number; name?: string; size?: number };
+        if (!asset.id) {
+          res.status(502).json({ error: 'GitHub আপলোড সফল হলেও অ্যাসিট আইডি পাওয়া যায়নি।' });
+          return;
+        }
+
+        const finalName = sanitizePdfFilename(asset.name) || filename;
+        res.json({
+          ok: true,
+          filename: finalName,
+          path: `release:${asset.id}:${finalName}`,
+          sizeBytes: asset.size || totalBytes,
+          updated: false,
+          storageMode: 'release',
+        });
+      } catch (err) {
+        if (err instanceof Error && err.message === 'TOO_LARGE') {
+          res.status(413).json({
+            error: 'GitHub Release-এ একটি ফাইলের সর্বোচ্চ প্ল্যাটফর্ম সীমা ২ GB (২০৪৮ MB)। অনুগ্রহ করে এর নিচে রাখুন।',
+          });
+          return;
+        }
+        console.error('GitHub PDF streaming upload error:', err);
+        res.status(502).json({ error: 'GitHub সার্ভারে সংযোগ করা যায়নি বা আপলোড বিচ্ছিন্ন হয়েছে।' });
+      } finally {
+        fs.promises.unlink(tmpFile).catch(() => {});
+      }
+    },
+  );
+
+  app.post('/api/github/pdfs/delete', requireOwnerAdmin, async (req: AuthedAdminRequest, res: Response) => {
+    const cfg = getGithubPdfConfig();
+    if (!cfg) {
+      res.status(503).json({
+        error: 'সার্ভারে GITHUB_PDF_TOKEN (বা GITHUB_GAMES_TOKEN) সেট করা নেই।',
+      });
+      return;
+    }
+
+    const rawRef = String(req.body?.path || req.body?.filename || '').trim();
+    const releaseRef = parseReleaseAssetRef(rawRef);
+
+    try {
+      if (releaseRef) {
+        const assetUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${encodeURIComponent(releaseRef.assetId)}`;
+        const delRes = await fetch(assetUrl, {
+          method: 'DELETE',
+          headers: githubHeaders(cfg.token),
+        });
+        if (delRes.status === 404) {
+          res.json({ ok: true, alreadyMissing: true, path: rawRef });
+          return;
+        }
+        if (delRes.status === 401 || delRes.status === 403) {
+          res.status(delRes.status).json({ error: 'GitHub টোকেনের অনুমতি নেই বা মেয়াদ শেষ।' });
+          return;
+        }
+        if (!delRes.ok && delRes.status !== 204) {
+          res.status(502).json({ error: 'GitHub থেকে PDF ফাইলটি মুছতে সমস্যা হয়েছে।' });
+          return;
+        }
+        res.json({ ok: true, deleted: true, path: rawRef });
+        return;
+      }
+
+      // Legacy Contents API delete
+      const filePath = sanitizePdfRelativePath(rawRef, cfg.folder);
+      if (!filePath) {
+        res.status(400).json({ error: 'অবৈধ PDF ফাইলের নাম।' });
+        return;
+      }
+
+      const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+      const apiUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}`;
+      const existing = await fetchGithubFileSha(cfg, filePath);
+      if (existing.status === 404 || !existing.sha) {
+        res.json({ ok: true, alreadyMissing: true, path: filePath });
+        return;
+      }
+      if (existing.status === 401 || existing.status === 403) {
+        res.status(existing.status).json({ error: 'GitHub টোকেনের অনুমতি নেই বা মেয়াদ শেষ।' });
+        return;
+      }
+
+      const delRes = await fetch(apiUrl, {
+        method: 'DELETE',
+        headers: {
+          ...githubHeaders(cfg.token),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: `Delete store PDF: ${path.basename(filePath)}`,
+          sha: existing.sha,
+          branch: cfg.branch,
+        }),
+      });
+
+      if (delRes.status === 404) {
+        res.json({ ok: true, alreadyMissing: true, path: filePath });
+        return;
+      }
+      if (!delRes.ok) {
+        res.status(502).json({ error: 'GitHub থেকে PDF ফাইলটি মুছতে সমস্যা হয়েছে।' });
+        return;
+      }
+      res.json({ ok: true, deleted: true, path: filePath });
+    } catch (err) {
+      console.error('GitHub PDF delete error:', err);
+      res.status(502).json({ error: 'GitHub সার্ভারে সংযোগ করা যায়নি।' });
+    }
+  });
+
+  app.get('/api/github/pdfs/admin-download', requireOwnerAdmin, async (req: AuthedAdminRequest, res: Response) => {
+    const cfg = getGithubPdfConfig();
+    if (!cfg) {
+      res.status(503).json({
+        error: 'সার্ভারে GITHUB_PDF_TOKEN (বা GITHUB_GAMES_TOKEN) সেট করা নেই।',
+      });
+      return;
+    }
+
+    const rawRef = String(req.query.path || req.query.filename || '').trim();
+    const releaseRef = parseReleaseAssetRef(rawRef);
+    const legacyPath = releaseRef ? null : sanitizePdfRelativePath(rawRef, cfg.folder);
+    if (!releaseRef && !legacyPath) {
+      res.status(400).json({ error: 'অবৈধ PDF ফাইলের নাম।' });
+      return;
+    }
+    const downloadName = releaseRef ? releaseRef.filename : path.basename(legacyPath || 'note.pdf');
+    const inline = req.query.mode === 'preview';
+    try {
+      await streamGithubPdfToResponse(cfg, rawRef, downloadName, inline, res);
+    } catch (err) {
+      console.error('GitHub PDF admin download error:', err);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'PDF ফাইলটি ডাউনলোড করা যায়নি।' });
+      }
+    }
+  });
+
+  app.get('/api/github/pdfs/download', requireSignedInUser, async (req: AuthedUserRequest, res: Response) => {
+    const cfg = getGithubPdfConfig();
+    if (!cfg) {
+      res.status(503).json({
+        error: 'PDF স্টোরেজ সার্ভার এখনো কনফিগার করা হয়নি।',
+      });
+      return;
+    }
+
+    const productId = String(req.query.productId || '').trim();
+    if (!SAFE_PRODUCT_ID_RE.test(productId)) {
+      res.status(400).json({ error: 'অবৈধ প্রোডাক্ট আইডি।' });
+      return;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+    const idToken = match?.[1]?.trim() || '';
+    if (!FIREBASE_CFG.projectId || !idToken) {
+      res.status(401).json({ error: 'অনুমোদন যাচাই করা যায়নি।' });
+      return;
+    }
+
+    try {
+      // Strictly verify access through Firestore security rules using caller's own ID token
+      const fsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_CFG.projectId)}/databases/${encodeURIComponent(FIREBASE_CFG.firestoreDatabaseId)}/documents/storeProducts/${encodeURIComponent(productId)}/delivery/main`;
+      const fsRes = await fetch(fsUrl, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+
+      if (fsRes.status === 403 || fsRes.status === 401) {
+        res.status(403).json({ error: 'এই PDF দেখার বা ডাউনলোড করার অনুমতি আপনার নেই।' });
+        return;
+      }
+      if (fsRes.status === 404) {
+        res.status(404).json({ error: 'এই PDF ফাইলটি এখনো যুক্ত করা হয়নি।' });
+        return;
+      }
+      if (!fsRes.ok) {
+        res.status(502).json({ error: 'অ্যাক্সেস যাচাই করতে সমস্যা হয়েছে।' });
+        return;
+      }
+
+      const docJson = (await fsRes.json()) as {
+        fields?: {
+          githubPdfPath?: { stringValue?: string };
+          pdfFileName?: { stringValue?: string };
+        };
+      };
+      const rawRef =
+        docJson.fields?.githubPdfPath?.stringValue ||
+        docJson.fields?.pdfFileName?.stringValue ||
+        '';
+      const releaseRef = parseReleaseAssetRef(rawRef);
+      const legacyPath = releaseRef ? null : sanitizePdfRelativePath(rawRef, cfg.folder);
+      if (!releaseRef && !legacyPath) {
+        res.status(404).json({ error: 'এই প্রোডাক্টে কোনো GitHub PDF ফাইল পাওয়া যায়নি।' });
+        return;
+      }
+
+      const downloadName =
+        sanitizePdfFilename(docJson.fields?.pdfFileName?.stringValue) ||
+        (releaseRef ? releaseRef.filename : path.basename(legacyPath || 'note.pdf'));
+      const inline = req.query.mode === 'preview';
+      await streamGithubPdfToResponse(cfg, rawRef, downloadName, inline, res);
+    } catch (err) {
+      console.error('GitHub PDF buyer download error:', err);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'PDF ফাইলটি আনতে সমস্যা হয়েছে।' });
+      }
     }
   });
 

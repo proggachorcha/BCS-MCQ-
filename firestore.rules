@@ -912,7 +912,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'title', 'type', 'topic', 'description', 'highlights',
           'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
-          'lessonCount', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
+          'lessonCount', 'curriculum', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
           'status', 'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
@@ -927,6 +927,16 @@ service cloud.firestore {
         && data.animationIds is list && data.animationIds.size() <= 60
         && (data.animationIds.size() == 0 || data.animationIds[0] is string)
         && (!('lessonCount' in data) || (data.lessonCount is number && data.lessonCount >= 0 && data.lessonCount <= 100))
+        && (!('curriculum' in data) || (
+          data.curriculum is list
+          && data.curriculum.size() <= 60
+          && (data.curriculum.size() == 0 || (
+            data.curriculum[0] is map
+            && data.curriculum[0].keys().hasOnly(['id', 'title', 'duration'])
+            && data.curriculum[0].title is string
+            && data.curriculum[0].title.size() <= 140
+          ))
+        ))
         && data.pageCount is number && data.pageCount >= 0 && data.pageCount <= 5000
         && data.fileSizeLabel is string && data.fileSizeLabel.size() <= 40
         && isValidStoreHttpsUrl(data.previewUrl)
@@ -939,8 +949,15 @@ service cloud.firestore {
 
     function isValidStoreDelivery(data) {
       return data.keys().hasAll(['downloadUrl', 'accessNote', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['downloadUrl', 'accessNote', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'downloadUrl', 'storageType', 'githubPdfPath', 'pdfFileName', 'pdfSizeBytes',
+          'accessNote', 'updatedBy', 'updatedAt'
+        ])
         && isValidStoreHttpsUrl(data.downloadUrl)
+        && (!('storageType' in data) || (data.storageType is string && (data.storageType in ['github', 'link'])))
+        && (!('githubPdfPath' in data) || (data.githubPdfPath is string && data.githubPdfPath.size() <= 260))
+        && (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 160))
+        && (!('pdfSizeBytes' in data) || (data.pdfSizeBytes is number && data.pdfSizeBytes >= 0 && data.pdfSizeBytes <= 10000000000))
         && data.accessNote is string && data.accessNote.size() <= 1200
         && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
@@ -2419,7 +2436,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'type', 'topic', 'description', 'highlights',
           'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
-          'lessonCount', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
+          'lessonCount', 'curriculum', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
           'status', 'sortOrder', 'updatedAt'
         ]);
       allow delete: if isValidId(productId) && isAdmin();

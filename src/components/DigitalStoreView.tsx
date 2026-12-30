@@ -30,11 +30,13 @@ import {
   ACCOUNT_TYPE_LABELS,
   DEFAULT_STORE_CONFIG,
   PAYMENT_METHOD_META,
+  fetchBuyerPdfBlob,
   fetchMyStoreOrders,
   fetchStoreConfig,
   fetchStoreDelivery,
   fetchStoreProducts,
   fetchUserPurchases,
+  formatFileSizeLabel,
   getDiscountPercent,
   getStoreProductTotalLessons,
   isValidHttpsUrl,
@@ -43,6 +45,7 @@ import {
   sanitizePhone,
   sanitizeTrxId,
   submitStoreOrder,
+  triggerPdfBlobDownload,
   validateStoreCoupon,
   type PaymentMethod,
   type StoreConfig,
@@ -52,6 +55,8 @@ import {
   type UserPurchase,
 } from '../lib/storeApi';
 import { StoreCoursePlayerModal } from './StoreCoursePlayerModal';
+import { StoreProductDetailsModal } from './StoreProductDetailsModal';
+import { LastLessonResumeBanner } from './LastLessonResumeBanner';
 
 interface DigitalStoreViewProps {
   onClose?: () => void;
@@ -65,6 +70,8 @@ interface DigitalStoreViewProps {
   initialFilter?: StoreTab;
   focusProductId?: string | null;
   onClearFocusProduct?: () => void;
+  resumeTarget?: { productId: string; lessonId: string } | null;
+  onClearResumeTarget?: () => void;
 }
 
 export type StoreTab = 'all' | 'animation_bundle' | 'pdf' | 'owned' | 'orders';
@@ -195,6 +202,8 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   initialFilter = 'all',
   focusProductId,
   onClearFocusProduct,
+  resumeTarget,
+  onClearResumeTarget,
 }) => {
   const [tab, setTab] = useState<StoreTab>(() => {
     if (initialFilter && initialFilter !== 'all') return initialFilter;
@@ -243,16 +252,42 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     loading: boolean;
     error: string;
   } | null>(null);
-  const [activeCourse, setActiveCourse] = useState<StoreProduct | null>(null);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfFileLoading, setPdfFileLoading] = useState<'download' | 'preview' | null>(null);
+  const [pdfFileError, setPdfFileError] = useState('');
+  const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
+
+  const [detailsProduct, setDetailsProduct] = useState<StoreProduct | null>(null);
+  const [activeCourse, setActiveCourse] = useState<{
+    product: StoreProduct;
+    initialLessonId?: string;
+  } | null>(null);
+
+  const closeDeliveryModal = useCallback(() => {
+    setDeliveryModal(null);
+    setPdfPreviewOpen(false);
+    setPdfFileError('');
+    setPdfFileLoading(null);
+    setPdfBlobUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+    };
+  }, [pdfBlobUrl]);
 
   const handleOpenCourse = useCallback(
-    (product: StoreProduct) => {
+    (product: StoreProduct, initialLessonId?: string) => {
       if (!currentUserId && !isAdmin && product.priceBdt > 0) {
         onToast('কোর্স দেখতে আগে লগইন করুন');
         onRequireLogin();
         return;
       }
-      setActiveCourse(product);
+      setActiveCourse({ product, initialLessonId });
     },
     [currentUserId, isAdmin, onRequireLogin, onToast],
   );
@@ -392,8 +427,28 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     products,
   ]);
 
+  useEffect(() => {
+    if (!resumeTarget || loading || !products.length) return;
+    const match = products.find((p) => p.id === resumeTarget.productId);
+    if (match) {
+      if (isUnlocked(match)) {
+        handleOpenCourse(match, resumeTarget.lessonId);
+      } else {
+        setDetailsProduct(match);
+      }
+    }
+    onClearResumeTarget?.();
+  }, [
+    handleOpenCourse,
+    isUnlocked,
+    loading,
+    onClearResumeTarget,
+    products,
+    resumeTarget,
+  ]);
+
   useBackHandler(Boolean(checkoutProduct), () => setCheckoutProduct(null), 'store-checkout');
-  useBackHandler(Boolean(deliveryModal), () => setDeliveryModal(null), 'store-delivery');
+  useBackHandler(Boolean(deliveryModal), closeDeliveryModal, 'store-delivery');
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -510,15 +565,24 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       onRequireLogin();
       return;
     }
+    setPdfBlobUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setPdfPreviewOpen(false);
+    setPdfFileError('');
+    setPdfFileLoading(null);
     setDeliveryModal({ product, delivery: null, loading: true, error: '' });
     try {
       const delivery = await fetchStoreDelivery(product.id);
-      if (!delivery || (!delivery.downloadUrl && !delivery.accessNote)) {
+      const hasGithubPdf =
+        Boolean(delivery?.githubPdfPath) || delivery?.storageType === 'github';
+      if (!delivery || (!hasGithubPdf && !delivery.downloadUrl && !delivery.accessNote)) {
         setDeliveryModal({
           product,
           delivery: null,
           loading: false,
-          error: 'এই PDF-এর ডাউনলোড লিংক এখনো যুক্ত করা হয়নি। শীঘ্রই আপডেট করা হবে।',
+          error: 'এই PDF ফাইলটি এখনো আপলোড করা হয়নি। শীঘ্রই যুক্ত করা হবে।',
         });
         return;
       }
@@ -530,6 +594,50 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         loading: false,
         error: 'অ্যাক্সেস যাচাই করা যায়নি। পেমেন্ট অনুমোদিত কিনা দেখুন অথবা রিলোড দিন।',
       });
+    }
+  };
+
+  const handleDownloadGithubPdf = async () => {
+    if (!deliveryModal?.delivery) return;
+    setPdfFileLoading('download');
+    setPdfFileError('');
+    try {
+      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'download');
+      const fileName =
+        deliveryModal.delivery.pdfFileName || `${deliveryModal.product.title}.pdf`;
+      triggerPdfBlobDownload(blob, fileName);
+      onToast('PDF ডাউনলোড শুরু হয়েছে');
+    } catch (err) {
+      setPdfFileError(err instanceof Error ? err.message : 'PDF ডাউনলোড করা যায়নি।');
+    } finally {
+      setPdfFileLoading(null);
+    }
+  };
+
+  const handleTogglePreviewGithubPdf = async () => {
+    if (!deliveryModal?.delivery) return;
+    if (pdfPreviewOpen) {
+      setPdfPreviewOpen(false);
+      return;
+    }
+    if (pdfBlobUrl) {
+      setPdfPreviewOpen(true);
+      return;
+    }
+    setPdfFileLoading('preview');
+    setPdfFileError('');
+    try {
+      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'preview');
+      const nextUrl = URL.createObjectURL(blob);
+      setPdfBlobUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return nextUrl;
+      });
+      setPdfPreviewOpen(true);
+    } catch (err) {
+      setPdfFileError(err instanceof Error ? err.message : 'PDF লোড করা যায়নি।');
+    } finally {
+      setPdfFileLoading(null);
     }
   };
 
@@ -642,6 +750,23 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Last Lesson Resume Banner */}
+      <LastLessonResumeBanner
+        currentUserId={currentUserId}
+        onResume={(entry) => {
+          const match = products.find((p) => p.id === entry.productId);
+          if (match) {
+            if (isUnlocked(match)) {
+              handleOpenCourse(match, entry.lessonId);
+            } else {
+              setDetailsProduct(match);
+            }
+          } else {
+            onToast('কোর্সটি খুঁজে পাওয়া যায়নি। পেজ রিফ্রেশ করুন।');
+          }
+        }}
+      />
 
       {/* Simple Filter Tabs */}
       <div className="surface-card flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl p-1">
@@ -857,7 +982,12 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                 key={product.id}
                 className="surface-card group flex h-full flex-col overflow-hidden rounded-3xl transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-brand/45 hover:shadow-md"
               >
-                <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setDetailsProduct(product)}
+                  className="relative block w-full text-left cursor-pointer focus:outline-none"
+                  aria-label={`${product.title} — বিস্তারিত দেখুন`}
+                >
                   <ProductPosterCover product={product} />
 
                   {/* Top-right badges */}
@@ -877,7 +1007,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       </span>
                     ) : null}
                   </div>
-                </div>
+                </button>
 
                 <div className="flex flex-1 flex-col p-4">
                   {/* Quiet metadata line */}
@@ -897,7 +1027,13 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                   </p>
 
                   <h3 className="mt-1 text-[15.5px] font-extrabold leading-snug text-ink">
-                    {product.title}
+                    <button
+                      type="button"
+                      onClick={() => setDetailsProduct(product)}
+                      className="text-left hover:text-emerald-brand transition-colors cursor-pointer"
+                    >
+                      {product.title}
+                    </button>
                   </h3>
 
                   {product.description && (
@@ -933,17 +1069,26 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           </span>
                         )}
                       </div>
-                      {canPreview && (
-                        <a
-                          href={product.previewUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11.5px] font-bold text-emerald-brand hover:underline"
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setDetailsProduct(product)}
+                          className="inline-flex items-center gap-1 text-[11.5px] font-bold text-ink-muted hover:text-emerald-brand transition-colors cursor-pointer"
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          নমুনা
-                        </a>
-                      )}
+                          বিস্তারিত
+                        </button>
+                        {canPreview && (
+                          <a
+                            href={product.previewUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-bold text-emerald-brand hover:underline"
+                          >
+                            নমুনা
+                          </a>
+                        )}
+                      </div>
                     </div>
 
                     <div className="mt-2.5 flex gap-2">
@@ -1287,42 +1432,52 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
           document.body,
         )}
 
-      {/* Protected PDF Delivery Modal */}
+      {/* Protected PDF Delivery & Reader Modal */}
       {deliveryModal &&
         createPortal(
           <div
-            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-            onClick={() => setDeliveryModal(null)}
+            className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 backdrop-blur-xs"
+            onClick={closeDeliveryModal}
           >
             <div
-              className="surface-card w-full max-w-md overflow-hidden rounded-3xl border border-line shadow-2xl"
+              className={`surface-card flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-line shadow-2xl transition-all ${
+                pdfPreviewOpen ? 'max-w-4xl h-[90vh]' : 'max-w-md'
+              }`}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="hero-surface flex items-start justify-between gap-3 px-5 py-4 text-white">
-                <div>
+              <div className="hero-surface flex items-start justify-between gap-3 px-5 py-4 text-white shrink-0">
+                <div className="min-w-0">
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#f0d07a]">
                     <BookOpen className="h-3.5 w-3.5" />
                     আনলকড PDF বান্ডেল
                   </span>
-                  <h3 className="mt-1 text-base font-extrabold leading-snug">
+                  <h3 className="mt-1 text-base font-extrabold leading-snug truncate">
                     {deliveryModal.product.title}
                   </h3>
+                  {deliveryModal.delivery?.pdfFileName && (
+                    <p className="mt-0.5 text-[11px] text-white/75 truncate">
+                      {deliveryModal.delivery.pdfFileName}
+                      {deliveryModal.delivery.pdfSizeBytes
+                        ? ` · ${formatFileSizeLabel(deliveryModal.delivery.pdfSizeBytes)}`
+                        : ''}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDeliveryModal(null)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22 cursor-pointer"
+                  onClick={closeDeliveryModal}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22 cursor-pointer"
                   aria-label="বন্ধ করুন"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="p-5 space-y-4">
+              <div className={`p-4 sm:p-5 space-y-3 ${pdfPreviewOpen ? 'flex-1 flex flex-col min-h-0' : ''}`}>
                 {deliveryModal.loading ? (
                   <div className="flex flex-col items-center justify-center py-8 gap-2 text-xs text-ink-soft">
                     <Loader2 className="h-6 w-6 animate-spin text-emerald-brand" />
-                    সুরক্ষিত লিংক আনা হচ্ছে...
+                    সুরক্ষিত ফাইল যাচাই করা হচ্ছে...
                   </div>
                 ) : deliveryModal.error ? (
                   <div className="rounded-2xl border border-bad-line bg-bad-bg p-4 text-xs font-semibold text-bad">
@@ -1330,22 +1485,77 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                   </div>
                 ) : (
                   <>
-                    {deliveryModal.delivery?.accessNote && (
+                    {deliveryModal.delivery?.accessNote && !pdfPreviewOpen && (
                       <div className="rounded-2xl border border-line bg-canvas/70 p-3.5 text-xs leading-relaxed text-ink-muted whitespace-pre-wrap">
                         {deliveryModal.delivery.accessNote}
                       </div>
                     )}
 
+                    {(deliveryModal.delivery?.storageType === 'github' ||
+                      Boolean(deliveryModal.delivery?.githubPdfPath)) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={pdfFileLoading !== null}
+                          onClick={() => void handleDownloadGithubPdf()}
+                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-deep px-4 py-3 text-xs sm:text-sm font-extrabold text-white hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
+                        >
+                          {pdfFileLoading === 'download' ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-[#f0d07a]" />
+                          ) : (
+                            <Download className="h-4 w-4 text-[#f0d07a]" />
+                          )}
+                          PDF ডাউনলোড করুন
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pdfFileLoading !== null}
+                          onClick={() => void handleTogglePreviewGithubPdf()}
+                          className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-brand/40 bg-emerald-tint/50 px-4 py-3 text-xs sm:text-sm font-extrabold text-emerald-deep dark:bg-emerald-deep/35 dark:text-[#f0d07a] hover:brightness-95 transition-all cursor-pointer disabled:opacity-60"
+                        >
+                          {pdfFileLoading === 'preview' ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                          {pdfPreviewOpen ? 'রিডার বন্ধ করুন' : 'অ্যাপেই পড়ুন'}
+                        </button>
+                      </div>
+                    )}
+
+                    {pdfFileError && (
+                      <p className="rounded-xl border border-bad-line bg-bad-bg px-3 py-2 text-xs font-semibold text-bad">
+                        {pdfFileError}
+                      </p>
+                    )}
+
+                    {pdfPreviewOpen && pdfBlobUrl && (
+                      <div className="flex-1 min-h-[52vh] overflow-hidden rounded-2xl border border-line bg-white">
+                        <iframe
+                          src={pdfBlobUrl}
+                          title={deliveryModal.product.title}
+                          className="h-full w-full"
+                        />
+                      </div>
+                    )}
+
                     {deliveryModal.delivery?.downloadUrl &&
-                    isValidHttpsUrl(deliveryModal.delivery.downloadUrl) ? (
+                    isValidHttpsUrl(deliveryModal.delivery.downloadUrl) &&
+                    !pdfPreviewOpen ? (
                       <a
                         href={deliveryModal.delivery.downloadUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-deep px-5 py-3 text-sm font-extrabold text-white hover:brightness-110 transition-all"
+                        className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs sm:text-sm font-extrabold transition-all ${
+                          deliveryModal.delivery?.githubPdfPath
+                            ? 'border border-line bg-canvas text-ink hover:border-emerald-brand/40'
+                            : 'bg-emerald-deep text-white hover:brightness-110'
+                        }`}
                       >
-                        <Download className="h-4 w-4 text-[#f0d07a]" />
-                        PDF ডাউনলোড / ওপেন করুন
+                        <Download className={`h-4 w-4 ${deliveryModal.delivery?.githubPdfPath ? 'text-emerald-brand' : 'text-[#f0d07a]'}`} />
+                        {deliveryModal.delivery?.githubPdfPath
+                          ? 'বিকল্প লিংকে খুলুন'
+                          : 'PDF ডাউনলোড / ওপেন করুন'}
                         <ExternalLink className="h-3.5 w-3.5 opacity-80" />
                       </a>
                     ) : null}
@@ -1354,8 +1564,8 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setDeliveryModal(null)}
-                  className="w-full rounded-xl border border-line py-2.5 text-xs font-bold text-ink-muted hover:bg-canvas cursor-pointer"
+                  onClick={closeDeliveryModal}
+                  className="w-full rounded-xl border border-line py-2.5 text-xs font-bold text-ink-muted hover:bg-canvas cursor-pointer shrink-0"
                 >
                   বন্ধ করুন
                 </button>
@@ -1364,10 +1574,44 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
           </div>,
           document.body,
         )}
+
+      {/* Course Curriculum Preview / Product Details Modal */}
+      {detailsProduct && (
+        <StoreProductDetailsModal
+          product={detailsProduct}
+          unlocked={isUnlocked(detailsProduct)}
+          isPending={pendingOrderByProduct.has(detailsProduct.id)}
+          storeEnabled={config.storeEnabled}
+          isAdmin={isAdmin}
+          onClose={() => setDetailsProduct(null)}
+          onBuy={() => {
+            const target = detailsProduct;
+            setDetailsProduct(null);
+            handleOpenCheckout(target);
+          }}
+          onOpenCourse={(lessonId) => {
+            const target = detailsProduct;
+            setDetailsProduct(null);
+            handleOpenCourse(target, lessonId);
+          }}
+          onOpenPdf={() => {
+            const target = detailsProduct;
+            setDetailsProduct(null);
+            void handleOpenPdfDelivery(target);
+          }}
+          onViewOrders={() => {
+            setDetailsProduct(null);
+            setTab('orders');
+          }}
+        />
+      )}
+
       {/* Built-in Digital Store Course Player (separate from free Animation tab) */}
       {activeCourse && (
         <StoreCoursePlayerModal
-          product={activeCourse}
+          product={activeCourse.product}
+          currentUserId={currentUserId}
+          initialLessonId={activeCourse.initialLessonId}
           onClose={() => setActiveCourse(null)}
         />
       )}

@@ -27,7 +27,9 @@ import {
   fetchStoreLessons,
   formatStoreError,
   swapStoreLessonOrder,
+  syncStoreProductCurriculum,
   upsertStoreLesson,
+  type StoreCurriculumItem,
   type StoreLesson,
   type StoreProduct,
 } from '../lib/storeApi';
@@ -38,7 +40,7 @@ interface AdminStoreLessonsModalProps {
   product: StoreProduct;
   onClose: () => void;
   onToast: (msg: string) => void;
-  onLessonCountChange: (productId: string, count: number) => void;
+  onLessonCountChange: (productId: string, count: number, curriculum?: StoreCurriculumItem[]) => void;
 }
 
 export const AdminStoreLessonsModal: React.FC<AdminStoreLessonsModalProps> = ({
@@ -71,12 +73,17 @@ export const AdminStoreLessonsModal: React.FC<AdminStoreLessonsModalProps> = ({
     try {
       const list = await fetchStoreLessons(product.id);
       setLessons(list);
+      if (list.length > 0 && (!product.curriculum || product.curriculum.length !== list.length)) {
+        void syncStoreProductCurriculum(product.id)
+          .then(({ count, curriculum }) => onLessonCountChange(product.id, count, curriculum))
+          .catch(() => {});
+      }
     } catch (err) {
       onToast(formatStoreError(err, 'লেসন তালিকা লোড হয়নি।'));
     } finally {
       setLoading(false);
     }
-  }, [onToast, product.id]);
+  }, [onLessonCountChange, onToast, product.curriculum, product.id]);
 
   useEffect(() => {
     void loadLessons();
@@ -152,7 +159,7 @@ export const AdminStoreLessonsModal: React.FC<AdminStoreLessonsModalProps> = ({
         ? existing.sortOrder
         : (lessons.reduce((m, l) => Math.max(m, l.sortOrder), 0) || 0) + 10;
 
-      const { count } = await upsertStoreLesson({
+      const { count, curriculum } = await upsertStoreLesson({
         productId: product.id,
         lessonId: editingId || undefined,
         title,
@@ -164,7 +171,7 @@ export const AdminStoreLessonsModal: React.FC<AdminStoreLessonsModalProps> = ({
         html: finalHtml,
         sizeKb: finalSizeKb,
       });
-      onLessonCountChange(product.id, count);
+      onLessonCountChange(product.id, count, curriculum);
       onToast(editingId ? 'লেসন আপডেট হয়েছে!' : 'নতুন লেসন যুক্ত হয়েছে!');
       resetForm();
       await loadLessons();
@@ -195,7 +202,8 @@ export const AdminStoreLessonsModal: React.FC<AdminStoreLessonsModalProps> = ({
     const b = lessons[targetIdx];
     setBusyId(a.id);
     try {
-      await swapStoreLessonOrder(product.id, a, b);
+      const curriculum = await swapStoreLessonOrder(product.id, a, b);
+      onLessonCountChange(product.id, curriculum.length, curriculum);
       await loadLessons();
     } catch (err) {
       onToast(formatStoreError(err, 'ক্রম পরিবর্তন করা যায়নি।'));
@@ -207,9 +215,9 @@ export const AdminStoreLessonsModal: React.FC<AdminStoreLessonsModalProps> = ({
   const handleDelete = async (lessonId: string) => {
     setBusyId(lessonId);
     try {
-      const count = await deleteStoreLesson(product.id, lessonId);
+      const { count, curriculum } = await deleteStoreLesson(product.id, lessonId);
       setLessons((prev) => prev.filter((l) => l.id !== lessonId));
-      onLessonCountChange(product.id, count);
+      onLessonCountChange(product.id, count, curriculum);
       setConfirmDeleteId(null);
       if (editingId === lessonId) resetForm();
       onToast('লেসন মুছে ফেলা হয়েছে।');

@@ -1343,6 +1343,7 @@
         "coverUrl": { "type": "string", "maxLength": 70000 },
         "animationIds": { "type": "array", "items": { "type": "string" } },
         "lessonCount": { "type": "number" },
+        "curriculum": { "type": "array", "items": { "type": "object" } },
         "pageCount": { "type": "number" },
         "fileSizeLabel": { "type": "string", "maxLength": 40 },
         "previewUrl": { "type": "string", "maxLength": 1000 },
@@ -1374,10 +1375,14 @@
     },
     "StoreDelivery": {
       "title": "StoreDelivery",
-      "description": "Protected download link and access notes for a PDF product; readable only by owner admin or users holding /users/{uid}/purchases/{productId}.",
+      "description": "Protected download link or GitHub-stored PDF file metadata and access notes for a PDF product; readable only by owner admin, free-product viewers, or users holding /users/{uid}/purchases/{productId}.",
       "type": "object",
       "properties": {
         "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "storageType": { "type": "string", "enum": ["github", "link"] },
+        "githubPdfPath": { "type": "string", "maxLength": 260 },
+        "pdfFileName": { "type": "string", "maxLength": 160 },
+        "pdfSizeBytes": { "type": "number" },
         "accessNote": { "type": "string", "maxLength": 1200 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }

@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  Download,
   Eye,
   EyeOff,
   FileText,
@@ -42,16 +43,20 @@ import {
   PAYMENT_METHOD_META,
   STORE_TOPIC_SUGGESTIONS,
   approveStoreOrder,
+  checkGithubPdfStatus,
   compressStoreCover,
   createBulkGiftCoupons,
+  deletePdfFromGithub,
   deleteStoreCoupon,
   deleteStoreOrder,
   deleteStoreProduct,
+  fetchAdminPdfBlob,
   fetchAllStoreOrdersAdmin,
   fetchStoreConfig,
   fetchStoreCouponsAdmin,
   fetchStoreDelivery,
   fetchStoreProducts,
+  formatFileSizeLabel,
   formatStoreError,
   getBangladeshWhatsAppUrl,
   getStoreProductTotalLessons,
@@ -67,8 +72,11 @@ import {
   syncAllAnimationLocksAdmin,
   toggleOrderAccessRevoked,
   toggleStoreCouponActive,
+  triggerPdfBlobDownload,
+  uploadPdfToGithub,
   upsertStoreCoupon,
   upsertStoreProduct,
+  type GithubPdfStatus,
   type PaymentAccountType,
   type StoreConfig,
   type StoreCoupon,
@@ -104,6 +112,11 @@ interface ProductDraft {
   pageCount: string;
   fileSizeLabel: string;
   previewUrl: string;
+  storageType: 'github' | 'link';
+  githubPdfPath: string;
+  pdfFileName: string;
+  pdfSizeBytes: number;
+  originalGithubPdfPath: string;
   deliveryUrl: string;
   deliveryNote: string;
   featured: boolean;
@@ -126,6 +139,11 @@ function emptyDraft(type: StoreProductType = 'animation_bundle'): ProductDraft {
     pageCount: '',
     fileSizeLabel: '',
     previewUrl: '',
+    storageType: 'github',
+    githubPdfPath: '',
+    pdfFileName: '',
+    pdfSizeBytes: 0,
+    originalGithubPdfPath: '',
     deliveryUrl: '',
     deliveryNote: '',
     featured: false,
@@ -195,8 +213,11 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const [confirmDelete, setConfirmDelete] = useState<{
     title: string;
     message: string;
+    downloadLabel?: string;
+    onDownloadBeforeDelete?: () => Promise<void>;
     onConfirm: () => Promise<void>;
   } | null>(null);
+  const [confirmDownloading, setConfirmDownloading] = useState(false);
 
   const [manualUid, setManualUid] = useState('');
   const [manualProductId, setManualProductId] = useState('');
@@ -212,6 +233,12 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const [editorError, setEditorError] = useState('');
   const [savingProduct, setSavingProduct] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [githubPdfStatus, setGithubPdfStatus] = useState<GithubPdfStatus | null>(null);
+  const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [uploadPdfProgress, setUploadPdfProgress] = useState(0);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [showPdfLinkFallback, setShowPdfLinkFallback] = useState(false);
+  const [pendingPdfDeletePaths, setPendingPdfDeletePaths] = useState<string[]>([]);
   const [animPickerQuery, setAnimPickerQuery] = useState('');
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -285,6 +312,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
 
   useEffect(() => {
     void loadAll();
+    void checkGithubPdfStatus().then((st) => setGithubPdfStatus(st));
   }, [loadAll]);
 
   const pendingOrdersCount = useMemo(
@@ -464,6 +492,8 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
 
   const handleOpenNewProduct = (type: StoreProductType) => {
     setDraft(emptyDraft(type));
+    setPendingPdfDeletePaths([]);
+    setShowPdfLinkFallback(false);
     setAnimPickerQuery('');
     setEditorOpen(true);
   };
@@ -471,11 +501,23 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const handleEditProduct = async (product: StoreProduct) => {
     let deliveryUrl = '';
     let deliveryNote = '';
+    let storageType: 'github' | 'link' = 'github';
+    let githubPdfPath = '';
+    let pdfFileName = '';
+    let pdfSizeBytes = 0;
     if (product.type === 'pdf') {
       try {
         const d = await fetchStoreDelivery(product.id);
         deliveryUrl = d?.downloadUrl || '';
         deliveryNote = d?.accessNote || '';
+        githubPdfPath = d?.githubPdfPath || '';
+        pdfFileName = d?.pdfFileName || '';
+        pdfSizeBytes = d?.pdfSizeBytes || 0;
+        storageType = githubPdfPath
+          ? 'github'
+          : deliveryUrl
+            ? 'link'
+            : 'github';
       } catch {
         // ignore
       }
@@ -499,14 +541,110 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       pageCount: product.pageCount ? String(product.pageCount) : '',
       fileSizeLabel: product.fileSizeLabel,
       previewUrl: product.previewUrl,
+      storageType,
+      githubPdfPath,
+      pdfFileName,
+      pdfSizeBytes,
+      originalGithubPdfPath: githubPdfPath,
       deliveryUrl,
       deliveryNote,
       featured: product.featured,
       status: product.status,
       sortOrder: String(product.sortOrder),
     });
+    setPendingPdfDeletePaths([]);
+    setShowPdfLinkFallback(Boolean(deliveryUrl && !githubPdfPath));
     setAnimPickerQuery('');
     setEditorOpen(true);
+  };
+
+  const getPdfRefDisplayName = (ref: string, fallback = 'note.pdf'): string => {
+    const m = /^release:\d+:(.+)$/i.exec(ref);
+    if (m) return m[1];
+    return ref.split('/').pop() || fallback;
+  };
+
+  const handleDownloadAdminPdf = async (pathOrFilename: string, fallbackName?: string) => {
+    if (!pathOrFilename) return;
+    setDownloadingPdf(true);
+    try {
+      const blob = await fetchAdminPdfBlob(pathOrFilename);
+      const name = fallbackName || getPdfRefDisplayName(pathOrFilename, 'note.pdf');
+      triggerPdfBlobDownload(blob, name);
+      onToast('PDF ডাউনলোড শুরু হয়েছে');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'PDF ডাউনলোড করা যায়নি');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handlePdfFileUpload = async (file?: File) => {
+    if (!file) return;
+    setEditorError('');
+    setUploadPdfProgress(0);
+    setUploadingPdf(true);
+    try {
+      const uploaded = await uploadPdfToGithub({
+        file,
+        title: draft.title || undefined,
+        onProgress: (pct) => setUploadPdfProgress(pct),
+      });
+      const prevPath = draft.githubPdfPath;
+      if (prevPath && prevPath !== uploaded.path) {
+        setPendingPdfDeletePaths((prev) =>
+          prev.includes(prevPath) ? prev : [...prev, prevPath],
+        );
+      }
+      setDraft((prev) => ({
+        ...prev,
+        storageType: 'github',
+        githubPdfPath: uploaded.path,
+        pdfFileName: uploaded.filename,
+        pdfSizeBytes: uploaded.sizeBytes,
+        fileSizeLabel: formatFileSizeLabel(uploaded.sizeBytes) || prev.fileSizeLabel,
+        pageCount: uploaded.pageCount > 0 ? String(uploaded.pageCount) : prev.pageCount,
+      }));
+      onToast(
+        prevPath
+          ? 'নতুন PDF আপলোড হয়েছে! সেভ করলেই আপডেট হবে।'
+          : 'PDF ফাইল GitHub-এ আপলোড হয়েছে!',
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'PDF আপলোড করা যায়নি।';
+      setEditorError(msg);
+      onToast(msg);
+    } finally {
+      setUploadingPdf(false);
+      setUploadPdfProgress(0);
+    }
+  };
+
+  const handleRequestRemoveDraftPdf = () => {
+    const pathToRemove = draft.githubPdfPath;
+    const nameToRemove = draft.pdfFileName || `${draft.title || 'note'}.pdf`;
+    if (!pathToRemove) return;
+    setConfirmDelete({
+      title: 'PDF ফাইলটি সরিয়ে ফেলবেন?',
+      message: `"${nameToRemove}" ফাইলটি মুছার আগে চাইলে ডাউনলোড করে ব্যাকআপ রাখতে পারেন। সেভ করার পর এটি GitHub থেকেও স্থায়ীভাবে মুছে যাবে।`,
+      downloadLabel: 'মুছার আগে ডাউনলোড করুন',
+      onDownloadBeforeDelete: async () => {
+        await handleDownloadAdminPdf(pathToRemove, nameToRemove);
+      },
+      onConfirm: async () => {
+        setPendingPdfDeletePaths((prev) =>
+          prev.includes(pathToRemove) ? prev : [...prev, pathToRemove],
+        );
+        setDraft((prev) => ({
+          ...prev,
+          githubPdfPath: '',
+          pdfFileName: '',
+          pdfSizeBytes: 0,
+          storageType: prev.deliveryUrl ? 'link' : 'github',
+        }));
+        onToast('PDF সরানো হয়েছে — সংরক্ষণ করতে "আপডেট সংরক্ষণ" চাপুন।');
+      },
+    });
   };
 
   const handleCoverUpload = async (file?: File) => {
@@ -623,6 +761,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
 
     setSavingProduct(true);
     try {
+      const hasGithubPdf = draft.type === 'pdf' && Boolean(draft.githubPdfPath);
       await upsertStoreProduct({
         id: draft.id,
         title: draft.title,
@@ -643,9 +782,25 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
         featured: draft.featured,
         status: draft.status,
         sortOrder: Number(draft.sortOrder) || 10,
+        storageType: hasGithubPdf ? 'github' : 'link',
+        githubPdfPath: hasGithubPdf ? draft.githubPdfPath : '',
+        pdfFileName: hasGithubPdf ? draft.pdfFileName : '',
+        pdfSizeBytes: hasGithubPdf ? draft.pdfSizeBytes : 0,
         deliveryUrl: normDelivery,
         deliveryNote: draft.deliveryNote,
       });
+
+      // Clean up any replaced or removed old GitHub PDF files only after save succeeds
+      const toDelete = pendingPdfDeletePaths.filter(
+        (p) => p && p !== draft.githubPdfPath,
+      );
+      if (toDelete.length > 0) {
+        await Promise.all(
+          toDelete.map((oldPath) => deletePdfFromGithub(oldPath).catch(() => {})),
+        );
+      }
+
+      setPendingPdfDeletePaths([]);
       onToast(draft.id ? 'পণ্য আপডেট হয়েছে' : 'নতুন পণ্য সফলভাবে যোগ হয়েছে!');
       setEditorOpen(false);
       setSubTab('products');
@@ -659,13 +814,36 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     }
   };
 
-  const handleDeleteProduct = (product: StoreProduct) => {
+  const handleDeleteProduct = async (product: StoreProduct) => {
+    let githubPdfPath = '';
+    let pdfFileName = '';
+    if (product.type === 'pdf') {
+      try {
+        const d = await fetchStoreDelivery(product.id);
+        githubPdfPath = d?.githubPdfPath || '';
+        pdfFileName = d?.pdfFileName || `${product.title}.pdf`;
+      } catch {
+        // ignore
+      }
+    }
+
     setConfirmDelete({
       title: 'প্রোডাক্ট মুছে ফেলুন',
-      message: `"${product.title}" স্টোর থেকে স্থায়ীভাবে মুছে ফেলবেন?`,
+      message: githubPdfPath
+        ? `"${product.title}" ও এর সাথে যুক্ত PDF ফাইল (${pdfFileName}) স্থায়ীভাবে মুছে যাবে। মুছার আগে চাইলে নিচের বাটনে ডাউনলোড করে রাখুন।`
+        : `"${product.title}" স্টোর থেকে স্থায়ীভাবে মুছে ফেলবেন?`,
+      downloadLabel: githubPdfPath ? 'আগে PDF ডাউনলোড করুন' : undefined,
+      onDownloadBeforeDelete: githubPdfPath
+        ? async () => {
+            await handleDownloadAdminPdf(githubPdfPath, pdfFileName);
+          }
+        : undefined,
       onConfirm: async () => {
         try {
           await deleteStoreProduct(product.id);
+          if (githubPdfPath) {
+            await deletePdfFromGithub(githubPdfPath).catch(() => {});
+          }
           onToast('পণ্য মুছে ফেলা হয়েছে');
           await loadAll();
         } catch (err) {
@@ -2191,20 +2369,201 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   </button>
                 </div>
 
-                {/* 4. Core Content: Animation Picker OR PDF Link */}
+                {/* 4. Core Content: GitHub PDF Upload/Replace/Download OR HTML Course Lessons */}
                 {draft.type === 'pdf' ? (
-                  <div>
-                    <label className="block text-xs font-bold text-ink mb-1">
-                      PDF ডাউনলোড লিংক (Google Drive / HTTPS)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="url"
-                      value={draft.deliveryUrl}
-                      onChange={(e) => setDraft((d) => ({ ...d, deliveryUrl: e.target.value }))}
-                      placeholder="https://drive.google.com/..."
-                      className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-xs text-ink outline-none focus:border-emerald-brand"
-                    />
+                  <div className="rounded-2xl border border-emerald-brand/30 bg-emerald-tint/30 p-3.5 space-y-3 dark:bg-emerald-deep/20">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                          PDF ফাইল (GitHub স্টোরেজ)
+                        </p>
+                        <p className="text-[11px] text-ink-muted">
+                          {githubPdfStatus?.configured
+                            ? 'সরাসরি স্ট্রিমিং আপলোড · বড় PDF সাপোর্টেড (২ GB পর্যন্ত / ফাইল)'
+                            : 'সার্ভারে GITHUB_PDF_TOKEN বা GITHUB_GAMES_TOKEN সেট থাকলে সরাসরি আপলোড কাজ করবে।'}
+                        </p>
+                      </div>
+                      {githubPdfStatus?.configured && (
+                        <span className="rounded-lg bg-emerald-deep/90 px-2 py-0.5 text-[10px] font-bold text-[#f0d07a]">
+                          সংযুক্ত
+                        </span>
+                      )}
+                    </div>
+
+                    {draft.githubPdfPath ? (
+                      <div className="rounded-xl border border-line bg-surface p-3 space-y-2.5">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#f0d07a]">
+                            <FileText className="h-4 w-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-extrabold text-ink">
+                              {draft.pdfFileName || getPdfRefDisplayName(draft.githubPdfPath)}
+                            </p>
+                            <p className="text-[11px] text-ink-soft tabular-nums">
+                              {draft.pdfSizeBytes > 0 ? formatFileSizeLabel(draft.pdfSizeBytes) : draft.fileSizeLabel || 'PDF'}
+                              {Number(draft.pageCount) > 0 ? ` · ${toBanglaDigits(Number(draft.pageCount))} পৃষ্ঠা` : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={downloadingPdf || uploadingPdf}
+                            onClick={() =>
+                              void handleDownloadAdminPdf(draft.githubPdfPath, draft.pdfFileName)
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-[11px] font-bold text-ink hover:border-emerald-brand/50 cursor-pointer disabled:opacity-50"
+                          >
+                            {downloadingPdf ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5 text-emerald-brand" />
+                            )}
+                            ডাউনলোড
+                          </button>
+
+                          <label
+                            className={`inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-deep px-3 text-[11px] font-bold text-[#f0d07a] hover:brightness-110 cursor-pointer ${
+                              uploadingPdf ? 'opacity-60 pointer-events-none' : ''
+                            }`}
+                          >
+                            {uploadingPdf ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="h-3.5 w-3.5" />
+                            )}
+                            ফাইল পরিবর্তন
+                            <input
+                              type="file"
+                              accept="application/pdf,.pdf"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                void handlePdfFileUpload(f);
+                              }}
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            disabled={uploadingPdf}
+                            onClick={handleRequestRemoveDraftPdf}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-bad-line bg-bad-bg px-2.5 text-[11px] font-bold text-bad hover:brightness-95 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            মুছুন
+                          </button>
+                        </div>
+
+                        {uploadingPdf && (
+                          <div className="space-y-1">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+                              <div
+                                className="h-full rounded-full bg-emerald-brand transition-all duration-200"
+                                style={{ width: `${Math.max(5, uploadPdfProgress)}%` }}
+                              />
+                            </div>
+                            <p className="text-[10.5px] font-semibold text-ink-soft tabular-nums">
+                              {uploadPdfProgress >= 99
+                                ? 'GitHub-এ সেভ হচ্ছে...'
+                                : `আপলোড হচ্ছে... ${toBanglaDigits(uploadPdfProgress)}%`}
+                            </p>
+                          </div>
+                        )}
+
+                        {draft.originalGithubPdfPath &&
+                          draft.originalGithubPdfPath !== draft.githubPdfPath && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-line bg-warn-bg/60 px-2.5 py-1.5 text-[11px] text-warn">
+                              <span className="font-semibold">
+                                নতুন ফাইল নির্বাচিত — সেভ করলে পুরোনোটি মুছে যাবে।
+                              </span>
+                              <button
+                                type="button"
+                                disabled={downloadingPdf}
+                                onClick={() =>
+                                  void handleDownloadAdminPdf(draft.originalGithubPdfPath)
+                                }
+                                className="inline-flex items-center gap-1 font-extrabold underline cursor-pointer"
+                              >
+                                <Download className="h-3 w-3" />
+                                পুরোনোটি ডাউনলোড
+                              </button>
+                            </div>
+                          )}
+                      </div>
+                    ) : (
+                      <label
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-emerald-brand/45 bg-surface px-4 py-5 text-center transition-colors hover:border-emerald-brand cursor-pointer ${
+                          uploadingPdf ? 'opacity-65 pointer-events-none' : ''
+                        }`}
+                      >
+                        {uploadingPdf ? (
+                          <Loader2 className="h-6 w-6 animate-spin text-emerald-brand" />
+                        ) : (
+                          <Upload className="h-6 w-6 text-emerald-brand" />
+                        )}
+                        <span className="text-xs font-extrabold text-ink">
+                          {uploadingPdf
+                            ? uploadPdfProgress >= 99
+                              ? 'GitHub-এ সেভ হচ্ছে...'
+                              : `আপলোড হচ্ছে... ${toBanglaDigits(uploadPdfProgress)}%`
+                            : 'এখানে ক্লিক করে PDF ফাইল আপলোড করুন'}
+                        </span>
+                        {uploadingPdf ? (
+                          <div className="w-full max-w-[220px] h-1.5 overflow-hidden rounded-full bg-canvas">
+                            <div
+                              className="h-full rounded-full bg-emerald-brand transition-all duration-200"
+                              style={{ width: `${Math.max(5, uploadPdfProgress)}%` }}
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-ink-soft">
+                            যেকোনো সাইজের .pdf ফাইল · ২ GB পর্যন্ত (GitHub-এর সর্বোচ্চ সীমা)
+                          </span>
+                        )}
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            void handlePdfFileUpload(f);
+                          }}
+                        />
+                      </label>
+                    )}
+
+                    {/* Optional external link fallback */}
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowPdfLinkFallback((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-soft hover:text-ink cursor-pointer"
+                      >
+                        {showPdfLinkFallback ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                        বিকল্প: এক্সটারনাল HTTPS লিংক {draft.deliveryUrl ? '(যুক্ত আছে)' : '(ঐচ্ছিক)'}
+                      </button>
+                      {showPdfLinkFallback && (
+                        <input
+                          type="text"
+                          inputMode="url"
+                          value={draft.deliveryUrl}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, deliveryUrl: e.target.value }))
+                          }
+                          placeholder="https://..."
+                          className="mt-2 w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                        />
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <div className="rounded-2xl border border-emerald-brand/30 bg-emerald-tint/35 p-3.5 space-y-2.5 dark:bg-emerald-deep/20">
@@ -2583,12 +2942,12 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
           </div>,
           document.body,
         )}
-      {/* In-app Delete Confirm Modal */}
+      {/* In-app Delete Confirm Modal (with optional Download-Before-Delete action) */}
       {confirmDelete &&
         createPortal(
           <div
             className="fixed inset-0 z-[140] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-            onClick={() => setConfirmDelete(null)}
+            onClick={() => !confirmDownloading && setConfirmDelete(null)}
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2596,9 +2955,32 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
             >
               <h3 className="text-sm font-extrabold text-ink">{confirmDelete.title}</h3>
               <p className="text-xs leading-relaxed text-ink-muted">{confirmDelete.message}</p>
+
+              {confirmDelete.onDownloadBeforeDelete && (
+                <button
+                  type="button"
+                  disabled={confirmDownloading}
+                  onClick={() => {
+                    const dl = confirmDelete.onDownloadBeforeDelete;
+                    if (!dl) return;
+                    setConfirmDownloading(true);
+                    void dl().finally(() => setConfirmDownloading(false));
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-brand/40 bg-emerald-tint/60 px-4 py-2.5 text-xs font-extrabold text-emerald-deep dark:bg-emerald-deep/35 dark:text-[#f0d07a] hover:brightness-95 cursor-pointer disabled:opacity-60"
+                >
+                  {confirmDownloading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  {confirmDelete.downloadLabel || 'মুছার আগে ডাউনলোড করুন'}
+                </button>
+              )}
+
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
+                  disabled={confirmDownloading}
                   onClick={() => setConfirmDelete(null)}
                   className="rounded-xl border border-line px-3.5 py-2 text-xs font-bold text-ink-muted cursor-pointer"
                 >
@@ -2606,6 +2988,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={confirmDownloading}
                   onClick={() => {
                     const run = confirmDelete.onConfirm;
                     setConfirmDelete(null);
@@ -2626,9 +3009,17 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
           product={lessonsProduct}
           onClose={() => setLessonsProduct(null)}
           onToast={onToast}
-          onLessonCountChange={(productId, count) => {
+          onLessonCountChange={(productId, count, curriculum) => {
             setProducts((prev) =>
-              prev.map((p) => (p.id === productId ? { ...p, lessonCount: count } : p)),
+              prev.map((p) =>
+                p.id === productId
+                  ? {
+                      ...p,
+                      lessonCount: count,
+                      ...(curriculum !== undefined ? { curriculum } : {}),
+                    }
+                  : p,
+              ),
             );
           }}
         />
