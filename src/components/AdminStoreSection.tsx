@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Eye,
   EyeOff,
@@ -152,9 +154,11 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const [manualUid, setManualUid] = useState('');
   const [manualProductId, setManualProductId] = useState('');
   const [grantingManual, setGrantingManual] = useState(false);
+  const [showManualUnlock, setShowManualUnlock] = useState(false);
   const [syncingLocks, setSyncingLocks] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [draft, setDraft] = useState<ProductDraft>(emptyDraft('animation_bundle'));
   const [editorError, setEditorError] = useState('');
   const [savingProduct, setSavingProduct] = useState(false);
@@ -557,161 +561,66 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   );
 
   return (
-    <div className="space-y-4">
-      {/* Visibility Master Toggle Card */}
-      <div
-        className={`surface-card rounded-3xl p-4 sm:p-5 border transition-colors ${
-          config.storeVisible
-            ? 'border-emerald-brand/45 bg-emerald-tint/20'
-            : 'border-brass-line/80 bg-brass-tint/25'
-        }`}
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
-                config.storeVisible
-                  ? 'bg-emerald-deep text-[#f0d07a]'
-                  : 'bg-canvas border border-line text-ink-soft'
-              }`}
-            >
-              {config.storeVisible ? (
-                <Eye className="h-5 w-5" />
-              ) : (
-                <EyeOff className="h-5 w-5" />
-              )}
-            </span>
-            <div>
-              <p className="text-sm font-extrabold text-ink">
-                পাবলিক অ্যাপে ডিজিটাল স্টোর:{' '}
-                <span
-                  className={
-                    config.storeVisible
-                      ? 'text-emerald-brand'
-                      : 'text-[#9a6a12] dark:text-[#f0d07a]'
-                  }
-                >
-                  {config.storeVisible ? 'দেখাচ্ছে (চালু)' : 'লুকানো আছে (বন্ধ)'}
-                </span>
-              </p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                {config.storeVisible
-                  ? 'সব শিক্ষার্থী এখন হোম, মেনু ও অ্যানিমেশন গ্যালারিতে স্টোর অপশন দেখতে পাচ্ছে।'
-                  : 'সাধারণ শিক্ষার্থীদের কাছে স্টোর অপশন ও লক ব্যাজ লুকানো আছে। সবকিছু সাজিয়ে চালু করুন।'}
-              </p>
-            </div>
+    <div className="space-y-3.5">
+      {/* Compact Top Bar: Title + Store ON/OFF + Tabs */}
+      <div className="surface-card rounded-3xl p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 text-base font-extrabold text-ink">
+              <ShoppingBag className="h-4.5 w-4.5 text-emerald-brand shrink-0" />
+              <span>ডিজিটাল স্টোর</span>
+            </h2>
+            <p className="text-[11.5px] text-ink-soft tabular-nums">
+              {toBanglaDigits(pendingOrdersCount)} পেন্ডিং · ৳{toBanglaDigits(totalApprovedRevenue)} আয় · {toBanglaDigits(products.length)} আইটেম
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             {onOpenStorePreview && (
               <button
                 type="button"
                 onClick={onOpenStorePreview}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-bold text-ink hover:border-emerald-brand/50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-xl border border-line bg-canvas/70 px-2.5 py-1.5 text-[11.5px] font-bold text-ink hover:border-emerald-brand/50 cursor-pointer"
+                title="স্টোর প্রিভিউ"
               >
                 <Eye className="h-3.5 w-3.5" />
-                স্টোর প্রিভিউ
+                <span className="hidden sm:inline">প্রিভিউ</span>
               </button>
             )}
             <button
               type="button"
+              onClick={() => void loadAll()}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-canvas/70 text-ink hover:border-emerald-brand/50 cursor-pointer"
+              aria-label="রিফ্রেশ"
+              title="রিফ্রেশ"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
               disabled={togglingVisibility}
               onClick={() => void handleToggleStoreVisible()}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition-all cursor-pointer disabled:opacity-60 ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px] font-extrabold transition-all cursor-pointer disabled:opacity-60 ${
                 config.storeVisible
-                  ? 'border border-bad-line bg-bad-bg text-bad hover:brightness-95'
-                  : 'bg-emerald-deep text-[#f0d07a] hover:brightness-110'
+                  ? 'bg-emerald-deep text-[#f0d07a]'
+                  : 'border border-line bg-canvas text-ink-muted hover:text-ink'
               }`}
+              title="অ্যাপে স্টোর অপশন দেখাবেন নাকি লুকাবেন"
             >
               {togglingVisibility ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : config.storeVisible ? (
-                <EyeOff className="h-3.5 w-3.5" />
-              ) : (
                 <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
               )}
-              {config.storeVisible ? 'স্টোর লুকান' : 'স্টোর দেখান'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {loadError && (
-        <div className="rounded-2xl border border-bad-line bg-bad-bg px-4 py-3 text-xs font-semibold text-bad">
-          {loadError}
-        </div>
-      )}
-
-      {/* Header Summary Bar */}
-      <div className="surface-card rounded-3xl p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-extrabold text-ink">
-              <ShoppingBag className="h-5 w-5 text-emerald-brand" />
-              ডিজিটাল স্টোর ও পেমেন্ট ম্যানেজার
-            </h2>
-            <p className="mt-0.5 text-xs text-ink-soft">
-              অ্যানিমেশন সিরিজ প্যাক, PDF নোট বান্ডেল এবং bKash / Nagad / Rocket অর্ডার যাচাই করুন।
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void loadAll()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-canvas/70 px-3 py-2 text-xs font-bold text-ink hover:border-emerald-brand/50 cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              রিফ্রেশ
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditorError('');
-                handleOpenNewProduct('animation_bundle');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-3 py-2 text-xs font-bold text-white cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5 text-[#f0d07a]" />
-              অ্যানিমেশন প্যাক
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditorError('');
-                handleOpenNewProduct('pdf');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-brass-line bg-brass-tint px-3 py-2 text-xs font-bold text-[#6b4d12] dark:text-[#f0d07a] cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              PDF বান্ডেল
+              <span>{config.storeVisible ? 'স্টোর চালু' : 'স্টোর লুকানো'}</span>
             </button>
           </div>
         </div>
 
-        {/* Mini KPI Row */}
-        <div className="mt-4 grid grid-cols-3 gap-2.5">
-          <div className="rounded-2xl border border-line bg-canvas/60 p-3 text-center">
-            <div className="text-lg font-extrabold text-warn tabular-nums">
-              {toBanglaDigits(pendingOrdersCount)}
-            </div>
-            <div className="text-[11px] font-semibold text-ink-soft">পেন্ডিং অর্ডার</div>
-          </div>
-          <div className="rounded-2xl border border-line bg-canvas/60 p-3 text-center">
-            <div className="text-lg font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
-              ৳{toBanglaDigits(totalApprovedRevenue)}
-            </div>
-            <div className="text-[11px] font-semibold text-ink-soft">অনুমোদিত আয়</div>
-          </div>
-          <div className="rounded-2xl border border-line bg-canvas/60 p-3 text-center">
-            <div className="text-lg font-extrabold text-ink tabular-nums">
-              {toBanglaDigits(products.length)}
-            </div>
-            <div className="text-[11px] font-semibold text-ink-soft">মোট প্রোডাক্ট</div>
-          </div>
-        </div>
-
-        {/* Sub-Tabs */}
-        <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl bg-canvas/70 p-1">
+        {/* Clean 3-Tab Switcher */}
+        <div className="grid grid-cols-3 gap-1 rounded-2xl bg-canvas/70 p-1">
           <button
             type="button"
             onClick={() => setSubTab('orders')}
@@ -722,7 +631,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
             }`}
           >
             <Clock className="h-3.5 w-3.5" />
-            <span>অর্ডার যাচাই</span>
+            <span>অর্ডার</span>
             {pendingOrdersCount > 0 && (
               <span className="rounded-md bg-[#f0d07a] px-1.5 py-0.5 text-[10px] font-extrabold text-[#11221c] tabular-nums">
                 {toBanglaDigits(pendingOrdersCount)}
@@ -739,7 +648,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            <span>প্রোডাক্ট ({toBanglaDigits(products.length)})</span>
+            <span>প্রোডাক্ট</span>
           </button>
           <button
             type="button"
@@ -751,69 +660,22 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
             }`}
           >
             <Settings className="h-3.5 w-3.5" />
-            <span>পেমেন্ট সেটিংস</span>
+            <span>সেটিংস</span>
           </button>
         </div>
       </div>
 
+      {loadError && (
+        <div className="rounded-2xl border border-bad-line bg-bad-bg px-4 py-2.5 text-xs font-semibold text-bad">
+          {loadError}
+        </div>
+      )}
+
       {/* Sub-tab 1: Orders Verification */}
       {subTab === 'orders' && (
         <div className="space-y-3">
-          {/* Manual Unlock Without Payment */}
-          <form
-            onSubmit={(e) => void handleManualGrant(e)}
-            className="surface-card rounded-2xl border border-brass-line/70 bg-brass-tint/20 p-3.5 sm:p-4 space-y-2.5"
-          >
-            <div className="flex items-start gap-2.5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#f0d07a]">
-                <Unlock className="h-4 w-4" />
-              </span>
-              <div>
-                <p className="text-xs font-extrabold text-ink">
-                  পেমেন্ট ছাড়া ম্যানুয়াল আনলক
-                </p>
-                <p className="text-[11px] text-ink-soft">
-                  কোনো শিক্ষার্থীকে ফ্রি বা পেমেন্ট ছাড়াই নির্দিষ্ট প্যাক/PDF আনলক করে দিতে তার UID ও প্রোডাক্ট নির্বাচন করুন। (সবাইকে ফ্রি দিতে প্রোডাক্টের মূল্য ৳০ সেট করুন।)
-                </p>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
-              <input
-                type="text"
-                value={manualUid}
-                onChange={(e) => setManualUid(e.target.value)}
-                placeholder="ইউজারের UID পেস্ট করুন..."
-                className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink outline-none focus:border-emerald-brand"
-              />
-              <select
-                value={manualProductId}
-                onChange={(e) => setManualProductId(e.target.value)}
-                className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink outline-none focus:border-emerald-brand"
-              >
-                <option value="">প্যাক / PDF নির্বাচন করুন</option>
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} ({p.priceBdt <= 0 ? 'ফ্রি' : `৳${toBanglaDigits(p.priceBdt)}`})
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                disabled={grantingManual || products.length === 0}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2 text-xs font-extrabold text-[#f0d07a] hover:brightness-110 cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                {grantingManual ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Unlock className="h-3.5 w-3.5" />
-                )}
-                আনলক দিন
-              </button>
-            </div>
-          </form>
-
           <div className="surface-card rounded-2xl p-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: 'pending', label: 'পেন্ডিং' },
@@ -835,6 +697,18 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   {f.label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setShowManualUnlock((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                  showManualUnlock
+                    ? 'border-emerald-brand bg-emerald-tint text-emerald-deep'
+                    : 'border-line bg-surface text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Unlock className="h-3 w-3" />
+                ম্যানুয়াল আনলক
+              </button>
             </div>
             <div className="relative flex-1 sm:max-w-xs">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
@@ -842,11 +716,57 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 type="text"
                 value={orderQuery}
                 onChange={(e) => setOrderQuery(e.target.value)}
-                placeholder="TrxID, নম্বর বা নাম খুঁজুন..."
+                placeholder="TrxID বা নাম খুঁজুন..."
                 className="w-full rounded-xl border border-line bg-canvas/60 pl-8 pr-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
               />
             </div>
           </div>
+
+          {showManualUnlock && (
+            <form
+              onSubmit={(e) => void handleManualGrant(e)}
+              className="surface-card rounded-2xl border border-brass-line/70 bg-brass-tint/15 p-3.5 space-y-2"
+            >
+              <p className="text-xs font-bold text-ink">
+                পেমেন্ট ছাড়া নির্দিষ্ট শিক্ষার্থীকে আনলক দিন
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                <input
+                  type="text"
+                  value={manualUid}
+                  onChange={(e) => setManualUid(e.target.value)}
+                  placeholder="ইউজারের UID"
+                  className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-mono text-ink outline-none focus:border-emerald-brand"
+                />
+                <select
+                  value={manualProductId}
+                  onChange={(e) => setManualProductId(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink outline-none focus:border-emerald-brand"
+                >
+                  <option value="">প্যাক / PDF বাছাই করুন</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} ({p.priceBdt <= 0 ? 'ফ্রি' : `৳${toBanglaDigits(p.priceBdt)}`})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  disabled={grantingManual || products.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2 text-xs font-extrabold text-[#f0d07a] hover:brightness-110 cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {grantingManual ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Unlock className="h-3.5 w-3.5" />
+                  )}
+                  আনলক দিন
+                </button>
+              </div>
+            </form>
+          )}
+
+
 
           {filteredOrders.length === 0 ? (
             <div className="surface-card rounded-2xl p-8 text-center text-xs text-ink-soft">
@@ -894,20 +814,19 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                       {order.buyerEmail ? ` (${order.buyerEmail})` : ''} · পাঠানো নম্বর:{' '}
                       <strong className="text-ink tabular-nums">{order.senderNumber}</strong>
                     </p>
-                    <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-ink-soft">
-                      <span className="font-mono break-all">UID: {order.uid}</span>
+                    {showManualUnlock && (
                       <button
                         type="button"
                         onClick={() => {
                           setManualUid(order.uid);
                           setManualProductId(order.productId);
-                          onToast('UID ও প্রোডাক্ট ম্যানুয়াল আনলক বক্সে বসানো হয়েছে');
+                          onToast('ম্যানুয়াল আনলক বক্সে বসানো হয়েছে');
                         }}
-                        className="font-bold text-emerald-brand hover:underline cursor-pointer"
+                        className="text-[11px] font-bold text-emerald-brand hover:underline cursor-pointer"
                       >
                         আনলক বক্সে বসান
                       </button>
-                    </div>
+                    )}
                     {order.adminNote && (
                       <p className="text-[11px] text-ink-muted">নোট: {order.adminNote}</p>
                     )}
@@ -963,29 +882,49 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       {/* Sub-tab 2: Products & Bundles */}
       {subTab === 'products' && (
         <div className="space-y-3">
-          {products.some((p) => p.type === 'animation_bundle') && (
-            <div className="surface-card flex flex-col gap-2.5 rounded-2xl border border-emerald-brand/25 bg-emerald-tint/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-2.5">
-                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-brand" />
-                <p className="text-[11.5px] leading-relaxed text-ink-muted">
-                  <strong className="text-ink">সার্ভার-সাইড অ্যানিমেশন লক:</strong> প্রকাশিত পেইড বান্ডেলের অ্যানিমেশনগুলো স্বয়ংক্রিয়ভাবে লক থাকে। আগের কোনো বান্ডেলের লক আপডেট করতে একবার সিঙ্ক করুন।
-                </p>
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorError('');
+                  setShowAdvanced(false);
+                  handleOpenNewProduct('animation_bundle');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 text-[#f0d07a]" />
+                অ্যানিমেশন প্যাক
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorError('');
+                  setShowAdvanced(false);
+                  handleOpenNewProduct('pdf');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-brass-line bg-brass-tint px-3.5 py-2 text-xs font-bold text-[#6b4d12] dark:text-[#f0d07a] cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                PDF নোট
+              </button>
+            </div>
+            {products.some((p) => p.type === 'animation_bundle') && (
               <button
                 type="button"
                 disabled={syncingLocks}
                 onClick={() => void handleSyncLocks()}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-3.5 py-2 text-xs font-extrabold text-[#f0d07a] hover:brightness-110 cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-[11.5px] font-bold text-ink-muted hover:border-emerald-brand/50 hover:text-ink cursor-pointer disabled:opacity-60"
               >
                 {syncingLocks ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Lock className="h-3.5 w-3.5" />
                 )}
-                লক সিঙ্ক করুন
+                লক সিঙ্ক
               </button>
-            </div>
-          )}
+            )}
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {products.length === 0 ? (
             <div className="surface-card sm:col-span-2 lg:col-span-3 rounded-3xl p-8 text-center">
@@ -1212,7 +1151,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
             <form
               onSubmit={(e) => void handleSaveProduct(e)}
               onClick={(e) => e.stopPropagation()}
-              className="surface-card flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-line shadow-2xl"
+              className="surface-card flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-line shadow-2xl"
             >
               <div className="hero-surface flex items-center justify-between px-5 py-3.5 text-white">
                 <h3 className="flex items-center gap-2 text-sm sm:text-base font-extrabold">
@@ -1221,7 +1160,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   ) : (
                     <FileText className="h-4 w-4 text-[#f0d07a]" />
                   )}
-                  {draft.id ? 'প্রোডাক্ট সম্পাদনা' : draft.type === 'animation_bundle' ? 'নতুন অ্যানিমেশন সিরিজ প্যাক' : 'নতুন PDF নোট বান্ডেল'}
+                  {draft.id ? 'সম্পাদনা' : draft.type === 'animation_bundle' ? 'নতুন অ্যানিমেশন প্যাক' : 'নতুন PDF নোট'}
                 </h3>
                 <button
                   type="button"
@@ -1232,415 +1171,393 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 </button>
               </div>
 
-              <div className="grid flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 lg:grid-cols-12">
-                {/* Left Column: Form Inputs */}
-                <div className="space-y-4 lg:col-span-7">
-                  {/* Type Switch */}
-                  <div className="grid grid-cols-2 gap-2 rounded-2xl bg-canvas/70 p-1">
-                    <button
-                      type="button"
-                      onClick={() => setDraft((d) => ({ ...d, type: 'animation_bundle' }))}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold cursor-pointer ${
-                        draft.type === 'animation_bundle'
-                          ? 'bg-emerald-deep text-white'
-                          : 'text-ink-muted'
-                      }`}
-                    >
-                      <Film className="h-3.5 w-3.5" /> অ্যানিমেশন প্যাক
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDraft((d) => ({ ...d, type: 'pdf' }))}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold cursor-pointer ${
-                        draft.type === 'pdf'
-                          ? 'bg-emerald-deep text-white'
-                          : 'text-ink-muted'
-                      }`}
-                    >
-                      <FileText className="h-3.5 w-3.5" /> PDF নোট বান্ডেল
-                    </button>
-                  </div>
+              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                {/* 1. Type Switch */}
+                <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-canvas/70 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setDraft((d) => ({ ...d, type: 'animation_bundle' }))}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold cursor-pointer ${
+                      draft.type === 'animation_bundle'
+                        ? 'bg-emerald-deep text-white'
+                        : 'text-ink-muted'
+                    }`}
+                  >
+                    <Film className="h-3.5 w-3.5" /> অ্যানিমেশন প্যাক
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraft((d) => ({ ...d, type: 'pdf' }))}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold cursor-pointer ${
+                      draft.type === 'pdf'
+                        ? 'bg-emerald-deep text-white'
+                        : 'text-ink-muted'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" /> PDF নোট
+                  </button>
+                </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-ink mb-1">প্যাকেজের নাম</label>
+                {/* 2. Title */}
+                <div>
+                  <label className="block text-xs font-bold text-ink mb-1">নাম</label>
+                  <input
+                    type="text"
+                    required
+                    value={draft.title}
+                    onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
+                    placeholder={
+                      draft.type === 'animation_bundle'
+                        ? 'যেমন: গণিত শর্টকাট প্যাক'
+                        : 'যেমন: কারেন্ট অ্যাফেয়ার্স PDF'
+                    }
+                    className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm font-semibold text-ink outline-none focus:border-emerald-brand"
+                  />
+                </div>
+
+                {/* 3. Simple Price + 1-Tap Free Toggle */}
+                <div className="flex items-end gap-2.5">
+                  <div className="flex-1">
+                    <label className="block text-xs font-bold text-ink mb-1">মূল্য (৳)</label>
                     <input
-                      type="text"
-                      required
-                      value={draft.title}
-                      onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
-                      placeholder={
-                        draft.type === 'animation_bundle'
-                          ? 'যেমন: গণিত শর্টকাট ২৫টি অ্যানিমেশন'
-                          : 'যেমন: ৪৭তম BCS কারেন্ট অ্যাফেয়ার্স ডাইজেস্ট PDF'
-                      }
-                      className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm font-semibold text-ink outline-none focus:border-emerald-brand"
+                      type="number"
+                      min={0}
+                      value={draft.priceBdt}
+                      onChange={(e) => setDraft((d) => ({ ...d, priceBdt: e.target.value }))}
+                      className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm font-bold text-ink outline-none focus:border-emerald-brand"
                     />
                   </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((d) => ({
+                        ...d,
+                        priceBdt: Number(d.priceBdt) === 0 ? (d.type === 'animation_bundle' ? '149' : '99') : '0',
+                      }))
+                    }
+                    className={`inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold cursor-pointer transition-colors ${
+                      Number(draft.priceBdt) === 0
+                        ? 'border-emerald-brand bg-emerald-deep text-[#f0d07a]'
+                        : 'border-line bg-canvas text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <Unlock className="h-3.5 w-3.5" />
+                    {Number(draft.priceBdt) === 0 ? 'ফ্রি চালু' : 'ফ্রি করুন'}
+                  </button>
+                </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-ink mb-1">বিষয় / টপিক</label>
-                    <input
-                      type="text"
-                      value={draft.topic}
-                      onChange={(e) => setDraft((d) => ({ ...d, topic: e.target.value }))}
-                      className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2 text-xs font-semibold text-ink outline-none focus:border-emerald-brand"
-                    />
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {STORE_TOPIC_SUGGESTIONS.slice(0, 6).map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => setDraft((d) => ({ ...d, topic: t }))}
-                          className={`rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
-                            draft.topic === t
-                              ? 'border-emerald-brand bg-emerald-tint text-emerald-deep'
-                              : 'border-line bg-canvas text-ink-soft hover:text-ink'
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-ink">মূল্য নির্ধারণ</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraft((d) => ({
-                            ...d,
-                            priceBdt: Number(d.priceBdt) === 0 ? (d.type === 'animation_bundle' ? '149' : '99') : '0',
-                          }))
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition-colors ${
-                          Number(draft.priceBdt) === 0
-                            ? 'border-emerald-brand bg-emerald-deep text-[#f0d07a]'
-                            : 'border-line bg-canvas/70 text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        <Unlock className="h-3 w-3" />
-                        {Number(draft.priceBdt) === 0 ? 'ফ্রি (সবার জন্য আনলকড)' : 'ফ্রি হিসেবে দিন'}
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold text-ink mb-1">বিক্রয় মূল্য (৳)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={draft.priceBdt}
-                          onChange={(e) => setDraft((d) => ({ ...d, priceBdt: e.target.value }))}
-                          className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs font-bold text-ink outline-none focus:border-emerald-brand"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-ink mb-1">আগের মূল্য (৳)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={draft.originalPriceBdt}
-                          onChange={(e) =>
-                            setDraft((d) => ({ ...d, originalPriceBdt: e.target.value }))
-                          }
-                          className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs font-bold text-ink outline-none focus:border-emerald-brand"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-ink mb-1">অর্ডার ক্রম</label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={draft.sortOrder}
-                          onChange={(e) => setDraft((d) => ({ ...d, sortOrder: e.target.value }))}
-                          className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs font-bold text-ink outline-none focus:border-emerald-brand"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-ink mb-1">সংক্ষিপ্ত বিবরণ</label>
-                    <textarea
-                      rows={2}
-                      value={draft.description}
-                      onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
-                      placeholder="এই প্যাকেজে কী কী থাকছে তা লিখুন..."
-                      className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
-                    />
-                  </div>
-
+                {/* 4. Core Content: Animation Picker OR PDF Link */}
+                {draft.type === 'pdf' ? (
                   <div>
                     <label className="block text-xs font-bold text-ink mb-1">
-                      মূল বৈশিষ্ট্য (প্রতি লাইনে একটি)
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={draft.highlightsText}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, highlightsText: e.target.value }))
-                      }
-                      placeholder={'২৫টি ভিজ্যুয়াল অ্যানিমেশন\nআজীবন অ্যাক্সেস\nসহজ শর্টকাট ফর্মুলা'}
-                      className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
-                    />
-                  </div>
-
-                  {draft.type === 'pdf' ? (
-                    <div className="rounded-2xl border border-emerald-brand/30 bg-emerald-tint/25 p-3.5 space-y-3">
-                      <p className="text-xs font-extrabold text-emerald-deep dark:text-[#7de0b2]">
-                        সুরক্ষিত PDF ডেলিভারি তথ্য (শুধু ক্রেতা ও অ্যাডমিন দেখবেন)
-                      </p>
-                      <div>
-                        <label className="block text-[11.5px] font-bold text-ink mb-1">
-                          PDF ডাউনলোড লিংক (Google Drive / HTTPS)
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="url"
-                          value={draft.deliveryUrl}
-                          onChange={(e) =>
-                            setDraft((d) => ({ ...d, deliveryUrl: e.target.value }))
-                          }
-                          placeholder="https://drive.google.com/..."
-                          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11.5px] font-bold text-ink mb-1">
-                            পৃষ্ঠা সংখ্যা
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            value={draft.pageCount}
-                            onChange={(e) =>
-                              setDraft((d) => ({ ...d, pageCount: e.target.value }))
-                            }
-                            placeholder="যেমন: 85"
-                            className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11.5px] font-bold text-ink mb-1">
-                            ফাইলের সাইজ
-                          </label>
-                          <input
-                            type="text"
-                            value={draft.fileSizeLabel}
-                            onChange={(e) =>
-                              setDraft((d) => ({ ...d, fileSizeLabel: e.target.value }))
-                            }
-                            placeholder="যেমন: ১২ MB"
-                            className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11.5px] font-bold text-ink mb-1">
-                          ক্রেতার জন্য নির্দেশনা / পাসওয়ার্ড (ঐচ্ছিক)
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={draft.deliveryNote}
-                          onChange={(e) =>
-                            setDraft((d) => ({ ...d, deliveryNote: e.target.value }))
-                          }
-                          placeholder="ডাউনলোড বা ব্যবহারের নিয়ম..."
-                          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="rounded-2xl border border-emerald-brand/30 bg-emerald-tint/20 p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-extrabold text-emerald-deep dark:text-[#7de0b2]">
-                          বান্ডেলে যুক্ত অ্যানিমেশন ({toBanglaDigits(draft.animationIds.length)}টি নির্বাচিত)
-                        </p>
-                      </div>
-                      <input
-                        type="text"
-                        value={animPickerQuery}
-                        onChange={(e) => setAnimPickerQuery(e.target.value)}
-                        placeholder="অ্যানিমেশন খুঁজুন..."
-                        className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
-                      />
-                      <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
-                        {filteredAnimPicker.length === 0 ? (
-                          <p className="py-4 text-center text-xs text-ink-soft">
-                            কোনো অ্যানিমেশন পাওয়া যায়নি
-                          </p>
-                        ) : (
-                          filteredAnimPicker.map((anim) => {
-                            const checked = draft.animationIds.includes(anim.id);
-                            return (
-                              <button
-                                key={anim.id}
-                                type="button"
-                                onClick={() => handleToggleAnimId(anim.id)}
-                                className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                                  checked
-                                    ? 'border-emerald-brand bg-emerald-tint/70 text-emerald-deep dark:text-[#e6faf0]'
-                                    : 'border-line bg-surface text-ink-muted hover:text-ink'
-                                }`}
-                              >
-                                <span className="truncate font-semibold">
-                                  {anim.title}{' '}
-                                  <span className="text-[10.5px] opacity-70">· {anim.topic}</span>
-                                </span>
-                                <span
-                                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
-                                    checked
-                                      ? 'border-emerald-brand bg-emerald-brand text-white'
-                                      : 'border-line-strong'
-                                  }`}
-                                >
-                                  {checked && <Check className="h-3 w-3" />}
-                                </span>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-bold text-ink mb-1">
-                      ফ্রি নমুনা লিংক (ঐচ্ছিক, https://)
+                      PDF ডাউনলোড লিংক (Google Drive / HTTPS)
                     </label>
                     <input
                       type="text"
                       inputMode="url"
-                      value={draft.previewUrl}
-                      onChange={(e) => setDraft((d) => ({ ...d, previewUrl: e.target.value }))}
-                      placeholder="https://..."
-                      className="w-full rounded-xl border border-line bg-canvas/60 px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                      value={draft.deliveryUrl}
+                      onChange={(e) => setDraft((d) => ({ ...d, deliveryUrl: e.target.value }))}
+                      placeholder="https://drive.google.com/..."
+                      className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-xs text-ink outline-none focus:border-emerald-brand"
                     />
                   </div>
-                </div>
-
-                {/* Right Column: Live Preview & Cover Switch */}
-                <div className="space-y-4 lg:col-span-5">
-                  <div className="lg:sticky lg:top-0 space-y-4">
-                    <div>
-                      <p className="text-xs font-bold text-ink mb-2 flex items-center gap-1.5">
-                        <Eye className="h-3.5 w-3.5 text-emerald-brand" />
-                        লাইভ কার্ড প্রিভিউ
+                ) : (
+                  <div className="rounded-2xl border border-line bg-canvas/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-bold text-ink">
+                        কোন অ্যানিমেশনগুলো লক করবেন? ({toBanglaDigits(draft.animationIds.length)}টি)
                       </p>
-                      <div className="surface-card overflow-hidden rounded-3xl border border-line shadow-sm">
-                        <ProductPosterCover product={previewProduct} />
-                        <div className="p-3.5">
-                          <p className="text-[11px] font-semibold text-emerald-brand">
-                            {previewProduct.topic}
-                          </p>
-                          <p className="mt-0.5 text-sm font-extrabold text-ink line-clamp-1">
-                            {previewProduct.title}
-                          </p>
-                          <div className="mt-2 flex items-baseline gap-2">
-                            <span className="text-base font-extrabold text-emerald-deep dark:text-[#f0d07a] tabular-nums">
-                              {previewProduct.priceBdt <= 0
-                                ? 'ফ্রি'
-                                : `৳${toBanglaDigits(previewProduct.priceBdt)}`}
-                            </span>
-                            {previewProduct.originalPriceBdt > previewProduct.priceBdt && (
-                              <span className="text-xs text-ink-soft line-through tabular-nums">
-                                ৳{toBanglaDigits(previewProduct.originalPriceBdt)}
+                    </div>
+                    <input
+                      type="text"
+                      value={animPickerQuery}
+                      onChange={(e) => setAnimPickerQuery(e.target.value)}
+                      placeholder="খুঁজুন..."
+                      className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
+                    />
+                    <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
+                      {filteredAnimPicker.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-ink-soft">
+                          কোনো অ্যানিমেশন পাওয়া যায়নি
+                        </p>
+                      ) : (
+                        filteredAnimPicker.map((anim) => {
+                          const checked = draft.animationIds.includes(anim.id);
+                          return (
+                            <button
+                              key={anim.id}
+                              type="button"
+                              onClick={() => handleToggleAnimId(anim.id)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                checked
+                                  ? 'border-emerald-brand bg-emerald-tint/70 text-emerald-deep dark:text-[#e6faf0]'
+                                  : 'border-line bg-surface text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              <span className="truncate font-semibold">{anim.title}</span>
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                  checked
+                                    ? 'border-emerald-brand bg-emerald-brand text-white'
+                                    : 'border-line-strong'
+                                }`}
+                              >
+                                {checked && <Check className="h-3 w-3" />}
                               </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* 5. Quick Status */}
+                <div className="flex items-center justify-between rounded-2xl border border-line bg-canvas/40 px-3.5 py-2.5">
+                  <span className="text-xs font-bold text-ink">স্ট্যাটাস</span>
+                  <div className="inline-flex rounded-xl bg-surface p-0.5 border border-line">
+                    <button
+                      type="button"
+                      onClick={() => setDraft((d) => ({ ...d, status: 'published' }))}
+                      className={`rounded-lg px-3 py-1 text-[11px] font-bold cursor-pointer ${
+                        draft.status === 'published'
+                          ? 'bg-emerald-deep text-[#f0d07a]'
+                          : 'text-ink-muted'
+                      }`}
+                    >
+                      লাইভ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraft((d) => ({ ...d, status: 'draft' }))}
+                      className={`rounded-lg px-3 py-1 text-[11px] font-bold cursor-pointer ${
+                        draft.status === 'draft' ? 'bg-line-strong text-ink' : 'text-ink-muted'
+                      }`}
+                    >
+                      ড্রাফট
+                    </button>
+                  </div>
+                </div>
+                {draft.type === 'animation_bundle' &&
+                  Number(draft.priceBdt) > 0 &&
+                  draft.status === 'draft' && (
+                    <p className="rounded-xl border border-warn-line bg-warn-bg px-3 py-1.5 text-[11px] font-semibold text-warn">
+                      ড্রাফট অবস্থায় লক চালু হবে না — লক করতে &quot;লাইভ&quot; রাখুন।
+                    </p>
+                  )}
+
+                {/* 6. Collapsible Optional Details */}
+                <div className="rounded-2xl border border-line bg-canvas/30 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-bold text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    <span>ঐচ্ছিক বিস্তারিত (কভার, বিবরণ, নমুনা)</span>
+                    {showAdvanced ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="space-y-3.5 border-t border-line p-3.5">
+                      <div className="surface-card overflow-hidden rounded-2xl border border-line">
+                        <ProductPosterCover product={previewProduct} compact />
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-[11.5px] font-bold text-ink">কভার ব্যানার</p>
+                        <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1 border border-line">
+                          {(
+                            [
+                              { id: 'auto', label: 'অটো' },
+                              { id: 'upload', label: 'আপলোড' },
+                              { id: 'url', label: 'লিংক' },
+                            ] as const
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setDraft((d) => ({ ...d, coverMode: m.id }))}
+                              className={`rounded-lg py-1 text-[11px] font-bold cursor-pointer ${
+                                draft.coverMode === m.id
+                                  ? 'bg-emerald-deep text-white'
+                                  : 'text-ink-muted'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                        {draft.coverMode === 'upload' && (
+                          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-brand/50 bg-surface p-3 text-xs font-bold text-ink">
+                            {uploadingCover ? (
+                              <Loader2 className="h-4 w-4 animate-spin text-emerald-brand" />
+                            ) : (
+                              <Upload className="h-4 w-4 text-emerald-brand" />
                             )}
+                            <span>কভার ছবি আপলোড</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => void handleCoverUpload(e.target.files?.[0])}
+                            />
+                          </label>
+                        )}
+                        {draft.coverMode === 'url' && (
+                          <div className="relative">
+                            <ImageIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
+                            <input
+                              type="text"
+                              inputMode="url"
+                              value={draft.coverUrl}
+                              onChange={(e) => setDraft((d) => ({ ...d, coverUrl: e.target.value }))}
+                              placeholder="https://example.com/cover.jpg"
+                              className="w-full rounded-xl border border-line bg-surface pl-8 pr-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                            />
                           </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-ink mb-1">বিষয় / টপিক</label>
+                          <input
+                            type="text"
+                            value={draft.topic}
+                            onChange={(e) => setDraft((d) => ({ ...d, topic: e.target.value }))}
+                            className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-ink mb-1">আগের মূল্য (৳)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={draft.originalPriceBdt}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, originalPriceBdt: e.target.value }))
+                            }
+                            className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                          />
                         </div>
                       </div>
-                    </div>
 
-                    {/* 3-Way Banner Switch */}
-                    <div className="rounded-2xl border border-line bg-canvas/50 p-3.5 space-y-2.5">
-                      <p className="text-xs font-bold text-ink">কভার ব্যানার</p>
-                      <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1 border border-line">
-                        {(
-                          [
-                            { id: 'auto', label: 'অটো' },
-                            { id: 'upload', label: 'আপলোড' },
-                            { id: 'url', label: 'লিংক' },
-                          ] as const
-                        ).map((m) => (
+                      <div className="flex flex-wrap gap-1.5">
+                        {STORE_TOPIC_SUGGESTIONS.slice(0, 6).map((t) => (
                           <button
-                            key={m.id}
+                            key={t}
                             type="button"
-                            onClick={() => setDraft((d) => ({ ...d, coverMode: m.id }))}
-                            className={`rounded-lg py-1.5 text-[11px] font-bold cursor-pointer ${
-                              draft.coverMode === m.id
-                                ? 'bg-emerald-deep text-white'
-                                : 'text-ink-muted'
+                            onClick={() => setDraft((d) => ({ ...d, topic: t }))}
+                            className={`rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
+                              draft.topic === t
+                                ? 'border-emerald-brand bg-emerald-tint text-emerald-deep'
+                                : 'border-line bg-surface text-ink-soft'
                             }`}
                           >
-                            {m.label}
+                            {t}
                           </button>
                         ))}
                       </div>
 
-                      {draft.coverMode === 'upload' && (
-                        <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-brand/50 bg-surface p-4 text-center hover:bg-emerald-tint/20">
-                          {uploadingCover ? (
-                            <Loader2 className="h-5 w-5 animate-spin text-emerald-brand" />
-                          ) : (
-                            <Upload className="h-5 w-5 text-emerald-brand" />
-                          )}
-                          <span className="text-xs font-bold text-ink">
-                            কভার ছবি বেছে নিন (অটো কমপ্রেস হবে)
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => void handleCoverUpload(e.target.files?.[0])}
-                          />
-                        </label>
+                      <div>
+                        <label className="block text-[11px] font-bold text-ink mb-1">সংক্ষিপ্ত বিবরণ</label>
+                        <textarea
+                          rows={2}
+                          value={draft.description}
+                          onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
+                          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                        />
+                      </div>
+
+                      {draft.type === 'pdf' && (
+                        <>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-bold text-ink mb-1">পৃষ্ঠা সংখ্যা</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={draft.pageCount}
+                                onChange={(e) =>
+                                  setDraft((d) => ({ ...d, pageCount: e.target.value }))
+                                }
+                                placeholder="85"
+                                className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-ink mb-1">ফাইলের সাইজ</label>
+                              <input
+                                type="text"
+                                value={draft.fileSizeLabel}
+                                onChange={(e) =>
+                                  setDraft((d) => ({ ...d, fileSizeLabel: e.target.value }))
+                                }
+                                placeholder="১২ MB"
+                                className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-ink mb-1">
+                              ক্রেতার জন্য নির্দেশনা / পাসওয়ার্ড
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={draft.deliveryNote}
+                              onChange={(e) =>
+                                setDraft((d) => ({ ...d, deliveryNote: e.target.value }))
+                              }
+                              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                            />
+                          </div>
+                        </>
                       )}
 
-                      {draft.coverMode === 'url' && (
-                        <div className="relative">
-                          <ImageIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
+                      <div>
+                        <label className="block text-[11px] font-bold text-ink mb-1">
+                          মূল বৈশিষ্ট্য (প্রতি লাইনে একটি)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={draft.highlightsText}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, highlightsText: e.target.value }))
+                          }
+                          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-ink mb-1">নমুনা লিংক</label>
                           <input
                             type="text"
                             inputMode="url"
-                            value={draft.coverUrl}
-                            onChange={(e) => setDraft((d) => ({ ...d, coverUrl: e.target.value }))}
-                            placeholder="https://example.com/cover.jpg"
-                            className="w-full rounded-xl border border-line bg-surface pl-8 pr-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                            value={draft.previewUrl}
+                            onChange={(e) => setDraft((d) => ({ ...d, previewUrl: e.target.value }))}
+                            placeholder="https://..."
+                            className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
                           />
                         </div>
-                      )}
-                    </div>
-
-                    {/* Publish & Featured */}
-                    <div className="rounded-2xl border border-line bg-canvas/50 p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between text-xs font-bold text-ink">
-                        <span>স্ট্যাটাস</span>
-                        <select
-                          value={draft.status}
-                          onChange={(e) =>
-                            setDraft((d) => ({
-                              ...d,
-                              status: e.target.value as StoreProductStatus,
-                            }))
-                          }
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-bold text-ink"
-                        >
-                          <option value="published">প্রকাশিত (লাইভ)</option>
-                          <option value="draft">ড্রাফট (লুকানো)</option>
-                        </select>
+                        <div>
+                          <label className="block text-[11px] font-bold text-ink mb-1">অর্ডার ক্রম</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={draft.sortOrder}
+                            onChange={(e) => setDraft((d) => ({ ...d, sortOrder: e.target.value }))}
+                            className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
+                          />
+                        </div>
                       </div>
-                      {draft.type === 'animation_bundle' &&
-                        Number(draft.priceBdt) > 0 &&
-                        draft.status === 'draft' && (
-                          <p className="rounded-xl border border-warn-line bg-warn-bg px-2.5 py-1.5 text-[10.5px] font-semibold text-warn">
-                            ড্রাফট অবস্থায় অ্যানিমেশন লক হবে না — লক চালু করতে স্ট্যাটাস &quot;প্রকাশিত (লাইভ)&quot; করুন।
-                          </p>
-                        )}
+
                       <label className="flex items-center justify-between text-xs font-bold text-ink cursor-pointer">
-                        <span>জনপ্রিয় / ফিচার্ড হিসেবে দেখান</span>
+                        <span>ফিচার্ড হিসেবে দেখান</span>
                         <input
                           type="checkbox"
                           checked={draft.featured}
@@ -1649,7 +1566,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                         />
                       </label>
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
 

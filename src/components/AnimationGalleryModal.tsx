@@ -1833,14 +1833,12 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                             selected ? 'text-white/80' : 'text-ink-soft'
                           }`}
                         >
-                          {toBanglaDigits(bundle.animationIds.length)}টি লেসন ·{' '}
+                          {toBanglaDigits(bundle.animationIds.length)}টি ·{' '}
                           {!isPaid
                             ? 'ফ্রি'
-                            : isAdmin
-                              ? `৳${toBanglaDigits(bundle.priceBdt)} (লকড)`
-                              : userOwned
-                                ? 'আনলকড'
-                                : `৳${toBanglaDigits(bundle.priceBdt)}`}
+                            : !isAdmin && userOwned
+                              ? 'আনলকড'
+                              : `৳${toBanglaDigits(bundle.priceBdt)}`}
                         </p>
                       </div>
                     </button>
@@ -2068,9 +2066,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                   {(featuredUserLock || featuredAdminLock) && (
                     <span className="absolute left-2.5 bottom-2.5 z-10 inline-flex items-center gap-1 rounded-lg bg-[#0d2a20]/92 px-2.5 py-1 text-[11px] font-extrabold text-[#f0d07a] shadow-sm backdrop-blur-xs">
                       <Lock className="h-3 w-3" />
-                      {featuredUserLock
-                        ? `প্যাক লকড · ৳${toBanglaDigits(featuredUserLock.priceBdt)}`
-                        : 'লকড (অ্যাডমিন)'}
+                      {featuredUserLock ? `৳${toBanglaDigits(featuredUserLock.priceBdt)}` : 'লকড'}
                     </span>
                   )}
                 </button>
@@ -2138,9 +2134,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
                               className="absolute left-2 bottom-2 z-10 inline-flex items-center gap-1 rounded-lg bg-[#0d2a20]/90 px-2 py-0.5 text-[10px] font-extrabold text-[#f0d07a] shadow-sm backdrop-blur-xs"
                             >
                               <Lock className="h-2.5 w-2.5" />
-                              {userLock
-                                ? `লকড · ৳${toBanglaDigits(userLock.priceBdt)}`
-                                : 'লকড (অ্যাডমিন)'}
+                              {userLock ? `৳${toBanglaDigits(userLock.priceBdt)}` : 'লকড'}
                             </span>
                           );
                         })()}
