@@ -4692,10 +4692,6 @@ export default function App() {
                 currentUserName={user?.displayName || userUsername || undefined}
                 isAdmin={isAdmin}
                 onRequireLogin={() => openLoginModal('login')}
-                onOpenAnimationBundle={(bundle) => {
-                  setAnimBundleFilter(bundle);
-                  goTab('anim');
-                }}
                 onOpenAdminStore={
                   isAdmin
                     ? () => {

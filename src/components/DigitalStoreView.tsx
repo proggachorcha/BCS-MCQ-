@@ -36,6 +36,7 @@ import {
   fetchStoreProducts,
   fetchUserPurchases,
   getDiscountPercent,
+  getStoreProductTotalLessons,
   isValidHttpsUrl,
   redeemFreeCouponOrder,
   sanitizeCouponCode,
@@ -50,6 +51,7 @@ import {
   type StoreProduct,
   type UserPurchase,
 } from '../lib/storeApi';
+import { StoreCoursePlayerModal } from './StoreCoursePlayerModal';
 
 interface DigitalStoreViewProps {
   onClose?: () => void;
@@ -58,7 +60,7 @@ interface DigitalStoreViewProps {
   currentUserName?: string;
   isAdmin?: boolean;
   onRequireLogin: () => void;
-  onOpenAnimationBundle: (bundle: StoreProduct) => void;
+  onOpenAnimationBundle?: (bundle: StoreProduct) => void;
   onOpenAdminStore?: () => void;
   initialFilter?: StoreTab;
   focusProductId?: string | null;
@@ -160,7 +162,7 @@ export const ProductPosterCover: React.FC<{
 
       <div className="relative z-10 flex items-center justify-between gap-2">
         <span className={`text-[11px] font-bold tracking-wide opacity-90 ${tone.accent}`}>
-          {product.type === 'animation_bundle' ? 'অ্যানিমেশন সিরিজ' : 'PDF নোট'}
+          {product.type === 'animation_bundle' ? 'কোর্স প্যাক' : 'PDF নোট'}
         </span>
       </div>
 
@@ -241,6 +243,19 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     loading: boolean;
     error: string;
   } | null>(null);
+  const [activeCourse, setActiveCourse] = useState<StoreProduct | null>(null);
+
+  const handleOpenCourse = useCallback(
+    (product: StoreProduct) => {
+      if (!currentUserId && !isAdmin && product.priceBdt > 0) {
+        onToast('কোর্স দেখতে আগে লগইন করুন');
+        onRequireLogin();
+        return;
+      }
+      setActiveCourse(product);
+    },
+    [currentUserId, isAdmin, onRequireLogin, onToast],
+  );
 
   const loadData = useCallback(
     async (silent = false) => {
@@ -633,7 +648,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         {(
           [
             { id: 'all', label: 'সব', count: products.length, icon: ShoppingBag },
-            { id: 'animation_bundle', label: 'অ্যানিমেশন', count: animCount, icon: Film },
+            { id: 'animation_bundle', label: 'কোর্স প্যাক', count: animCount, icon: Film },
             { id: 'pdf', label: 'PDF', count: pdfCount, icon: FileText },
             { id: 'owned', label: 'আমার প্যাক', count: ownedCount, icon: PackageCheck },
             { id: 'orders', label: 'অর্ডার', count: pendingOrderCount, icon: Clock },
@@ -781,7 +796,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                         onClick={() =>
                           product.type === 'pdf'
                             ? void handleOpenPdfDelivery(product)
-                            : onOpenAnimationBundle(product)
+                            : handleOpenCourse(product)
                         }
                         className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
                       >
@@ -793,7 +808,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                         ) : (
                           <>
                             <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
-                            অ্যানিমেশন দেখুন
+                            কোর্স খুলুন
                           </>
                         )}
                       </button>
@@ -871,7 +886,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                     <span className="mx-1.5" aria-hidden="true">·</span>
                     {product.type === 'animation_bundle' ? (
                       <span className="tabular-nums">
-                        {toBanglaDigits(product.animationIds.length)}টি ভিডিও
+                        {toBanglaDigits(getStoreProductTotalLessons(product))}টি লেসন
                       </span>
                     ) : (
                       <span className="tabular-nums">
@@ -938,7 +953,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           onClick={() =>
                             product.type === 'pdf'
                               ? void handleOpenPdfDelivery(product)
-                              : onOpenAnimationBundle(product)
+                              : handleOpenCourse(product)
                           }
                           className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
                         >
@@ -1349,6 +1364,13 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
           </div>,
           document.body,
         )}
+      {/* Built-in Digital Store Course Player (separate from free Animation tab) */}
+      {activeCourse && (
+        <StoreCoursePlayerModal
+          product={activeCourse}
+          onClose={() => setActiveCourse(null)}
+        />
+      )}
     </div>
   );
 };

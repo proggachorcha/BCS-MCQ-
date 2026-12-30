@@ -60,6 +60,7 @@ export interface StoreProduct {
   originalPriceBdt: number;
   coverUrl: string;
   animationIds: string[];
+  lessonCount?: number;
   pageCount: number;
   fileSizeLabel: string;
   previewUrl: string;
@@ -67,6 +68,20 @@ export interface StoreProduct {
   status: StoreProductStatus;
   sortOrder: number;
   createdAt?: Date | null;
+  updatedAt?: Date | null;
+}
+
+export interface StoreLesson {
+  id: string;
+  title: string;
+  description: string;
+  duration: string;
+  sortOrder: number;
+  sourceType: 'upload' | 'url';
+  url: string;
+  html: string;
+  sizeKb: number;
+  updatedBy?: string;
   updatedAt?: Date | null;
 }
 
@@ -389,6 +404,7 @@ function mapProduct(id: string, data: DocumentData): StoreProduct {
     animationIds: Array.isArray(data.animationIds)
       ? data.animationIds.filter((item): item is string => typeof item === 'string').slice(0, 60)
       : [],
+    lessonCount: typeof data.lessonCount === 'number' && data.lessonCount >= 0 ? data.lessonCount : 0,
     pageCount: typeof data.pageCount === 'number' ? data.pageCount : 0,
     fileSizeLabel: typeof data.fileSizeLabel === 'string' ? data.fileSizeLabel : '',
     previewUrl: typeof data.previewUrl === 'string' ? data.previewUrl : '',
@@ -553,6 +569,158 @@ export async function fetchStoreDelivery(productId: string): Promise<StoreDelive
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+// ---------- Standalone Paid Course HTML Lessons ----------
+
+export function getStoreProductTotalLessons(product: StoreProduct): number {
+  return (product.lessonCount || 0) + (product.animationIds?.length || 0);
+}
+
+function mapLesson(id: string, data: DocumentData): StoreLesson {
+  return {
+    id,
+    title: typeof data.title === 'string' ? data.title : '',
+    description: typeof data.description === 'string' ? data.description : '',
+    duration: typeof data.duration === 'string' ? data.duration : '',
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 10,
+    sourceType: data.sourceType === 'url' ? 'url' : 'upload',
+    url: typeof data.url === 'string' ? data.url : '',
+    html: typeof data.html === 'string' ? data.html : '',
+    sizeKb: typeof data.sizeKb === 'number' ? data.sizeKb : 0,
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export async function fetchStoreLessons(productId: string): Promise<StoreLesson[]> {
+  if (!productId) return [];
+  const path = `storeProducts/${productId}/lessons`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'storeProducts', productId, 'lessons'), limit(60)),
+    );
+    const list = snap.docs.map((d) => mapLesson(d.id, d.data()));
+    list.sort(
+      (a, b) =>
+        a.sortOrder - b.sortOrder ||
+        (a.updatedAt?.getTime() || 0) - (b.updatedAt?.getTime() || 0),
+    );
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface UpsertStoreLessonInput {
+  productId: string;
+  lessonId?: string;
+  title: string;
+  description?: string;
+  duration?: string;
+  sortOrder?: number;
+  sourceType: 'upload' | 'url';
+  url?: string;
+  html?: string;
+  sizeKb?: number;
+}
+
+export async function upsertStoreLesson(input: UpsertStoreLessonInput): Promise<{ id: string; count: number }> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+  const title = input.title.trim().slice(0, 140);
+  if (!title) throw new Error('লেসনের নাম লিখুন');
+  const isUrl = input.sourceType === 'url';
+  const normUrl = isUrl ? normalizeHttpsUrlInput(input.url || '') : '';
+  const html = isUrl ? '' : (input.html || '');
+
+  if (isUrl) {
+    if (!normUrl || normUrl.length < 10 || !isValidHttpsUrl(normUrl)) {
+      throw new Error('লেসনের লিংক অবশ্যই https:// দিয়ে শুরু হতে হবে');
+    }
+  } else {
+    if (!html.trim()) {
+      throw new Error('একটি .html ফাইল আপলোড করুন অথবা HTML কোড পেস্ট করুন');
+    }
+    if (html.length > 260000) {
+      throw new Error('HTML ফাইলটি অনেক বড় (সর্বোচ্চ ২৫০ KB)।');
+    }
+  }
+
+  const colRef = collection(db, 'storeProducts', input.productId, 'lessons');
+  const docRef = input.lessonId ? doc(colRef, input.lessonId) : doc(colRef);
+  const path = `storeProducts/${input.productId}/lessons/${docRef.id}`;
+  const sizeKb = isUrl
+    ? 0
+    : Math.max(0, Math.min(500, Number(input.sizeKb) || Math.round((new TextEncoder().encode(html).length / 1024) * 10) / 10));
+
+  try {
+    await setDoc(docRef, {
+      title,
+      description: (input.description || '').trim().slice(0, 500),
+      duration: (input.duration || '').trim().slice(0, 30),
+      sortOrder: Math.max(0, Math.min(10000, Math.round(Number(input.sortOrder) || 10))),
+      sourceType: input.sourceType,
+      url: normUrl,
+      html,
+      sizeKb,
+      updatedBy: admin.uid,
+      updatedAt: serverTimestamp(),
+    });
+    const allSnap = await getDocs(query(colRef, limit(100)));
+    const count = Math.min(100, allSnap.size);
+    await updateDoc(doc(db, 'storeProducts', input.productId), {
+      lessonCount: count,
+      updatedAt: serverTimestamp(),
+    });
+    return { id: docRef.id, count };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteStoreLesson(productId: string, lessonId: string): Promise<number> {
+  const colRef = collection(db, 'storeProducts', productId, 'lessons');
+  const path = `storeProducts/${productId}/lessons/${lessonId}`;
+  try {
+    await deleteDoc(doc(colRef, lessonId));
+    const allSnap = await getDocs(query(colRef, limit(100)));
+    const count = Math.min(100, allSnap.size);
+    await updateDoc(doc(db, 'storeProducts', productId), {
+      lessonCount: count,
+      updatedAt: serverTimestamp(),
+    });
+    return count;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function swapStoreLessonOrder(
+  productId: string,
+  a: StoreLesson,
+  b: StoreLesson,
+): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
+  const path = `storeProducts/${productId}/lessons`;
+  try {
+    const batch = writeBatch(db);
+    const colRef = collection(db, 'storeProducts', productId, 'lessons');
+    batch.update(doc(colRef, a.id), {
+      sortOrder: b.sortOrder === a.sortOrder ? b.sortOrder + 1 : b.sortOrder,
+      updatedBy: admin.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(colRef, b.id), {
+      sortOrder: a.sortOrder,
+      updatedBy: admin.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -748,6 +916,18 @@ export async function deleteStoreProduct(productId: string): Promise<void> {
       await deleteDoc(doc(db, 'storeProducts', productId, 'delivery', 'main'));
     } catch {
       // Delivery doc may not exist for animation bundles or drafts
+    }
+    try {
+      const lessonSnap = await getDocs(
+        query(collection(db, 'storeProducts', productId, 'lessons'), limit(100)),
+      );
+      if (!lessonSnap.empty) {
+        const batch = writeBatch(db);
+        lessonSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    } catch {
+      // Lessons subcollection may not exist
     }
     await deleteDoc(doc(db, 'storeProducts', productId));
     await syncAllAnimationLocksAdmin().catch((err) => {

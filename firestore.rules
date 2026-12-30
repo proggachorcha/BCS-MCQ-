@@ -912,7 +912,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'title', 'type', 'topic', 'description', 'highlights',
           'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
-          'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
+          'lessonCount', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
           'status', 'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
@@ -926,6 +926,7 @@ service cloud.firestore {
         && isValidStoreCoverUrl(data.coverUrl)
         && data.animationIds is list && data.animationIds.size() <= 60
         && (data.animationIds.size() == 0 || data.animationIds[0] is string)
+        && (!('lessonCount' in data) || (data.lessonCount is number && data.lessonCount >= 0 && data.lessonCount <= 100))
         && data.pageCount is number && data.pageCount >= 0 && data.pageCount <= 5000
         && data.fileSizeLabel is string && data.fileSizeLabel.size() <= 40
         && isValidStoreHttpsUrl(data.previewUrl)
@@ -941,6 +942,31 @@ service cloud.firestore {
         && data.keys().hasOnly(['downloadUrl', 'accessNote', 'updatedBy', 'updatedAt'])
         && isValidStoreHttpsUrl(data.downloadUrl)
         && data.accessNote is string && data.accessNote.size() <= 1200
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreLesson(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'duration', 'sortOrder', 'sourceType',
+          'url', 'html', 'sizeKb', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'duration', 'sortOrder', 'sourceType',
+          'url', 'html', 'sizeKb', 'updatedBy', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 500
+        && data.duration is string && data.duration.size() <= 30
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.sourceType is string && (data.sourceType in ['upload', 'url'])
+        && isValidStoreHttpsUrl(data.url)
+        && data.html is string && data.html.size() <= 260000
+        && (
+          (data.sourceType == 'upload' && data.url == '' && data.html.size() >= 1)
+          || (data.sourceType == 'url' && data.url.size() >= 10 && data.html == '')
+        )
+        && data.sizeKb is number && data.sizeKb >= 0 && data.sizeKb <= 500
         && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
     }
@@ -2393,7 +2419,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'type', 'topic', 'description', 'highlights',
           'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
-          'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
+          'lessonCount', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
           'status', 'sortOrder', 'updatedAt'
         ]);
       allow delete: if isValidId(productId) && isAdmin();
@@ -2423,6 +2449,31 @@ service cloud.firestore {
           && isValidStoreDelivery(incoming())
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(productId) && docId == 'main' && isAdmin();
+      }
+
+      // Protected standalone HTML course lessons (strictly separate from public Animations)
+      match /lessons/{lessonId} {
+        allow get, list: if isValidId(productId)
+          && (
+            isAdmin()
+            || (
+              isSignedIn()
+              && (
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId))
+                || (
+                  exists(/databases/$(database)/documents/storeProducts/$(productId))
+                  && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'
+                  && get(/databases/$(database)/documents/storeProducts/$(productId)).data.priceBdt == 0
+                )
+              )
+            )
+          );
+        allow create, update: if isValidId(productId)
+          && isValidId(lessonId)
+          && isAdmin()
+          && isValidStoreLesson(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(productId) && isValidId(lessonId) && isAdmin();
       }
     }
 

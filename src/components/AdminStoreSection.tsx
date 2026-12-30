@@ -54,6 +54,7 @@ import {
   fetchStoreProducts,
   formatStoreError,
   getBangladeshWhatsAppUrl,
+  getStoreProductTotalLessons,
   getTelHref,
   grantFreeOrManualPurchase,
   isValidHttpsUrl,
@@ -77,6 +78,7 @@ import {
   type StoreProductType,
 } from '../lib/storeApi';
 import { ProductPosterCover } from './DigitalStoreView';
+import { AdminStoreLessonsModal } from './AdminStoreLessonsModal';
 
 interface AdminStoreSectionProps {
   onToast: (msg: string) => void;
@@ -204,6 +206,8 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showLegacyAnimPicker, setShowLegacyAnimPicker] = useState(false);
+  const [lessonsProduct, setLessonsProduct] = useState<StoreProduct | null>(null);
   const [draft, setDraft] = useState<ProductDraft>(emptyDraft('animation_bundle'));
   const [editorError, setEditorError] = useState('');
   const [savingProduct, setSavingProduct] = useState(false);
@@ -1370,7 +1374,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5 text-[#f0d07a]" />
-                অ্যানিমেশন প্যাক
+                কোর্স / HTML প্যাক
               </button>
               <button
                 type="button"
@@ -1385,7 +1389,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 PDF নোট
               </button>
             </div>
-            {products.some((p) => p.type === 'animation_bundle') && (
+            {products.some((p) => p.type === 'animation_bundle' && p.animationIds.length > 0) && (
               <button
                 type="button"
                 disabled={syncingLocks}
@@ -1397,7 +1401,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 ) : (
                   <Lock className="h-3.5 w-3.5" />
                 )}
-                লক সিঙ্ক
+                পুরোনো লক সিঙ্ক
               </button>
             )}
           </div>
@@ -1437,7 +1441,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   <p className="text-[11px] font-semibold text-emerald-brand">
                     {product.topic} ·{' '}
                     {product.type === 'animation_bundle'
-                      ? `${toBanglaDigits(product.animationIds.length)}টি অ্যানিমেশন`
+                      ? `${toBanglaDigits(getStoreProductTotalLessons(product))}টি লেসন`
                       : product.pageCount
                         ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
                         : 'PDF নোট'}
@@ -1470,18 +1474,29 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                       {product.priceBdt <= 0 ? 'ফ্রি → পেইড' : 'পেইড → ফ্রি'}
                     </button>
                   </div>
-                  <div className="mt-auto flex items-center gap-2 pt-3 border-t border-line">
+                  <div className="mt-auto flex items-center gap-1.5 pt-3 border-t border-line">
+                    {product.type === 'animation_bundle' && (
+                      <button
+                        type="button"
+                        onClick={() => setLessonsProduct(product)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-deep py-2 text-xs font-bold text-[#f0d07a] hover:brightness-110 cursor-pointer"
+                      >
+                        <Film className="h-3.5 w-3.5" /> HTML লেসন
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleEditProduct(product)}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas/70 py-2 text-xs font-bold text-ink hover:border-emerald-brand/50 cursor-pointer"
+                      className={`inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-canvas/70 py-2 text-xs font-bold text-ink hover:border-emerald-brand/50 cursor-pointer ${
+                        product.type === 'animation_bundle' ? 'px-3' : 'flex-1'
+                      }`}
                     >
-                      <Pencil className="h-3.5 w-3.5" /> সম্পাদনা
+                      <Pencil className="h-3.5 w-3.5" /> {product.type === 'animation_bundle' ? '' : 'সম্পাদনা'}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDeleteProduct(product)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line text-ink-soft hover:border-bad-line hover:text-bad cursor-pointer"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line text-ink-soft hover:border-bad-line hover:text-bad cursor-pointer"
                       aria-label="মুছে ফেলুন"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -2192,53 +2207,93 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                     />
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-line bg-canvas/40 p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-bold text-ink">
-                        কোন অ্যানিমেশনগুলো লক করবেন? ({toBanglaDigits(draft.animationIds.length)}টি)
-                      </p>
-                    </div>
-                    <input
-                      type="text"
-                      value={animPickerQuery}
-                      onChange={(e) => setAnimPickerQuery(e.target.value)}
-                      placeholder="খুঁজুন..."
-                      className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
-                    />
-                    <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
-                      {filteredAnimPicker.length === 0 ? (
-                        <p className="py-4 text-center text-xs text-ink-soft">
-                          কোনো অ্যানিমেশন পাওয়া যায়নি
+                  <div className="rounded-2xl border border-emerald-brand/30 bg-emerald-tint/35 p-3.5 space-y-2.5 dark:bg-emerald-deep/20">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                          কোর্সের আলাদা HTML লেসন
                         </p>
-                      ) : (
-                        filteredAnimPicker.map((anim) => {
-                          const checked = draft.animationIds.includes(anim.id);
-                          return (
-                            <button
-                              key={anim.id}
-                              type="button"
-                              onClick={() => handleToggleAnimId(anim.id)}
-                              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                                checked
-                                  ? 'border-emerald-brand bg-emerald-tint/70 text-emerald-deep dark:text-[#e6faf0]'
-                                  : 'border-line bg-surface text-ink-muted hover:text-ink'
-                              }`}
-                            >
-                              <span className="truncate font-semibold">{anim.title}</span>
-                              <span
-                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
-                                  checked
-                                    ? 'border-emerald-brand bg-emerald-brand text-white'
-                                    : 'border-line-strong'
-                                }`}
-                              >
-                                {checked && <Check className="h-3 w-3" />}
-                              </span>
-                            </button>
-                          );
-                        })
+                        <p className="text-[11px] text-ink-muted leading-snug">
+                          পাবলিক অ্যানিমেশন ট্যাব থেকে সম্পূর্ণ আলাদা — শুধু এই কোর্সের ক্রেতারাই দেখবেন।
+                        </p>
+                      </div>
+                      {draft.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const match = products.find((p) => p.id === draft.id);
+                            if (match) {
+                              setEditorOpen(false);
+                              setLessonsProduct(match);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-deep px-3 py-1.5 text-[11px] font-bold text-[#f0d07a] cursor-pointer"
+                        >
+                          <Film className="h-3.5 w-3.5" />
+                          লেসন সাজান
+                        </button>
                       )}
                     </div>
+                    {!draft.id && (
+                      <p className="text-[11px] font-semibold text-ink-muted">
+                        প্রথমে কোর্সটি সেভ করুন, তারপর কার্ডের <strong>&ldquo;HTML লেসন&rdquo;</strong> বাটন থেকে একে একে .html ফাইল আপলোড বা লিংক দিন।
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShowLegacyAnimPicker((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-soft hover:text-ink cursor-pointer"
+                    >
+                      {showLegacyAnimPicker ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                      পুরোনো পাবলিক অ্যানিমেশন লিংক ({toBanglaDigits(draft.animationIds.length)}টি)
+                    </button>
+
+                    {showLegacyAnimPicker && (
+                      <div className="space-y-2 pt-1">
+                        <input
+                          type="text"
+                          value={animPickerQuery}
+                          onChange={(e) => setAnimPickerQuery(e.target.value)}
+                          placeholder="খুঁজুন..."
+                          className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-emerald-brand"
+                        />
+                        <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                          {filteredAnimPicker.length === 0 ? (
+                            <p className="py-3 text-center text-xs text-ink-soft">
+                              কোনো অ্যানিমেশন পাওয়া যায়নি
+                            </p>
+                          ) : (
+                            filteredAnimPicker.map((anim) => {
+                              const checked = draft.animationIds.includes(anim.id);
+                              return (
+                                <button
+                                  key={anim.id}
+                                  type="button"
+                                  onClick={() => handleToggleAnimId(anim.id)}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                    checked
+                                      ? 'border-emerald-brand bg-emerald-tint/70 text-emerald-deep dark:text-[#e6faf0]'
+                                      : 'border-line bg-surface text-ink-muted hover:text-ink'
+                                  }`}
+                                >
+                                  <span className="truncate font-semibold">{anim.title}</span>
+                                  <span
+                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                      checked
+                                        ? 'border-emerald-brand bg-emerald-brand text-white'
+                                        : 'border-line-strong'
+                                    }`}
+                                  >
+                                    {checked && <Check className="h-3 w-3" />}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2565,6 +2620,19 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
           </div>,
           document.body,
         )}
+      {/* Standalone HTML Course Lesson Manager */}
+      {lessonsProduct && (
+        <AdminStoreLessonsModal
+          product={lessonsProduct}
+          onClose={() => setLessonsProduct(null)}
+          onToast={onToast}
+          onLessonCountChange={(productId, count) => {
+            setProducts((prev) =>
+              prev.map((p) => (p.id === productId ? { ...p, lessonCount: count } : p)),
+            );
+          }}
+        />
+      )}
     </div>
   );
 };

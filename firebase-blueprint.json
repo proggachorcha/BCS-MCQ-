@@ -1342,6 +1342,7 @@
         "originalPriceBdt": { "type": "number" },
         "coverUrl": { "type": "string", "maxLength": 70000 },
         "animationIds": { "type": "array", "items": { "type": "string" } },
+        "lessonCount": { "type": "number" },
         "pageCount": { "type": "number" },
         "fileSizeLabel": { "type": "string", "maxLength": 40 },
         "previewUrl": { "type": "string", "maxLength": 1000 },
@@ -1382,6 +1383,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["downloadUrl", "accessNote", "updatedBy", "updatedAt"]
+    },
+    "StoreLesson": {
+      "title": "StoreLesson",
+      "description": "Standalone paid HTML lesson belonging exclusively to a Digital Store course (completely separate from the free public Animation gallery). Readable only by owner admin, verified purchasers, or signed-in learners for published free courses.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "duration": { "type": "string", "maxLength": 30 },
+        "sortOrder": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["upload", "url"] },
+        "url": { "type": "string", "maxLength": 1000 },
+        "html": { "type": "string", "maxLength": 260000 },
+        "sizeKb": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "description",
+        "duration",
+        "sortOrder",
+        "sourceType",
+        "url",
+        "html",
+        "sizeKb",
+        "updatedBy",
+        "updatedAt"
+      ]
     },
     "StoreOrder": {
       "title": "StoreOrder",
@@ -1670,6 +1700,10 @@
     "/storeProducts/{productId}/delivery/{docId}": {
       "schema": { "$ref": "#/entities/StoreDelivery" },
       "description": "Protected paid PDF delivery links; readable only by owner admin, free-product viewers, or verified purchasers."
+    },
+    "/storeProducts/{productId}/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/StoreLesson" },
+      "description": "Protected standalone HTML course lessons for Digital Store courses; readable only by owner admin, free-course viewers, or verified purchasers."
     },
     "/storeOrders/{orderId}": {
       "schema": { "$ref": "#/entities/StoreOrder" },

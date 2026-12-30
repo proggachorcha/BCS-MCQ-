@@ -1123,10 +1123,22 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0], 'bn'));
   }, [items, watchedIdSet]);
 
+  const paidLockedAnimIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const b of bundles) {
+      if (b.priceBdt > 0) {
+        for (const id of b.animationIds) s.add(id);
+      }
+    }
+    return s;
+  }, [bundles]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const bundleSet = activeBundle ? new Set(activeBundle.animationIds) : null;
     const list = items.filter((item) => {
+      // Keep the public Animation tab strictly free (hide paid store bundle items from learners)
+      if (!isAdmin && paidLockedAnimIds.has(item.id)) return false;
       if (bundleSet && !bundleSet.has(item.id)) return false;
       if (activeTopic === FAVORITES_FILTER) {
         if (!favoriteIdSet.has(item.id)) return false;
@@ -1157,7 +1169,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
       );
     }
     return [...list].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-  }, [items, activeTopic, activeBundle, searchQuery, sortMode, favoriteIdSet, watchedIdSet]);
+  }, [items, isAdmin, paidLockedAnimIds, activeTopic, activeBundle, searchQuery, sortMode, favoriteIdSet, watchedIdSet]);
 
   const showSpotlight =
     activeTopic === 'all' && !searchQuery.trim() && filteredItems.length >= 2;
@@ -1767,86 +1779,7 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
             </div>
           </section>
 
-          {/* Animation Series Packs Shelf */}
-          {(storeEnabledForUsers || isAdmin) && bundles.length > 0 && (
-            <section className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-1.5 text-xs font-extrabold text-ink">
-                  <ShoppingBag className="h-3.5 w-3.5 text-brass" />
-                  <span>সিরিজ প্যাকসমূহ</span>
-                </h3>
-                {activeBundle && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveBundle(null)}
-                    className="text-[11px] font-bold text-emerald-brand hover:underline cursor-pointer"
-                  >
-                    ফিল্টার সরান
-                  </button>
-                )}
-              </div>
-              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                {bundles.map((bundle) => {
-                  const isPaid = bundle.priceBdt > 0;
-                  const userOwned = !isPaid || ownedBundleIds.has(bundle.id);
-                  const canFilter = isAdmin || userOwned;
-                  const selected = activeBundle?.id === bundle.id;
-                  return (
-                    <button
-                      key={bundle.id}
-                      type="button"
-                      onClick={() => {
-                        if (canFilter) {
-                          setActiveBundle(selected ? null : bundle);
-                          setActiveTopic('all');
-                        } else {
-                          onOpenStore?.(bundle.id);
-                        }
-                      }}
-                      className={`shrink-0 flex items-center gap-2 rounded-2xl border px-3 py-2 text-left transition-all cursor-pointer ${
-                        selected
-                          ? 'border-emerald-brand bg-emerald-deep text-white shadow-xs'
-                          : 'border-brass-line/70 bg-brass-tint/35 text-ink hover:border-brass'
-                      }`}
-                    >
-                      <span
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${
-                          !isPaid || (userOwned && !isAdmin)
-                            ? selected
-                              ? 'bg-white/15 text-[#f0d07a]'
-                              : 'bg-emerald-tint text-emerald-brand'
-                            : 'bg-emerald-deep text-[#f0d07a]'
-                        }`}
-                      >
-                        {!isPaid || (userOwned && !isAdmin) ? (
-                          <Film className="h-3.5 w-3.5" />
-                        ) : (
-                          <Lock className="h-3.5 w-3.5" />
-                        )}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[12px] font-extrabold leading-tight whitespace-nowrap max-w-[180px] truncate">
-                          {bundle.title}
-                        </p>
-                        <p
-                          className={`text-[10.5px] font-semibold tabular-nums ${
-                            selected ? 'text-white/80' : 'text-ink-soft'
-                          }`}
-                        >
-                          {toBanglaDigits(bundle.animationIds.length)}টি ·{' '}
-                          {!isPaid
-                            ? 'ফ্রি'
-                            : !isAdmin && userOwned
-                              ? 'আনলকড'
-                              : `৳${toBanglaDigits(bundle.priceBdt)}`}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+          {/* Animation tab stays strictly free — Digital Store courses live separately inside Digital Store */}
 
           {/* Error State */}
           {loadError && (
