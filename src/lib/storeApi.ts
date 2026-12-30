@@ -2040,4 +2040,32 @@ export async function generateAiStoreEbook(input: {
   return data.ebook;
 }
 
+export async function generateAiStoreDescription(input: {
+  title: string;
+  topic: string;
+  type?: string;
+}): Promise<{ description: string; highlights: string[]; seoTags: string }> {
+  const headers = await getBearerHeaders(true);
+  const res = await fetch(resolveAiApiUrl('/api/ai/store-description'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    description?: string;
+    highlights?: string[];
+    seoTags?: string;
+  };
+  if (!res.ok || !data.description) {
+    throw new Error(data.error || 'AI দিয়ে বিবরণ তৈরি করা যায়নি।');
+  }
+  return {
+    description: data.description,
+    highlights: Array.isArray(data.highlights) ? data.highlights : [],
+    seoTags: data.seoTags || '',
+  };
+}
+
+
 

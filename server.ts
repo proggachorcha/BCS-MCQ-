@@ -1381,6 +1381,81 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // 2c. Generate sales description, highlights and SEO tags for Digital Store products
+  app.post('/api/ai/store-description', requireOwnerAdmin, async (req: AuthedAdminRequest, res: Response) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'সার্ভারে GEMINI_API_KEY সেট করা নেই। Settings > Secrets প্যানেলে API কী যুক্ত করুন।',
+      });
+      return;
+    }
+
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const title = String(rawBody.title || '').trim().slice(0, 140);
+    const topic = String(rawBody.topic || '').trim().slice(0, 100);
+    const type = String(rawBody.type || 'pdf').trim();
+
+    if (!title && !topic) {
+      res.status(400).json({ error: 'প্রোডাক্টের নাম বা বিষয় দিন।' });
+      return;
+    }
+
+    const systemInstruction = [
+      'You are an expert copywriter and e-commerce marketer for an elite Bangladesh BCS & Government Job coaching platform.',
+      'Write persuasive, professional, sales-oriented Bengali copy that motivates candidates to unlock the study material or course.',
+      'CRITICAL: Return ONLY a valid JSON object adhering strictly to the requested schema.',
+    ].join(' ');
+
+    const promptText = [
+      `Product Title: ${title}`,
+      `Category / Topic: ${topic}`,
+      `Product Type: ${type === 'animation_bundle' ? 'Animated Course / HTML Lessons' : 'PDF Study Guide Note'}`,
+      'Generate: 1) A compelling 2-sentence sales description in Bengali, 2) Exactly 4 concise bullet highlights, 3) 5-6 comma-separated SEO tags for students.',
+    ].join('\n');
+
+    const responseSchema = {
+      type: 'object',
+      properties: {
+        description: { type: 'string' },
+        highlights: { type: 'array', items: { type: 'string' } },
+        seoTags: { type: 'string' },
+      },
+      required: ['description', 'highlights', 'seoTags'],
+    };
+
+    try {
+      const interaction = await runInteractionFastWithFallback(ai, {
+        input: promptText,
+        system_instruction: systemInstruction,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        },
+        store: false,
+      });
+
+      const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text || '', {});
+      const description = String(parsed.description || '').trim().slice(0, 800);
+      const highlights = Array.isArray(parsed.highlights)
+        ? parsed.highlights.map((h) => String(h ?? '').trim().slice(0, 120)).filter(Boolean).slice(0, 4)
+        : [];
+      const seoTags = String(parsed.seoTags || '').trim().slice(0, 300);
+
+      res.json({
+        description: description || `${title} — বিসিএস ও সরকারি চাকরির প্রস্তুতিতে চূড়ান্ত সাফল্য অর্জনে অপরিহার্য ও পরীক্ষিত গাইডবই।`,
+        highlights: highlights.length > 0 ? highlights : ['১০০% মানসম্মত ও নির্ভুল কনটেন্ট', 'পরীক্ষার শেষ মুহূর্তের রিভিশন উপযোগী', 'সহজবোধ্য শর্টকাট ও ব্যাখ্যা', 'মোবাইল ও প্রিন্ট ফ্রেন্ডলি'],
+        seoTags: seoTags || `${topic}, bcs preparation, bcs pdf notes, bangladesh jobs`,
+        generatedAtMs: Date.now(),
+      });
+    } catch (err) {
+      console.error('Store AI description error:', err);
+      const mapped = mapGeminiErrorMessage(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // 3. GitHub Pages Game Repository Sync (Strictly Owner-Admin, token stays on server)
   const GITHUB_GAMES_OWNER = (process.env.GITHUB_GAMES_OWNER || 'proggachorcha').trim();
   const GITHUB_GAMES_REPO = (process.env.GITHUB_GAMES_REPO || 'bcs-animations').trim();
