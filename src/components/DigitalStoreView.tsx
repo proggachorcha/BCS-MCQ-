@@ -37,6 +37,7 @@ import {
   fetchStoreProducts,
   fetchUserPurchases,
   formatFileSizeLabel,
+  getDirectGithubPdfUrl,
   getDiscountPercent,
   getRemainingAccessDays,
   getStoreProductTotalLessons,
@@ -633,13 +634,29 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     if (!deliveryModal?.delivery) return;
     setPdfFileLoading('download');
     setPdfFileError('');
+    const delivery = deliveryModal.delivery;
     try {
-      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'download');
+      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'download', delivery);
       const fileName =
-        deliveryModal.delivery.pdfFileName || `${deliveryModal.product.title}.pdf`;
+        delivery.pdfFileName || `${deliveryModal.product.title}.pdf`;
       triggerPdfBlobDownload(blob, fileName);
       onToast('PDF ডাউনলোড শুরু হয়েছে');
     } catch (err) {
+      const directUrl = delivery.githubPdfPath
+        ? getDirectGithubPdfUrl(delivery.githubPdfPath)
+        : delivery.downloadUrl;
+      if (directUrl && isValidHttpsUrl(directUrl)) {
+        const a = document.createElement('a');
+        a.href = directUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.download = delivery.pdfFileName || `${deliveryModal.product.title}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        onToast('PDF ফাইলটি ডাউনলোড হচ্ছে...');
+        return;
+      }
       setPdfFileError(err instanceof Error ? err.message : 'PDF ডাউনলোড করা যায়নি।');
     } finally {
       setPdfFileLoading(null);
@@ -658,8 +675,9 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     }
     setPdfFileLoading('preview');
     setPdfFileError('');
+    const delivery = deliveryModal.delivery;
     try {
-      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'preview');
+      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'preview', delivery);
       const nextUrl = URL.createObjectURL(blob);
       setPdfBlobUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -667,6 +685,14 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       });
       setPdfPreviewOpen(true);
     } catch (err) {
+      const directUrl = delivery.githubPdfPath
+        ? getDirectGithubPdfUrl(delivery.githubPdfPath)
+        : delivery.downloadUrl;
+      if (directUrl && isValidHttpsUrl(directUrl)) {
+        window.open(directUrl, '_blank', 'noopener,noreferrer');
+        onToast('PDF ফাইলটি নতুন ট্যাবে খোলা হয়েছে');
+        return;
+      }
       setPdfFileError(err instanceof Error ? err.message : 'PDF লোড করা যায়নি।');
     } finally {
       setPdfFileLoading(null);

@@ -592,17 +592,19 @@ export async function fetchStoreDelivery(productId: string): Promise<StoreDelive
     const snap = await getDoc(doc(db, 'storeProducts', productId, 'delivery', 'main'));
     if (!snap.exists()) return null;
     const d = snap.data();
-    return {
-      downloadUrl: typeof d.downloadUrl === 'string' ? d.downloadUrl : '',
-      storageType:
-        d.storageType === 'github'
-          ? 'github'
-          : d.storageType === 'link'
-            ? 'link'
-            : typeof d.githubPdfPath === 'string' && d.githubPdfPath
-              ? 'github'
-              : 'link',
-      githubPdfPath: typeof d.githubPdfPath === 'string' ? d.githubPdfPath : '',
+      const hasGithub = typeof d.githubPdfPath === 'string' && d.githubPdfPath.trim().length > 0;
+      const hasLink = typeof d.downloadUrl === 'string' && d.downloadUrl.trim().length > 0;
+      return {
+        downloadUrl: typeof d.downloadUrl === 'string' ? d.downloadUrl : '',
+        storageType:
+          hasGithub
+            ? 'github'
+            : hasLink
+              ? 'link'
+              : d.storageType === 'github'
+                ? 'github'
+                : 'link',
+        githubPdfPath: typeof d.githubPdfPath === 'string' ? d.githubPdfPath : '',
       pdfFileName: typeof d.pdfFileName === 'string' ? d.pdfFileName : '',
       pdfSizeBytes: typeof d.pdfSizeBytes === 'number' && d.pdfSizeBytes >= 0 ? d.pdfSizeBytes : 0,
       accessNote: typeof d.accessNote === 'string' ? d.accessNote : '',
@@ -2013,26 +2015,107 @@ export async function deletePdfFromGithub(pathOrFilename: string): Promise<void>
   }
 }
 
-export async function fetchBuyerPdfBlob(productId: string, mode: 'download' | 'preview' = 'download'): Promise<Blob> {
-  const headers = await getBearerHeaders(false);
-  const url = `${resolveAiApiUrl('/api/github/pdfs/download')}?productId=${encodeURIComponent(productId)}&mode=${mode}`;
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errData.error || 'PDF ফাইলটি ডাউনলোড করা যায়নি।');
+export function getDirectGithubPdfUrl(pathOrRef: string): string {
+  const clean = (pathOrRef || '').trim();
+  if (!clean) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  const m = /^release:\d+:(.+)$/i.exec(clean);
+  if (m && m[1]) {
+    const filename = m[1].trim();
+    return `https://github.com/proggachorcha/bcs-animations/releases/download/store-pdfs-v1/${encodeURIComponent(filename)}`;
   }
-  return await res.blob();
+  const stripped = clean.replace(/^\/+/, '');
+  const finalPath = stripped.startsWith('store-pdfs/') ? stripped : `store-pdfs/${stripped}`;
+  return `https://raw.githubusercontent.com/proggachorcha/bcs-animations/main/${finalPath}`;
+}
+
+async function fetchDirectPdfBlob(delivery: {
+  githubPdfPath?: string;
+  downloadUrl?: string;
+}): Promise<Blob | null> {
+  const candidates: string[] = [];
+  if (delivery.githubPdfPath) {
+    const directGh = getDirectGithubPdfUrl(delivery.githubPdfPath);
+    if (directGh) candidates.push(directGh);
+  }
+  if (delivery.downloadUrl && isValidHttpsUrl(delivery.downloadUrl)) {
+    candidates.push(delivery.downloadUrl);
+  }
+  for (const targetUrl of candidates) {
+    try {
+      const res = await fetch(targetUrl);
+      if (res.ok) {
+        const b = await res.blob();
+        if (b.size > 50) return b;
+      }
+    } catch {
+      // CORS or network issue, caller will fallback to opening URL directly
+    }
+  }
+  return null;
+}
+
+export async function fetchBuyerPdfBlob(
+  productId: string,
+  mode: 'download' | 'preview' = 'download',
+  fallbackDelivery?: {
+    githubPdfPath?: string;
+    downloadUrl?: string;
+    pdfFileName?: string;
+  } | null,
+): Promise<Blob> {
+  let endpointFailed = false;
+  try {
+    const headers = await getBearerHeaders(false);
+    const url = `${resolveAiApiUrl('/api/github/pdfs/download')}?productId=${encodeURIComponent(productId)}&mode=${mode}`;
+    const res = await fetch(url, { headers });
+    if (res.ok) {
+      return await res.blob();
+    }
+    endpointFailed = true;
+    if (fallbackDelivery) {
+      const directBlob = await fetchDirectPdfBlob(fallbackDelivery);
+      if (directBlob) return directBlob;
+    }
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || 'PDF ফাইলটি সার্ভার থেকে আনা যায়নি।');
+  } catch (err) {
+    if (fallbackDelivery) {
+      const directBlob = await fetchDirectPdfBlob(fallbackDelivery);
+      if (directBlob) return directBlob;
+    }
+    if (endpointFailed) {
+      throw new Error('PDF ফাইলটি সরাসরি পাওয়া যায়নি। অ্যাডমিন প্যানেলে ফাইলের লিংক বা আপলোড চেক করুন।');
+    }
+    throw err;
+  }
 }
 
 export async function fetchAdminPdfBlob(pathOrFilename: string): Promise<Blob> {
-  const headers = await getBearerHeaders(false);
-  const url = `${resolveAiApiUrl('/api/github/pdfs/admin-download')}?path=${encodeURIComponent(pathOrFilename)}`;
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
+  try {
+    const headers = await getBearerHeaders(false);
+    const url = `${resolveAiApiUrl('/api/github/pdfs/admin-download')}?path=${encodeURIComponent(pathOrFilename)}`;
+    const res = await fetch(url, { headers });
+    if (res.ok) {
+      return await res.blob();
+    }
+    const directUrl = getDirectGithubPdfUrl(pathOrFilename);
+    if (directUrl) {
+      const directRes = await fetch(directUrl);
+      if (directRes.ok) return await directRes.blob();
+    }
     const errData = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(errData.error || 'PDF ফাইলটি ডাউনলোড করা যায়নি।');
+  } catch (err) {
+    const directUrl = getDirectGithubPdfUrl(pathOrFilename);
+    if (directUrl) {
+      try {
+        const directRes = await fetch(directUrl);
+        if (directRes.ok) return await directRes.blob();
+      } catch {}
+    }
+    throw err;
   }
-  return await res.blob();
 }
 
 export function triggerPdfBlobDownload(blob: Blob, filename: string): void {

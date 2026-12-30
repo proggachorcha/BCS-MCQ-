@@ -59,6 +59,7 @@ import {
   formatFileSizeLabel,
   formatStoreError,
   getBangladeshWhatsAppUrl,
+  getDirectGithubPdfUrl,
   getStoreProductTotalLessons,
   getTelHref,
   grantFreeOrManualPurchase,
@@ -590,6 +591,12 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       triggerPdfBlobDownload(blob, name);
       onToast('PDF ডাউনলোড শুরু হয়েছে');
     } catch (err) {
+      const directUrl = getDirectGithubPdfUrl(pathOrFilename);
+      if (directUrl && isValidHttpsUrl(directUrl)) {
+        window.open(directUrl, '_blank', 'noopener,noreferrer');
+        onToast('PDF ডাউনলোড লিংক সরাসরি ওপেন করা হয়েছে');
+        return;
+      }
       onToast(err instanceof Error ? err.message : 'PDF ডাউনলোড করা যায়নি');
     } finally {
       setDownloadingPdf(false);
