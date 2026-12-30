@@ -85,10 +85,16 @@ import {
   type StoreProductStatus,
   type StoreProductType,
 } from '../lib/storeApi';
+import type { Question } from '../types';
 import { ProductPosterCover } from './DigitalStoreView';
 import { AdminStoreLessonsModal } from './AdminStoreLessonsModal';
+import {
+  AdminStorePdfGeneratorModal,
+  type GeneratedStorePdfPayload,
+} from './AdminStorePdfGeneratorModal';
 
 interface AdminStoreSectionProps {
+  questions?: Question[];
   onToast: (msg: string) => void;
   onPendingCountChange?: (count: number) => void;
   onStoreVisibilityChange?: (visible: boolean) => void;
@@ -153,6 +159,7 @@ function emptyDraft(type: StoreProductType = 'animation_bundle'): ProductDraft {
 }
 
 export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
+  questions = [],
   onToast,
   onPendingCountChange,
   onStoreVisibilityChange,
@@ -226,6 +233,8 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const [syncingLocks, setSyncingLocks] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
+  const [pdfGenOpen, setPdfGenOpen] = useState(false);
+  const [pdfGenSource, setPdfGenSource] = useState<'toolbar' | 'editor'>('toolbar');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showLegacyAnimPicker, setShowLegacyAnimPicker] = useState(false);
   const [lessonsProduct, setLessonsProduct] = useState<StoreProduct | null>(null);
@@ -617,6 +626,90 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     } finally {
       setUploadingPdf(false);
       setUploadPdfProgress(0);
+    }
+  };
+
+  const handleApplyGeneratedPdf = async (payload: GeneratedStorePdfPayload) => {
+    setPdfGenOpen(false);
+    setEditorError('');
+    setShowAdvanced(true);
+
+    if (pdfGenSource === 'toolbar') {
+      const fresh = emptyDraft('pdf');
+      fresh.title = payload.title;
+      fresh.topic = payload.topic || fresh.topic;
+      fresh.description = payload.description;
+      fresh.highlightsText = payload.highlights.join('\n');
+      fresh.pageCount = payload.pageCount > 0 ? String(payload.pageCount) : '';
+      fresh.fileSizeLabel = formatFileSizeLabel(payload.file.size);
+      fresh.pdfFileName = payload.file.name;
+      fresh.pdfSizeBytes = payload.file.size;
+      setDraft(fresh);
+      setPendingPdfDeletePaths([]);
+      setShowPdfLinkFallback(!githubPdfStatus?.configured);
+      setAnimPickerQuery('');
+      setEditorOpen(true);
+    } else {
+      setDraft((prev) => ({
+        ...prev,
+        type: 'pdf',
+        title: prev.title.trim() ? prev.title : payload.title,
+        topic: prev.topic.trim() ? prev.topic : payload.topic,
+        description: prev.description.trim() ? prev.description : payload.description,
+        highlightsText: prev.highlightsText.trim()
+          ? prev.highlightsText
+          : payload.highlights.join('\n'),
+        pageCount: payload.pageCount > 0 ? String(payload.pageCount) : prev.pageCount,
+        fileSizeLabel: formatFileSizeLabel(payload.file.size) || prev.fileSizeLabel,
+      }));
+    }
+
+    if (githubPdfStatus?.configured) {
+      setUploadPdfProgress(0);
+      setUploadingPdf(true);
+      try {
+        const uploaded = await uploadPdfToGithub({
+          file: payload.file,
+          title: payload.title,
+          onProgress: (pct) => setUploadPdfProgress(pct),
+        });
+        setDraft((prev) => {
+          const prevPath = prev.githubPdfPath;
+          if (prevPath && prevPath !== uploaded.path) {
+            setPendingPdfDeletePaths((paths) =>
+              paths.includes(prevPath) ? paths : [...paths, prevPath],
+            );
+          }
+          return {
+            ...prev,
+            storageType: 'github',
+            githubPdfPath: uploaded.path,
+            pdfFileName: uploaded.filename,
+            pdfSizeBytes: uploaded.sizeBytes,
+            fileSizeLabel: formatFileSizeLabel(uploaded.sizeBytes) || prev.fileSizeLabel,
+            pageCount:
+              payload.pageCount > 0
+                ? String(payload.pageCount)
+                : uploaded.pageCount > 0
+                  ? String(uploaded.pageCount)
+                  : prev.pageCount,
+          };
+        });
+        onToast('অটো PDF তৈরি হয়ে GitHub-এ আপলোড হয়েছে! এবার দাম দেখে সেভ করুন।');
+      } catch (err) {
+        triggerPdfBlobDownload(payload.file, payload.file.name);
+        const msg = err instanceof Error ? err.message : 'GitHub-এ আপলোড করা যায়নি।';
+        setEditorError(`${msg} (তৈরি হওয়া PDF-টি ডাউনলোড করে দেওয়া হয়েছে)`);
+        onToast('PDF ডাউনলোড হয়েছে — GitHub-এ আপলোড করতে পারেননি, লিংক বা পুনরায় আপলোড করুন।');
+      } finally {
+        setUploadingPdf(false);
+        setUploadPdfProgress(0);
+      }
+    } else {
+      triggerPdfBlobDownload(payload.file, payload.file.name);
+      onToast(
+        'PDF তৈরি ও ডাউনলোড হয়েছে! প্রোডাক্টের তথ্য পূরণ করা আছে — GitHub টোকেন সেট করলে সরাসরি আপলোডও হবে।',
+      );
     }
   };
 
@@ -1566,6 +1659,17 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 <Plus className="h-3.5 w-3.5" />
                 PDF নোট
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPdfGenSource('toolbar');
+                  setPdfGenOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#c3922e] to-[#dfaf4d] px-3.5 py-2 text-xs font-extrabold text-[#11221c] shadow-xs hover:brightness-105 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                অটো PDF তৈরি করুন
+              </button>
             </div>
             {products.some((p) => p.type === 'animation_bundle' && p.animationIds.length > 0) && (
               <button
@@ -2383,11 +2487,25 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                             : 'সার্ভারে GITHUB_PDF_TOKEN বা GITHUB_GAMES_TOKEN সেট থাকলে সরাসরি আপলোড কাজ করবে।'}
                         </p>
                       </div>
-                      {githubPdfStatus?.configured && (
-                        <span className="rounded-lg bg-emerald-deep/90 px-2 py-0.5 text-[10px] font-bold text-[#f0d07a]">
-                          সংযুক্ত
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={uploadingPdf}
+                          onClick={() => {
+                            setPdfGenSource('editor');
+                            setPdfGenOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#c3922e] px-2.5 py-1 text-[10.5px] font-extrabold text-[#11221c] hover:brightness-105 cursor-pointer disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          অটো PDF বানান
+                        </button>
+                        {githubPdfStatus?.configured && (
+                          <span className="rounded-lg bg-emerald-deep/90 px-2 py-0.5 text-[10px] font-bold text-[#f0d07a]">
+                            সংযুক্ত
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {draft.githubPdfPath ? (
@@ -3022,6 +3140,19 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
               ),
             );
           }}
+        />
+      )}
+      {/* Auto PDF Generator Studio Modal */}
+      {pdfGenOpen && (
+        <AdminStorePdfGeneratorModal
+          open={pdfGenOpen}
+          onClose={() => setPdfGenOpen(false)}
+          questions={questions}
+          githubConfigured={Boolean(githubPdfStatus?.configured)}
+          initialTitle={pdfGenSource === 'editor' ? draft.title : ''}
+          initialTopic={pdfGenSource === 'editor' ? draft.topic : ''}
+          onApplyToStore={handleApplyGeneratedPdf}
+          onToast={onToast}
         />
       )}
     </div>

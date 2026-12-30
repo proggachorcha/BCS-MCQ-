@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Bell,
@@ -152,7 +152,6 @@ import {
   isBuyerOrderUpdated,
 } from './components/BuyerNotificationsModal';
 import { DigitalStoreView, type StoreTab } from './components/DigitalStoreView';
-import { LastLessonResumeBanner } from './components/LastLessonResumeBanner';
 import {
   fetchStoreConfig,
   subscribeMyStoreOrders,
@@ -3942,8 +3941,16 @@ export default function App() {
 
   const canSeeStore = storeVisible || isAdmin;
   const canSeeStoreUi = canSeeStore || (!authReady && adminUiHint);
-  const navItems: { id: TabId; label: string; bn: string; mobileBn?: string; icon: typeof BookOpen }[] = [
-    { id: 'lib', label: 'Home', bn: 'প্রস্তুতি ও প্রশ্নব্যাংক', mobileBn: 'হোম', icon: Home },
+  const navItems: {
+    id: TabId;
+    label: string;
+    bn: string;
+    mobileBn?: string;
+    icon: typeof BookOpen;
+    groupHeader?: string;
+  }[] = [
+    { id: 'lib', label: 'Home', bn: 'প্রস্তুতি ও প্রশ্নব্যাংক', mobileBn: 'হোম', icon: Home, groupHeader: 'শেখা ও প্রস্তুতি' },
+    { id: 'exam', label: 'Exam', bn: 'পরীক্ষা ও মডেল টেস্ট', icon: ClipboardCheck },
     { id: 'blog', label: 'Blog', bn: 'ব্লগ ও টিপস', icon: Newspaper },
     ...(canSeeStoreUi
       ? [
@@ -3956,18 +3963,17 @@ export default function App() {
           },
         ]
       : []),
-    { id: 'exam', label: 'Exam', bn: 'পরীক্ষা', icon: ClipboardCheck },
-    { id: 'contest', label: 'Contest', bn: 'প্রতিযোগিতা', mobileBn: 'কনটেস্ট', icon: Award },
-    { id: 'hist', label: 'History', bn: 'ইতিহাস', icon: History },
+    { id: 'contest', label: 'Contest', bn: 'লাইভ প্রতিযোগিতা', mobileBn: 'কনটেস্ট', icon: Award, groupHeader: 'প্রতিযোগিতা ও রেকর্ড' },
     { id: 'rank', label: 'Leaderboard', bn: 'র‍্যাংকিং', icon: Trophy },
-    { id: 'profile', label: 'Profile', bn: 'প্রোফাইল', icon: UserIcon },
+    { id: 'hist', label: 'History', bn: 'পরীক্ষার ইতিহাস', icon: History },
+    { id: 'profile', label: 'Profile', bn: 'প্রোফাইল ও লক্ষ্য', icon: UserIcon, groupHeader: 'অ্যাকাউন্ট' },
     // Strictly visible only when verified owner email (nafitheqa@gmail.com) is signed in
     ...(isAdmin
       ? [
           {
             id: 'up' as TabId,
             label: 'Admin',
-            bn: 'প্যানেল',
+            bn: 'অ্যাডমিন প্যানেল',
             icon: Shield,
           },
         ]
@@ -4267,47 +4273,58 @@ export default function App() {
               }`}
               aria-label="Primary navigation"
             >
-              {navItems.map((item) => {
+              {navItems.map((item, idx) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => goTab(item.id)}
-                    className={`group flex flex-1 lg:flex-none items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-all duration-150 whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'hero-surface nav-active-glow text-white'
-                        : 'text-ink-muted hover:bg-emerald-tint/45 hover:text-ink dark:hover:bg-emerald-brand/12'
-                    }`}
-                  >
-                    <span
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                        active
-                          ? 'bg-white/14 text-[#f0d07a]'
-                          : 'bg-canvas text-ink-soft group-hover:bg-surface group-hover:text-emerald-brand'
-                      }`}
-                    >
-                      <Icon className="h-[17px] w-[17px]" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 text-[14px] font-semibold leading-tight">
-                        <span>{item.label}</span>
-                        {item.id === 'up' && unreadFeedbackCount > 0 && (
-                          <span className="rounded-md bg-brass px-1.5 py-0.5 text-[10px] font-bold text-[#11221c] tabular-nums">
-                            {unreadFeedbackCount}
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        className={`hidden lg:block text-[11.5px] leading-normal mt-0.5 ${
-                          active ? 'text-white/75' : 'text-ink-soft'
+                  <Fragment key={item.id}>
+                    {item.groupHeader && (
+                      <div
+                        className={`hidden lg:flex items-center px-3 text-[10.5px] font-bold text-ink-soft ${
+                          idx > 0 ? 'pt-2.5 mt-1 border-t border-line/70' : 'pt-0.5'
                         }`}
                       >
-                        {item.bn}
+                        {item.groupHeader}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => goTab(item.id)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`group flex flex-1 lg:flex-none items-center gap-3 rounded-2xl px-3.5 py-2 text-left transition-all duration-150 whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'hero-surface nav-active-glow text-white'
+                          : 'text-ink-muted hover:bg-emerald-tint/45 hover:text-ink dark:hover:bg-emerald-brand/12'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                          active
+                            ? 'bg-white/14 text-[#f0d07a]'
+                            : 'bg-canvas text-ink-soft group-hover:bg-surface group-hover:text-emerald-brand'
+                        }`}
+                      >
+                        <Icon className="h-[17px] w-[17px]" />
                       </span>
-                    </span>
-                  </button>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 text-[13.5px] font-semibold leading-tight">
+                          <span>{item.label}</span>
+                          {item.id === 'up' && unreadFeedbackCount > 0 && (
+                            <span className="rounded-md bg-brass px-1.5 py-0.5 text-[10px] font-bold text-[#11221c] tabular-nums">
+                              {unreadFeedbackCount}
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`hidden lg:block text-[11px] leading-normal mt-0.5 ${
+                            active ? 'text-white/75' : 'text-ink-soft'
+                          }`}
+                        >
+                          {item.bn}
+                        </span>
+                      </span>
+                    </button>
+                  </Fragment>
                 );
               })}
 
@@ -4549,20 +4566,6 @@ export default function App() {
             ) : (
             <>
             {activeTab === 'lib' && (
-              <>
-              {canSeeStore && (
-                <LastLessonResumeBanner
-                  currentUserId={user?.uid}
-                  className="mb-3"
-                  onResume={(entry) => {
-                    setStoreResumeTarget({
-                      productId: entry.productId,
-                      lessonId: entry.lessonId,
-                    });
-                    goTab('store');
-                  }}
-                />
-              )}
               <LibraryView
                 questions={allQuestions}
                 sync={db.sync}
@@ -4653,7 +4656,6 @@ export default function App() {
                 themeMode={theme}
                 onSelectThemeMode={(nextTheme) => setTheme(nextTheme)}
               />
-              </>
             )}
 
             {activeTab === 'contest' && (
@@ -5153,6 +5155,61 @@ export default function App() {
                 )}
               </div>
             </div>
+
+            {/* Clean Global App Footer */}
+            {!focusMode && (
+              <footer className="no-print mt-8 border-t border-line/80 pt-5 pb-2 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-soft">
+                <p className="font-semibold text-ink-muted text-center sm:text-left">
+                  প্রজ্ঞাচর্চা · বিসিএস প্রিলিমিনারি অনুশীলন ও প্রস্তুতি
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => goTab('lib')}
+                    className="hover:text-emerald-brand transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    হোম
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goTab('exam')}
+                    className="hover:text-emerald-brand transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    পরীক্ষা
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goTab('blog')}
+                    className="hover:text-emerald-brand transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    ব্লগ
+                  </button>
+                  {canSeeStoreUi && (
+                    <button
+                      type="button"
+                      onClick={() => goTab('store')}
+                      className="hover:text-emerald-brand transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      ডিজিটাল স্টোর
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => goTab('contest')}
+                    className="hover:text-emerald-brand transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    কনটেস্ট
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openFeedbackModal}
+                    className="hover:text-emerald-brand transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    মতামত ও সহায়তা
+                  </button>
+                </div>
+              </footer>
+            )}
           </main>
         </div>
       </div>

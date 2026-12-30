@@ -1984,3 +1984,60 @@ export function triggerPdfBlobDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+// ---------- AI E-Book Generator for Store PDFs ----------
+
+export interface StoreEbookKeyFact {
+  label: string;
+  detail: string;
+}
+
+export interface StoreEbookChapter {
+  heading: string;
+  summaryPoints: string[];
+  keyFacts: StoreEbookKeyFact[];
+  shortcutTip: string;
+}
+
+export interface StoreEbookMcq {
+  q: string;
+  opts: [string, string, string, string];
+  ans: number;
+  exp: string;
+}
+
+export interface StoreEbookPayload {
+  bookTitle: string;
+  subtitle: string;
+  topic: string;
+  description: string;
+  highlights: string[];
+  chapters: StoreEbookChapter[];
+  mcqs: StoreEbookMcq[];
+}
+
+export async function generateAiStoreEbook(input: {
+  title?: string;
+  topic: string;
+  instructions?: string;
+  chapterCount?: number;
+  mcqCount?: number;
+  includeShortcuts?: boolean;
+  useWebSearch?: boolean;
+}): Promise<StoreEbookPayload> {
+  const headers = await getBearerHeaders(true);
+  const res = await fetch(resolveAiApiUrl('/api/ai/store-pdf-ebook'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    ebook?: StoreEbookPayload;
+  };
+  if (!res.ok || !data.ebook) {
+    throw new Error(data.error || 'AI দিয়ে PDF নোট তৈরি করা যায়নি।');
+  }
+  return data.ebook;
+}
+
+

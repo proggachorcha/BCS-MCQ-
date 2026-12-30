@@ -1197,6 +1197,190 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // 2b. Generate structured Bengali e-book / study note content for Digital Store PDF creation
+  app.post('/api/ai/store-pdf-ebook', requireOwnerAdmin, async (req: AuthedAdminRequest, res: Response) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'সার্ভারে GEMINI_API_KEY সেট করা নেই। Settings > Secrets প্যানেলে API কী যুক্ত করুন।',
+      });
+      return;
+    }
+
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const topic = String(rawBody.topic || '').trim().slice(0, 140);
+    const title = String(rawBody.title || topic || 'বিসিএস স্পেশাল নোট').trim().slice(0, 120);
+    const instructions = String(rawBody.instructions || '').trim().slice(0, 800);
+    const chapterCount = Math.max(2, Math.min(6, Math.floor(Number(rawBody.chapterCount) || 4)));
+    const mcqCount = Math.max(0, Math.min(15, Math.floor(Number(rawBody.mcqCount) || 8)));
+    const includeShortcuts = rawBody.includeShortcuts !== false;
+    const useWebSearch = Boolean(rawBody.useWebSearch);
+
+    if (!topic && !instructions && !title) {
+      res.status(400).json({ error: 'PDF তৈরির জন্য অন্তত বিষয় বা নির্দেশনা লিখুন।' });
+      return;
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const systemInstruction = [
+      `Today is ${todayIso}. You are an elite Bangladesh BCS & Government Job exam author writing premium commercial study guides in clean, formal, exam-ready Bengali.`,
+      'Create a structured, high-yield study e-book with accurate facts, concise memory tricks, and clear explanations.',
+      'Avoid filler or generic fluff—every bullet point should contain concrete dates, articles, formulas, names, rules, or exam facts.',
+      includeShortcuts
+        ? 'Include a practical Bengali memory trick or shortcut formula in each chapter.'
+        : 'Keep shortcutTip empty string unless essential.',
+      'CRITICAL: Return ONLY a valid JSON object adhering strictly to the schema.',
+    ].join(' ');
+
+    const promptText = [
+      `Book Title suggestion: ${title}`,
+      topic ? `Subject/Category: ${topic}` : '',
+      instructions ? `Author Instructions / Syllabus Focus: ${instructions}` : '',
+      `Required structure: Exactly ${chapterCount} rich chapters (each with 4-6 factual summaryPoints and 3-5 keyFacts pairs) plus ${mcqCount} high-yield BCS-standard 4-option MCQs with explanations.`,
+      'Also generate a persuasive 2-sentence store product description in Bengali and 4 concise highlights for buyers.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const responseSchema = {
+      type: 'object',
+      properties: {
+        bookTitle: { type: 'string' },
+        subtitle: { type: 'string' },
+        topic: { type: 'string' },
+        description: { type: 'string' },
+        highlights: { type: 'array', items: { type: 'string' } },
+        chapters: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              heading: { type: 'string' },
+              summaryPoints: { type: 'array', items: { type: 'string' } },
+              keyFacts: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    detail: { type: 'string' },
+                  },
+                  required: ['label', 'detail'],
+                },
+              },
+              shortcutTip: { type: 'string' },
+            },
+            required: ['heading', 'summaryPoints', 'keyFacts', 'shortcutTip'],
+          },
+        },
+        mcqs: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              q: { type: 'string' },
+              opts: { type: 'array', items: { type: 'string' } },
+              ans: { type: 'integer' },
+              exp: { type: 'string' },
+            },
+            required: ['q', 'opts', 'ans', 'exp'],
+          },
+        },
+      },
+      required: ['bookTitle', 'subtitle', 'topic', 'description', 'highlights', 'chapters', 'mcqs'],
+    };
+
+    try {
+      const interaction = await runInteractionFastWithFallback(ai, {
+        input: promptText,
+        system_instruction: systemInstruction,
+        ...(useWebSearch ? { tools: [{ type: 'google_search' }] } : {}),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        },
+        store: false,
+      });
+
+      const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text || '', {});
+      const rawChapters = Array.isArray(parsed.chapters) ? parsed.chapters : [];
+      const chapters = rawChapters
+        .slice(0, 8)
+        .map((ch: unknown, idx: number) => {
+          const rec = ch && typeof ch === 'object' ? (ch as Record<string, unknown>) : {};
+          const heading = String(rec.heading || `অধ্যায় ${idx + 1}`).trim().slice(0, 140);
+          const summaryPoints = Array.isArray(rec.summaryPoints)
+            ? rec.summaryPoints
+                .map((p) => String(p ?? '').trim().slice(0, 450))
+                .filter(Boolean)
+                .slice(0, 10)
+            : [];
+          const keyFacts = Array.isArray(rec.keyFacts)
+            ? rec.keyFacts
+                .map((kf: unknown) => {
+                  const f = kf && typeof kf === 'object' ? (kf as Record<string, unknown>) : {};
+                  return {
+                    label: String(f.label ?? '').trim().slice(0, 80),
+                    detail: String(f.detail ?? '').trim().slice(0, 260),
+                  };
+                })
+                .filter((f) => f.label && f.detail)
+                .slice(0, 8)
+            : [];
+          const shortcutTip = String(rec.shortcutTip || '').trim().slice(0, 450);
+          if (!heading || (summaryPoints.length === 0 && keyFacts.length === 0)) return null;
+          return { heading, summaryPoints, keyFacts, shortcutTip };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const rawMcqs = Array.isArray(parsed.mcqs) ? parsed.mcqs : [];
+      const mcqs = rawMcqs
+        .slice(0, 20)
+        .map((m: unknown) => {
+          const rec = m && typeof m === 'object' ? (m as Record<string, unknown>) : {};
+          const q = String(rec.q || '').trim().slice(0, 1000);
+          const opts = Array.isArray(rec.opts)
+            ? rec.opts.map((o) => String(o ?? '').trim().slice(0, 240)).filter(Boolean).slice(0, 4)
+            : [];
+          if (!q || opts.length !== 4) return null;
+          const ans = Math.max(0, Math.min(3, Math.floor(Number(rec.ans) || 0)));
+          const exp = String(rec.exp || '').trim().slice(0, 1200);
+          return { q, opts: opts as [string, string, string, string], ans, exp };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (chapters.length === 0 && mcqs.length === 0) {
+        res.status(502).json({ error: 'AI থেকে পর্যাপ্ত নোট তৈরি হয়নি। বিষয়টি আরেকটু স্পষ্ট করে আবার চেষ্টা করুন।' });
+        return;
+      }
+
+      const highlights = Array.isArray(parsed.highlights)
+        ? parsed.highlights
+            .map((h) => String(h ?? '').trim().slice(0, 140))
+            .filter(Boolean)
+            .slice(0, 6)
+        : [];
+
+      res.json({
+        ebook: {
+          bookTitle: String(parsed.bookTitle || title).trim().slice(0, 120) || title,
+          subtitle: String(parsed.subtitle || 'বিসিএস ও সরকারি চাকরির প্রিমিয়াম নোট').trim().slice(0, 180),
+          topic: String(parsed.topic || topic || 'সাধারণ প্রস্তুতি').trim().slice(0, 80),
+          description: String(parsed.description || '').trim().slice(0, 1000),
+          highlights,
+          chapters,
+          mcqs,
+        },
+        generatedAtMs: Date.now(),
+      });
+    } catch (err) {
+      console.error('Store AI PDF eBook generate error:', err);
+      const mapped = mapGeminiErrorMessage(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // 3. GitHub Pages Game Repository Sync (Strictly Owner-Admin, token stays on server)
   const GITHUB_GAMES_OWNER = (process.env.GITHUB_GAMES_OWNER || 'proggachorcha').trim();
   const GITHUB_GAMES_REPO = (process.env.GITHUB_GAMES_REPO || 'bcs-animations').trim();

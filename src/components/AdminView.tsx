@@ -853,6 +853,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* TAB: Digital Store & Payment Verification */}
       {adminTab === 'store' && (
         <AdminStoreSection
+          questions={questions}
           onToast={onToast}
           onPendingCountChange={setPendingStoreOrders}
           onStoreVisibilityChange={onStoreVisibilityChange}
