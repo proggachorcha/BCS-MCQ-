@@ -913,7 +913,7 @@ service cloud.firestore {
           'title', 'type', 'topic', 'description', 'highlights',
           'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
           'lessonCount', 'curriculum', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
-          'status', 'sortOrder', 'createdAt', 'updatedAt'
+          'status', 'sortOrder', 'durationDays', 'createdAt', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.type is string && (data.type in ['animation_bundle', 'pdf'])
@@ -943,6 +943,7 @@ service cloud.firestore {
         && data.featured is bool
         && data.status is string && (data.status in ['draft', 'published'])
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 3650))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -998,7 +999,7 @@ service cloud.firestore {
           'uid', 'buyerName', 'buyerEmail', 'productId', 'productTitle',
           'productType', 'amountBdt', 'paymentMethod', 'senderNumber',
           'trxId', 'status', 'adminNote', 'couponCode', 'discountBdt',
-          'accessRevoked', 'createdAt', 'updatedAt', 'reviewedAt'
+          'durationDays', 'accessRevoked', 'createdAt', 'updatedAt', 'reviewedAt'
         ])
         && data.uid is string && isValidId(data.uid)
         && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120
@@ -1016,6 +1017,7 @@ service cloud.firestore {
         && data.adminNote is string && data.adminNote.size() <= 400
         && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 24 && (data.couponCode == '' || data.couponCode.matches('^[A-Z0-9_-]{3,24}$'))))
         && (!('discountBdt' in data) || (data.discountBdt is number && data.discountBdt >= 0 && data.discountBdt <= 100000))
+        && (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 3650))
         && (!('accessRevoked' in data) || data.accessRevoked is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -1133,7 +1135,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'productId', 'productTitle', 'productType', 'orderId',
-          'amountBdt', 'couponCode', 'grantedBy', 'grantedAt'
+          'amountBdt', 'couponCode', 'durationDays', 'expiresAt',
+          'grantedBy', 'grantedAt'
         ])
         && data.productId is string && data.productId == productId && isValidId(data.productId)
         && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 140
@@ -1141,6 +1144,8 @@ service cloud.firestore {
         && data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128
         && data.amountBdt is number && data.amountBdt >= 0 && data.amountBdt <= 100000
         && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.matches('^[A-Z0-9_-]{3,24}$')))
+        && (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 3650))
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
         && data.grantedBy is string && isValidId(data.grantedBy) && data.grantedBy == request.auth.uid
         && data.grantedAt is timestamp;
     }
@@ -1153,6 +1158,20 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/storeProducts/$(productId))
         && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'
         && data.productType == get(/databases/$(database)/documents/storeProducts/$(productId)).data.type
+        && (
+          (!('durationDays' in get(/databases/$(database)/documents/storeProducts/$(productId)).data)
+            && (!('durationDays' in data) || data.durationDays == 365)
+            && (!('expiresAt' in data) || (data.expiresAt is timestamp && data.expiresAt <= request.time + duration.value(366, 'd'))))
+          || (
+            ('durationDays' in get(/databases/$(database)/documents/storeProducts/$(productId)).data)
+            && ('durationDays' in data)
+            && data.durationDays == get(/databases/$(database)/documents/storeProducts/$(productId)).data.durationDays
+            && (
+              (data.durationDays == 0 && (!('expiresAt' in data) || data.expiresAt == null))
+              || (data.durationDays > 0 && ('expiresAt' in data) && data.expiresAt is timestamp && data.expiresAt <= request.time + duration.value(3651, 'd'))
+            )
+          )
+        )
         && exists(/databases/$(database)/documents/storeCoupons/$(data.couponCode))
         && isCouponValidForProduct(
           get(/databases/$(database)/documents/storeCoupons/$(data.couponCode)).data,
@@ -1162,6 +1181,17 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/storeCoupons/$(data.couponCode)).data.freeUnlock == true
         && !exists(/databases/$(database)/documents/storeCoupons/$(data.couponCode)/redemptions/$(request.auth.uid))
         && existsAfter(/databases/$(database)/documents/storeCoupons/$(data.couponCode)/redemptions/$(request.auth.uid));
+    }
+
+    function isPurchaseDocActive(purchaseData) {
+      return !('expiresAt' in purchaseData)
+        || purchaseData.expiresAt == null
+        || request.time <= purchaseData.expiresAt;
+    }
+
+    function hasActivePurchase(productId) {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId))
+        && isPurchaseDocActive(get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId)).data);
     }
 
     function isValidAnimationLock(data) {
@@ -1178,19 +1208,19 @@ service cloud.firestore {
 
     function hasPurchaseForLock(lockData) {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[0]))
+        hasActivePurchase(lockData.productIds[0])
         || (lockData.productIds.size() > 1
             && lockData.productIds[1] is string
             && isValidId(lockData.productIds[1])
-            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[1])))
+            && hasActivePurchase(lockData.productIds[1]))
         || (lockData.productIds.size() > 2
             && lockData.productIds[2] is string
             && isValidId(lockData.productIds[2])
-            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[2])))
+            && hasActivePurchase(lockData.productIds[2]))
         || (lockData.productIds.size() > 3
             && lockData.productIds[3] is string
             && isValidId(lockData.productIds[3])
-            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(lockData.productIds[3])))
+            && hasActivePurchase(lockData.productIds[3]))
       );
     }
 
@@ -2437,7 +2467,7 @@ service cloud.firestore {
           'title', 'type', 'topic', 'description', 'highlights',
           'priceBdt', 'originalPriceBdt', 'coverUrl', 'animationIds',
           'lessonCount', 'curriculum', 'pageCount', 'fileSizeLabel', 'previewUrl', 'featured',
-          'status', 'sortOrder', 'updatedAt'
+          'status', 'sortOrder', 'durationDays', 'updatedAt'
         ]);
       allow delete: if isValidId(productId) && isAdmin();
 
@@ -2450,7 +2480,7 @@ service cloud.firestore {
             || (
               isSignedIn()
               && (
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId))
+                hasActivePurchase(productId)
                 || (
                   exists(/databases/$(database)/documents/storeProducts/$(productId))
                   && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'
@@ -2476,7 +2506,7 @@ service cloud.firestore {
             || (
               isSignedIn()
               && (
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId))
+                hasActivePurchase(productId)
                 || (
                   exists(/databases/$(database)/documents/storeProducts/$(productId))
                   && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'

@@ -75,6 +75,7 @@ export interface StoreProduct {
   featured: boolean;
   status: StoreProductStatus;
   sortOrder: number;
+  durationDays: number;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }
@@ -120,6 +121,7 @@ export interface StoreOrder {
   adminNote: string;
   couponCode?: string;
   discountBdt?: number;
+  durationDays?: number;
   accessRevoked?: boolean;
   createdAt?: Date | null;
   updatedAt?: Date | null;
@@ -148,6 +150,8 @@ export interface UserPurchase {
   productType: StoreProductType;
   orderId: string;
   amountBdt: number;
+  durationDays?: number;
+  expiresAt?: Date | null;
   grantedBy: string;
   grantedAt?: Date | null;
 }
@@ -436,6 +440,7 @@ function mapProduct(id: string, data: DocumentData): StoreProduct {
     featured: Boolean(data.featured),
     status: data.status === 'published' ? 'published' : 'draft',
     sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 100,
+    durationDays: typeof data.durationDays === 'number' ? data.durationDays : 365,
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
   };
@@ -460,6 +465,7 @@ function mapOrder(id: string, data: DocumentData): StoreOrder {
     adminNote: typeof data.adminNote === 'string' ? data.adminNote : '',
     couponCode: typeof data.couponCode === 'string' && data.couponCode ? data.couponCode : undefined,
     discountBdt: typeof data.discountBdt === 'number' && data.discountBdt > 0 ? data.discountBdt : undefined,
+    durationDays: typeof data.durationDays === 'number' ? data.durationDays : undefined,
     accessRevoked: Boolean(data.accessRevoked),
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
@@ -799,6 +805,7 @@ export interface UpsertStoreProductInput {
   featured: boolean;
   status: StoreProductStatus;
   sortOrder: number;
+  durationDays?: number;
   deliveryUrl?: string;
   deliveryNote?: string;
   storageType?: 'github' | 'link';
@@ -837,6 +844,7 @@ export async function upsertStoreProduct(input: UpsertStoreProductInput): Promis
   );
   const pageCount = Math.max(0, Math.min(5000, Math.round(Number(input.pageCount) || 0)));
   const sortOrder = Math.max(0, Math.min(10000, Math.round(Number(input.sortOrder) || 100)));
+  const durationDays = Math.max(0, Math.min(3650, Math.round(Number(input.durationDays ?? 365))));
   const highlights = input.highlights
     .map((h) => h.trim().slice(0, 120))
     .filter(Boolean)
@@ -868,6 +876,7 @@ export async function upsertStoreProduct(input: UpsertStoreProductInput): Promis
         featured: Boolean(input.featured),
         status: input.status,
         sortOrder,
+        durationDays,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -887,6 +896,7 @@ export async function upsertStoreProduct(input: UpsertStoreProductInput): Promis
         featured: Boolean(input.featured),
         status: input.status,
         sortOrder,
+        durationDays,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1028,6 +1038,8 @@ export async function fetchUserPurchases(uid: string): Promise<UserPurchase[]> {
         productType: data.productType === 'animation_bundle' ? 'animation_bundle' : 'pdf',
         orderId: typeof data.orderId === 'string' ? data.orderId : '',
         amountBdt: typeof data.amountBdt === 'number' ? data.amountBdt : 0,
+        durationDays: typeof data.durationDays === 'number' ? data.durationDays : 365,
+        expiresAt: toDate(data.expiresAt),
         grantedBy: typeof data.grantedBy === 'string' ? data.grantedBy : '',
         grantedAt: toDate(data.grantedAt),
       };
@@ -1035,6 +1047,18 @@ export async function fetchUserPurchases(uid: string): Promise<UserPurchase[]> {
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export function isPurchaseExpired(purchase: UserPurchase): boolean {
+  if (!purchase.expiresAt) return false;
+  return purchase.expiresAt.getTime() < Date.now();
+}
+
+export function getRemainingAccessDays(purchase?: UserPurchase | null): number | null {
+  if (!purchase?.expiresAt) return null;
+  const diffMs = purchase.expiresAt.getTime() - Date.now();
+  if (diffMs <= 0) return 0;
+  return Math.ceil(diffMs / 86400000);
 }
 
 export async function submitStoreOrder(params: {
@@ -1093,6 +1117,7 @@ export async function submitStoreOrder(params: {
       trxId,
       status: 'pending',
       adminNote: '',
+      durationDays: params.product.durationDays ?? 365,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -1147,6 +1172,9 @@ export async function redeemFreeCouponOrder(params: {
   const couponRef = doc(db, 'storeCoupons', cleanCoupon);
   const path = `storeOrders/${orderRef.id}`;
 
+  const durationDays = params.product.durationDays ?? 365;
+  const expiresAt = durationDays > 0 ? Timestamp.fromDate(new Date(Date.now() + durationDays * 86400000)) : null;
+
   try {
     const batch = writeBatch(db);
     batch.set(orderRef, {
@@ -1164,6 +1192,7 @@ export async function redeemFreeCouponOrder(params: {
       adminNote: '',
       couponCode: cleanCoupon,
       discountBdt: Math.max(0, Math.round(params.product.priceBdt || 0)),
+      durationDays,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       reviewedAt: serverTimestamp(),
@@ -1175,6 +1204,8 @@ export async function redeemFreeCouponOrder(params: {
       orderId: orderRef.id,
       amountBdt: 0,
       couponCode: cleanCoupon,
+      durationDays,
+      expiresAt,
       grantedBy: user.uid,
       grantedAt: serverTimestamp(),
     });
@@ -1242,10 +1273,22 @@ export async function fetchAllStoreOrdersAdmin(): Promise<StoreOrder[]> {
   }
 }
 
-export async function approveStoreOrder(order: StoreOrder, adminNote = ''): Promise<void> {
+export async function approveStoreOrder(
+  order: StoreOrder,
+  adminNote = '',
+  fallbackDurationDays?: number,
+): Promise<void> {
   const admin = auth.currentUser;
   if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
   const path = `storeOrders/${order.id}`;
+  const rawDuration =
+    typeof order.durationDays === 'number'
+      ? order.durationDays
+      : typeof fallbackDurationDays === 'number'
+        ? fallbackDurationDays
+        : 365;
+  const durationDays = Math.max(0, Math.min(3650, Math.round(rawDuration)));
+  const expiresAt = durationDays > 0 ? Timestamp.fromDate(new Date(Date.now() + durationDays * 86400000)) : null;
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'storeOrders', order.id), {
@@ -1260,6 +1303,8 @@ export async function approveStoreOrder(order: StoreOrder, adminNote = ''): Prom
       productType: order.productType,
       orderId: order.id,
       amountBdt: order.amountBdt,
+      durationDays,
+      expiresAt,
       grantedBy: admin.uid,
       grantedAt: serverTimestamp(),
     });
@@ -1305,6 +1350,8 @@ export async function grantFreeOrManualPurchase(params: {
   if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
   const uid = params.targetUid.trim();
   const path = `users/${uid}/purchases/${params.product.id}`;
+  const durationDays = Math.max(0, Math.min(3650, Math.round(params.product.durationDays ?? 365)));
+  const expiresAt = durationDays > 0 ? Timestamp.fromDate(new Date(Date.now() + durationDays * 86400000)) : null;
   try {
     await setDoc(doc(db, 'users', uid, 'purchases', params.product.id), {
       productId: params.product.id,
@@ -1312,6 +1359,8 @@ export async function grantFreeOrManualPurchase(params: {
       productType: params.product.type,
       orderId: (params.orderId || 'manual_grant').slice(0, 128),
       amountBdt: params.product.priceBdt,
+      durationDays,
+      expiresAt,
       grantedBy: admin.uid,
       grantedAt: serverTimestamp(),
     });
@@ -1332,6 +1381,7 @@ export async function revokeUserPurchase(targetUid: string, productId: string): 
 export async function toggleOrderAccessRevoked(
   order: StoreOrder,
   revoke: boolean,
+  fallbackDurationDays?: number,
 ): Promise<void> {
   const admin = auth.currentUser;
   if (!admin) throw new Error('অ্যাডমিন লগইন প্রয়োজন');
@@ -1347,12 +1397,25 @@ export async function toggleOrderAccessRevoked(
     if (revoke) {
       batch.delete(purchaseRef);
     } else {
+      const rawDuration =
+        typeof order.durationDays === 'number'
+          ? order.durationDays
+          : typeof fallbackDurationDays === 'number'
+            ? fallbackDurationDays
+            : 365;
+      const durationDays = Math.max(0, Math.min(3650, Math.round(rawDuration)));
+      const expiresAt =
+        durationDays > 0
+          ? Timestamp.fromDate(new Date(Date.now() + durationDays * 86400000))
+          : null;
       const restorePayload: Record<string, unknown> = {
         productId: order.productId,
         productTitle: order.productTitle.slice(0, 140),
         productType: order.productType,
         orderId: order.id,
         amountBdt: order.amountBdt,
+        durationDays,
+        expiresAt,
         grantedBy: admin.uid,
         grantedAt: serverTimestamp(),
       };

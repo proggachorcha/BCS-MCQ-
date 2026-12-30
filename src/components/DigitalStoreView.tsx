@@ -38,7 +38,9 @@ import {
   fetchUserPurchases,
   formatFileSizeLabel,
   getDiscountPercent,
+  getRemainingAccessDays,
   getStoreProductTotalLessons,
+  isPurchaseExpired,
   isValidHttpsUrl,
   redeemFreeCouponOrder,
   sanitizeCouponCode,
@@ -287,9 +289,16 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         onRequireLogin();
         return;
       }
+      if (!isAdmin && product.priceBdt > 0) {
+        const match = purchases.find((p) => p.productId === product.id);
+        if (!match || isPurchaseExpired(match)) {
+          onToast('আপনার অ্যাক্সেসের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় আনলক করুন।');
+          return;
+        }
+      }
       setActiveCourse({ product, initialLessonId });
     },
-    [currentUserId, isAdmin, onRequireLogin, onToast],
+    [currentUserId, isAdmin, onRequireLogin, onToast, purchases],
   );
 
   const loadData = useCallback(
@@ -341,9 +350,25 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     }
   }, [tab]);
 
+  const purchaseByProductId = useMemo(() => {
+    const map = new Map<string, UserPurchase>();
+    purchases.forEach((p) => map.set(p.productId, p));
+    return map;
+  }, [purchases]);
+
   const ownedIdSet = useMemo(() => {
     const s = new Set<string>();
-    purchases.forEach((p) => s.add(p.productId));
+    purchases.forEach((p) => {
+      if (!isPurchaseExpired(p)) s.add(p.productId);
+    });
+    return s;
+  }, [purchases]);
+
+  const expiredIdSet = useMemo(() => {
+    const s = new Set<string>();
+    purchases.forEach((p) => {
+      if (isPurchaseExpired(p)) s.add(p.productId);
+    });
     return s;
   }, [purchases]);
 
@@ -564,6 +589,13 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       onToast('ডাউনলোড করতে আগে লগইন করুন');
       onRequireLogin();
       return;
+    }
+    if (!isAdmin && product.priceBdt > 0) {
+      const match = purchaseByProductId.get(product.id);
+      if (!match || isPurchaseExpired(match)) {
+        onToast('এই PDF অ্যাক্সেসের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় আনলক করুন।');
+        return;
+      }
     }
     setPdfBlobUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -913,31 +945,78 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           <strong>নোট:</strong> {order.adminNote}
                         </p>
                       )}
+                      {(() => {
+                        if (order.status !== 'approved' || order.accessRevoked) return null;
+                        const purchase = purchaseByProductId.get(order.productId);
+                        if (!purchase) return null;
+                        if (isPurchaseExpired(purchase)) {
+                          return (
+                            <p className="text-[11px] font-bold text-bad pt-0.5">
+                              মেয়াদ শেষ ({purchase.expiresAt?.toLocaleDateString('bn-BD')})
+                            </p>
+                          );
+                        }
+                        const rem = getRemainingAccessDays(purchase);
+                        if (rem !== null && purchase.expiresAt) {
+                          return (
+                            <p className="text-[11px] font-semibold text-emerald-brand pt-0.5">
+                              মেয়াদ বাকি: {toBanglaDigits(rem)} দিন ({purchase.expiresAt.toLocaleDateString('bn-BD')} পর্যন্ত)
+                            </p>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
 
-                    {order.status === 'approved' && product && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          product.type === 'pdf'
-                            ? void handleOpenPdfDelivery(product)
-                            : handleOpenCourse(product)
-                        }
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
-                      >
-                        {product.type === 'pdf' ? (
-                          <>
-                            <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
-                            PDF খুলুন
-                          </>
-                        ) : (
-                          <>
-                            <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
-                            কোর্স খুলুন
-                          </>
-                        )}
-                      </button>
-                    )}
+                    {order.status === 'approved' && product && (() => {
+                      const purchase = purchaseByProductId.get(order.productId);
+                      const isExpired = Boolean(purchase && isPurchaseExpired(purchase));
+                      const isRevoked = Boolean(order.accessRevoked) || (!isAdmin && product.priceBdt > 0 && !purchase);
+                      if (isExpired && !isAdmin && product.priceBdt > 0) {
+                        return (
+                          <button
+                            type="button"
+                            disabled={!config.storeEnabled}
+                            onClick={() => handleOpenCheckout(product)}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-bad-line bg-bad-bg px-4 py-2.5 text-xs font-bold text-bad hover:brightness-95 transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            মেয়াদ শেষ · পুনরায় নিন
+                          </button>
+                        );
+                      }
+                      if (isRevoked) {
+                        return (
+                          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-bad-line bg-bad-bg px-3.5 py-2 text-xs font-bold text-bad">
+                            <Lock className="h-3.5 w-3.5" />
+                            অ্যাক্সেস বন্ধ
+                          </span>
+                        );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            product.type === 'pdf'
+                              ? void handleOpenPdfDelivery(product)
+                              : handleOpenCourse(product)
+                          }
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
+                        >
+                          {product.type === 'pdf' ? (
+                            <>
+                              <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                              PDF খুলুন
+                            </>
+                          ) : (
+                            <>
+                              <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
+                              কোর্স খুলুন
+                            </>
+                          )}
+                        </button>
+                      );
+                    })()}
                   </article>
                 );
               })}
@@ -973,6 +1052,9 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredProducts.map((product) => {
             const unlocked = isUnlocked(product);
+            const purchase = purchaseByProductId.get(product.id);
+            const expired = !unlocked && expiredIdSet.has(product.id);
+            const remainingDays = unlocked && purchase && !isAdmin && product.priceBdt > 0 ? getRemainingAccessDays(purchase) : null;
             const pendingOrder = pendingOrderByProduct.get(product.id);
             const discountPct = getDiscountPercent(product.priceBdt, product.originalPriceBdt);
             const canPreview = Boolean(product.previewUrl && isValidHttpsUrl(product.previewUrl));
@@ -996,6 +1078,10 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-deep/92 px-2.5 py-1 text-[10.5px] font-bold text-[#f0d07a] shadow-sm backdrop-blur-xs">
                         <Unlock className="h-3 w-3" />
                         {product.priceBdt <= 0 ? 'ফ্রি' : 'আনলকড'}
+                      </span>
+                    ) : expired ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#b91c1c] px-2.5 py-1 text-[10.5px] font-extrabold text-white shadow-sm">
+                        <Clock className="h-3 w-3" /> মেয়াদ শেষ
                       </span>
                     ) : discountPct > 0 ? (
                       <span className="inline-flex items-center gap-1 rounded-lg bg-[#b91c1c] px-2 py-0.5 text-[10.5px] font-extrabold text-white shadow-sm">
@@ -1024,6 +1110,12 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                         {product.fileSizeLabel ? ` · ${product.fileSizeLabel}` : ''}
                       </span>
                     )}
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span>
+                      {product.durationDays === 0
+                        ? 'আজীবন'
+                        : `${toBanglaDigits(product.durationDays ?? 365)} দিন`}
+                    </span>
                   </p>
 
                   <h3 className="mt-1 text-[15.5px] font-extrabold leading-snug text-ink">
@@ -1091,6 +1183,13 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       </div>
                     </div>
 
+                    {unlocked && remainingDays !== null && (
+                      <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-brand">
+                        <Clock className="h-3 w-3" />
+                        মেয়াদ বাকি: {toBanglaDigits(remainingDays)} দিন
+                      </p>
+                    )}
+
                     <div className="mt-2.5 flex gap-2">
                       {unlocked ? (
                         <button
@@ -1131,7 +1230,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white shadow-xs hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
                         >
                           <Lock className="h-3.5 w-3.5 text-[#f0d07a]" />
-                          এখনই নিন
+                          {expired ? 'পুনরায় আনলক করুন' : 'এখনই নিন'}
                         </button>
                       )}
                     </div>
@@ -1180,6 +1279,11 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                         {formatBdt(checkoutProduct.priceBdt)}
                       </strong>
                     )}
+                    <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10.5px] font-bold text-[#f0d07a]">
+                      {checkoutProduct.durationDays === 0
+                        ? 'আজীবন অ্যাক্সেস'
+                        : `মেয়াদ: ${toBanglaDigits(checkoutProduct.durationDays ?? 365)} দিন`}
+                    </span>
                   </p>
                 </div>
                 <button
@@ -1579,6 +1683,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       {detailsProduct && (
         <StoreProductDetailsModal
           product={detailsProduct}
+          purchase={purchaseByProductId.get(detailsProduct.id)}
           unlocked={isUnlocked(detailsProduct)}
           isPending={pendingOrderByProduct.has(detailsProduct.id)}
           storeEnabled={config.storeEnabled}

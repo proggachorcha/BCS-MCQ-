@@ -1350,6 +1350,7 @@
         "featured": { "type": "boolean" },
         "status": { "type": "string", "enum": ["draft", "published"] },
         "sortOrder": { "type": "number" },
+        "durationDays": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1437,6 +1438,7 @@
         "adminNote": { "type": "string", "maxLength": 400 },
         "couponCode": { "type": "string", "maxLength": 24 },
         "discountBdt": { "type": "number" },
+        "durationDays": { "type": "number" },
         "accessRevoked": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
@@ -1470,6 +1472,8 @@
         "orderId": { "type": "string", "maxLength": 128 },
         "amountBdt": { "type": "number" },
         "couponCode": { "type": "string", "maxLength": 24 },
+        "durationDays": { "type": "number" },
+        "expiresAt": { "type": "string", "format": "date-time" },
         "grantedBy": { "type": "string", "maxLength": 128 },
         "grantedAt": { "type": "string", "format": "date-time" }
       },

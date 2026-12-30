@@ -17,14 +17,18 @@ import { toBanglaDigits } from '../lib/bangladesh';
 import { useBackHandler } from '../lib/backNavigation';
 import {
   getDiscountPercent,
+  getRemainingAccessDays,
   getStoreProductTotalLessons,
+  isPurchaseExpired,
   isValidHttpsUrl,
   type StoreProduct,
+  type UserPurchase,
 } from '../lib/storeApi';
 import { ProductPosterCover } from './DigitalStoreView';
 
 interface StoreProductDetailsModalProps {
   product: StoreProduct;
+  purchase?: UserPurchase | null;
   unlocked: boolean;
   isPending: boolean;
   storeEnabled: boolean;
@@ -43,6 +47,7 @@ function formatBdt(amount: number): string {
 
 export const StoreProductDetailsModal: React.FC<StoreProductDetailsModalProps> = ({
   product,
+  purchase,
   unlocked,
   isPending,
   storeEnabled,
@@ -60,6 +65,12 @@ export const StoreProductDetailsModal: React.FC<StoreProductDetailsModalProps> =
   const curriculum = product.curriculum || [];
   const discountPct = getDiscountPercent(product.priceBdt, product.originalPriceBdt);
   const canPreview = Boolean(product.previewUrl && isValidHttpsUrl(product.previewUrl));
+  const expired = Boolean(purchase && isPurchaseExpired(purchase));
+  const remainingDays = unlocked && purchase ? getRemainingAccessDays(purchase) : null;
+  const durationLabel =
+    product.durationDays === 0
+      ? 'আজীবন অ্যাক্সেস'
+      : `${toBanglaDigits(product.durationDays ?? 365)} দিন মেয়াদ`;
 
   return createPortal(
     <div
@@ -102,6 +113,10 @@ export const StoreProductDetailsModal: React.FC<StoreProductDetailsModalProps> =
                 <Unlock className="h-3 w-3" />
                 {product.priceBdt <= 0 ? 'ফ্রি' : 'আনলকড'}
               </span>
+            ) : expired ? (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-[#b91c1c] px-2.5 py-1 text-[10.5px] font-extrabold text-white">
+                <Clock className="h-3 w-3" /> মেয়াদ শেষ
+              </span>
             ) : discountPct > 0 ? (
               <span className="rounded-lg bg-[#b91c1c] px-2 py-0.5 text-[10.5px] font-extrabold text-white">
                 -{toBanglaDigits(discountPct)}%
@@ -127,11 +142,24 @@ export const StoreProductDetailsModal: React.FC<StoreProductDetailsModalProps> =
                     ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
                     : 'PDF ফাইল'}
                 {!isCourse && product.fileSizeLabel ? ` · ${product.fileSizeLabel}` : ''}
+                {` · ${durationLabel}`}
               </span>
             </p>
             <h3 className="mt-1 text-lg sm:text-xl font-extrabold text-ink leading-snug">
               {product.title}
             </h3>
+            {unlocked && remainingDays !== null && purchase?.expiresAt && (
+              <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-emerald-tint/60 px-2.5 py-1 text-[11px] font-bold text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#f0d07a]">
+                <Clock className="h-3.5 w-3.5" />
+                বাকি {toBanglaDigits(remainingDays)} দিন ({purchase.expiresAt.toLocaleDateString('bn-BD')} পর্যন্ত)
+              </p>
+            )}
+            {expired && !unlocked && (
+              <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-bad-line bg-bad-bg px-2.5 py-1 text-[11px] font-bold text-bad">
+                <Clock className="h-3.5 w-3.5" />
+                পূর্বের অ্যাক্সেসের মেয়াদ শেষ হয়েছে — পুনরায় আনলক করুন
+              </p>
+            )}
             {product.description && (
               <p className="mt-2 text-[13px] leading-relaxed text-ink-muted whitespace-pre-wrap">
                 {product.description}
@@ -307,7 +335,7 @@ export const StoreProductDetailsModal: React.FC<StoreProductDetailsModalProps> =
                 className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-deep px-5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
               >
                 <Lock className="h-3.5 w-3.5 text-[#f0d07a]" />
-                এখনই নিন
+                {expired ? 'পুনরায় আনলক করুন' : 'এখনই নিন'}
               </button>
             )}
           </div>

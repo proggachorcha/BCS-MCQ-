@@ -128,6 +128,7 @@ interface ProductDraft {
   featured: boolean;
   status: StoreProductStatus;
   sortOrder: string;
+  durationDays: string;
 }
 
 function emptyDraft(type: StoreProductType = 'animation_bundle'): ProductDraft {
@@ -155,6 +156,7 @@ function emptyDraft(type: StoreProductType = 'animation_bundle'): ProductDraft {
     featured: false,
     status: 'published',
     sortOrder: '10',
+    durationDays: '365',
   };
 }
 
@@ -450,7 +452,12 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
   const handleApprove = async (order: StoreOrder) => {
     setBusyOrderId(order.id);
     try {
-      await approveStoreOrder(order, 'পেমেন্ট যাচাই সম্পন্ন, আনলক করা হয়েছে।');
+      const matchedProduct = products.find((p) => p.id === order.productId);
+      await approveStoreOrder(
+        order,
+        'পেমেন্ট যাচাই সম্পন্ন, আনলক করা হয়েছে।',
+        matchedProduct?.durationDays,
+      );
       onToast(`${order.buyerName}-এর জন্য "${order.productTitle}" আনলক হয়েছে!`);
       await loadAll();
     } catch {
@@ -560,6 +567,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       featured: product.featured,
       status: product.status,
       sortOrder: String(product.sortOrder),
+      durationDays: String(product.durationDays ?? 365),
     });
     setPendingPdfDeletePaths([]);
     setShowPdfLinkFallback(Boolean(deliveryUrl && !githubPdfPath));
@@ -855,6 +863,11 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     setSavingProduct(true);
     try {
       const hasGithubPdf = draft.type === 'pdf' && Boolean(draft.githubPdfPath);
+      const parsedDuration = Number(draft.durationDays);
+      const safeDurationDays =
+        Number.isFinite(parsedDuration) && parsedDuration >= 0
+          ? Math.min(3650, Math.round(parsedDuration))
+          : 365;
       await upsertStoreProduct({
         id: draft.id,
         title: draft.title,
@@ -875,6 +888,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
         featured: draft.featured,
         status: draft.status,
         sortOrder: Number(draft.sortOrder) || 10,
+        durationDays: safeDurationDays,
         storageType: hasGithubPdf ? 'github' : 'link',
         githubPdfPath: hasGithubPdf ? draft.githubPdfPath : '',
         pdfFileName: hasGithubPdf ? draft.pdfFileName : '',
@@ -964,7 +978,8 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     const nextRevoke = !order.accessRevoked;
     setBusyOrderId(order.id);
     try {
-      await toggleOrderAccessRevoked(order, nextRevoke);
+      const matchedProduct = products.find((p) => p.id === order.productId);
+      await toggleOrderAccessRevoked(order, nextRevoke, matchedProduct?.durationDays);
       setOrders((prev) =>
         prev.map((o) => (o.id === order.id ? { ...o, accessRevoked: nextRevoke } : o)),
       );
@@ -1143,6 +1158,10 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       featured: draft.featured,
       status: draft.status,
       sortOrder: Number(draft.sortOrder) || 10,
+      durationDays:
+        Number.isFinite(Number(draft.durationDays)) && Number(draft.durationDays) >= 0
+          ? Math.min(3650, Math.round(Number(draft.durationDays)))
+          : 365,
     }),
     [draft],
   );
@@ -1508,15 +1527,6 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleDeleteOrder(order)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-soft hover:bg-bad-bg hover:text-bad transition-colors cursor-pointer"
-                        aria-label="অর্ডার মুছুন"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
                     </div>
                   </article>
                 );
@@ -1599,6 +1609,25 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                               ({buyer.couponCode})
                             </span>
                           ) : null}
+                          <span className="mx-1.5 text-ink-soft" aria-hidden="true">·</span>
+                          <span className="text-ink-soft">
+                            {(() => {
+                              const d =
+                                typeof buyer.durationDays === 'number'
+                                  ? buyer.durationDays
+                                  : products.find((p) => p.id === buyer.productId)?.durationDays ?? 365;
+                              if (d === 0) return 'আজীবন';
+                              const startMs = buyer.reviewedAt?.getTime() || buyer.createdAt?.getTime();
+                              if (startMs) {
+                                const expDate = new Date(startMs + d * 86400000);
+                                const expiredNow = expDate.getTime() < Date.now();
+                                return expiredNow
+                                  ? 'মেয়াদ শেষ'
+                                  : `মেয়াদ ${expDate.toLocaleDateString('bn-BD')}`;
+                              }
+                              return `${toBanglaDigits(d)} দিন`;
+                            })()}
+                          </span>
                         </p>
                       </div>
                     </div>
@@ -1727,6 +1756,12 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                       : product.pageCount
                         ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
                         : 'PDF নোট'}
+                    {' · '}
+                    <span className="text-ink-soft">
+                      {product.durationDays === 0
+                        ? 'আজীবন'
+                        : `${toBanglaDigits(product.durationDays)} দিন`}
+                    </span>
                   </p>
                   <h4 className="mt-1 text-sm font-extrabold text-ink line-clamp-2">
                     {product.title}
@@ -2471,6 +2506,58 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                     <Unlock className="h-3.5 w-3.5" />
                     {Number(draft.priceBdt) === 0 ? 'ফ্রি চালু' : 'ফ্রি করুন'}
                   </button>
+                </div>
+
+                {/* 3b. Access Duration / Expiry Period */}
+                <div className="rounded-2xl border border-line bg-canvas/45 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                      <Clock className="h-3.5 w-3.5 text-emerald-brand" />
+                      অ্যাক্সেসের মেয়াদ
+                    </label>
+                    <span className="text-[11px] font-bold text-emerald-deep dark:text-[#f0d07a]">
+                      {Number(draft.durationDays) === 0
+                        ? 'আজীবন অ্যাক্সেস'
+                        : `${toBanglaDigits(Math.max(1, Math.round(Number(draft.durationDays) || 365)))} দিন`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: '৩০ দিন', val: '30' },
+                      { label: '৯০ দিন', val: '90' },
+                      { label: '১৮০ দিন', val: '180' },
+                      { label: '১ বছর (৩৬৫)', val: '365' },
+                      { label: 'আজীবন', val: '0' },
+                    ].map((preset) => {
+                      const active = String(Number(draft.durationDays) || 0) === preset.val && draft.durationDays !== '';
+                      return (
+                        <button
+                          key={preset.val}
+                          type="button"
+                          onClick={() => setDraft((d) => ({ ...d, durationDays: preset.val }))}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                            active
+                              ? 'border-emerald-brand bg-emerald-deep text-[#f0d07a]'
+                              : 'border-line bg-surface text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                    <div className="ml-auto flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        value={draft.durationDays}
+                        onChange={(e) => setDraft((d) => ({ ...d, durationDays: e.target.value }))}
+                        aria-label="কাস্টম মেয়াদ (দিন)"
+                        className="w-20 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-bold text-ink outline-none focus:border-emerald-brand tabular-nums"
+                      />
+                      <span className="text-[11px] text-ink-soft">দিন (০ = আজীবন)</span>
+                    </div>
+                  </div>
                 </div>
 
                 {/* 4. Core Content: GitHub PDF Upload/Replace/Download OR HTML Course Lessons */}

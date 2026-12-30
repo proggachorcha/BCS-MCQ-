@@ -68,6 +68,7 @@ import {
 import {
   fetchStoreProducts,
   fetchUserPurchases,
+  isPurchaseExpired,
   type StoreProduct,
 } from '../lib/storeApi';
 
@@ -512,7 +513,9 @@ export const AnimationGalleryModal: React.FC<AnimationGalleryModalProps> = ({
         const nextBundles = products.filter(
           (p) => p.type === 'animation_bundle' && p.animationIds.length > 0,
         );
-        const nextOwned = new Set(ownedList.map((p) => p.productId));
+        const nextOwned = new Set(
+          ownedList.filter((p) => !isPurchaseExpired(p)).map((p) => p.productId),
+        );
         if (!cancelled) {
           bundlesRef.current = nextBundles;
           ownedBundleIdsRef.current = nextOwned;
