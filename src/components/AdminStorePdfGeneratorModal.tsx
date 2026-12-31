@@ -456,7 +456,7 @@ export const AdminStorePdfGeneratorModal: React.FC<AdminStorePdfGeneratorModalPr
 
   return createPortal(
     <div
-      className="no-print fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-[#06150f]/70 p-0 sm:p-4 backdrop-blur-xs"
+      className="no-print fixed inset-0 z-[160] flex items-end sm:items-center justify-center bg-[#06150f]/70 p-0 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="দ্রুত PDF তৈরি ও প্রকাশ"
