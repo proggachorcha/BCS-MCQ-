@@ -2217,5 +2217,43 @@ export async function generateAiStoreDescription(input: {
   };
 }
 
+export interface StoreAutoFillResult {
+  title: string;
+  subtitle: string;
+  topic: string;
+  description: string;
+  highlights: string[];
+  priceBdt: number;
+  originalPriceBdt: number;
+  durationDays: number;
+  seoTags: string;
+}
+
+export async function generateAiStoreAutoFill(input: {
+  mode: 'big_bank' | 'recent_special';
+  mcqCount: number;
+  subjects: string[];
+  sampleQuestions: string[];
+  customHint?: string;
+}): Promise<StoreAutoFillResult> {
+  const headers = await getBearerHeaders(true);
+  const res = await fetch(resolveAiApiUrl('/api/ai/store-autofill'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    autoFill?: StoreAutoFillResult;
+  };
+  if (!res.ok || !data.autoFill) {
+    if (res.status === 404) {
+      throw new Error('AUTOFILL_ROUTE_MISSING');
+    }
+    throw new Error(data.error || 'AI অটো-ফিল করা যায়নি।');
+  }
+  return data.autoFill;
+}
+
 
 

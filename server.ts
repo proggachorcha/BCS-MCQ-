@@ -1536,6 +1536,146 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // 2d. Fast AI Auto-Fill for complete Digital Store PDF packaging (approval flow)
+  app.post('/api/ai/store-autofill', requireOwnerAdmin, async (req: AuthedAdminRequest, res: Response) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'সার্ভারে GEMINI_API_KEY সেট করা নেই।',
+      });
+      return;
+    }
+
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const mode = String(rawBody.mode || 'big_bank').trim() === 'recent_special' ? 'recent_special' : 'big_bank';
+    const mcqCount = Math.max(1, Math.min(1000, Math.round(Number(rawBody.mcqCount) || (mode === 'recent_special' ? 100 : 200))));
+    const subjects = Array.isArray(rawBody.subjects)
+      ? rawBody.subjects.map((s) => String(s ?? '').trim().slice(0, 60)).filter(Boolean).slice(0, 8)
+      : [];
+    const sampleQuestions = Array.isArray(rawBody.sampleQuestions)
+      ? rawBody.sampleQuestions.map((s) => String(s ?? '').trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+      : [];
+    const customHint = String(rawBody.customHint || '').trim().slice(0, 240);
+
+    const systemInstruction = [
+      'You are an expert product packager for a Bangladesh BCS & Government Job study store.',
+      'Return ONLY a single valid JSON object matching the schema.',
+      'All text fields (except seoTags) must be in crisp, polished, natural Bengali suitable for a premium e-book cover and store listing.',
+    ].join(' ');
+
+    const promptText = [
+      `Bundle Type: ${mode === 'recent_special' ? 'Special / Recent Update AI-Curated MCQ PDF' : 'Mega Question Bank MCQ PDF'}`,
+      `Total MCQs: ${mcqCount}`,
+      `Subjects: ${subjects.length > 0 ? subjects.join(', ') : 'সমন্বিত বিসিএস প্রস্তুতি'}`,
+      customHint ? `Admin Focus Note: ${customHint}` : '',
+      sampleQuestions.length > 0 ? `Sample Questions Inside:\n- ${sampleQuestions.join('\n- ')}` : '',
+      'Generate:',
+      '- title: Attractive Bengali PDF book title (max 58 chars, do NOT put random emojis)',
+      '- subtitle: Short cover subtitle (max 68 chars)',
+      '- topic: Concise Bengali category/badge tag (max 32 chars)',
+      '- description: Persuasive 2-sentence Bengali sales description mentioning the MCQ count',
+      '- highlights: Exactly 4 short Bengali bullet points (each max 64 chars)',
+      '- priceBdt: Realistic student-friendly BDT price (50-150 MCQ: 49-99, 200-300 MCQ: 99-149, 400-500 MCQ: 149-199)',
+      '- originalPriceBdt: Discounted comparison price (higher than priceBdt, e.g., 149-399)',
+      '- durationDays: 365',
+      '- seoTags: 5-6 comma-separated search tags',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const responseSchema = {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        subtitle: { type: 'string' },
+        topic: { type: 'string' },
+        description: { type: 'string' },
+        highlights: { type: 'array', items: { type: 'string' } },
+        priceBdt: { type: 'integer' },
+        originalPriceBdt: { type: 'integer' },
+        durationDays: { type: 'integer' },
+        seoTags: { type: 'string' },
+      },
+      required: ['title', 'subtitle', 'topic', 'description', 'highlights', 'priceBdt', 'originalPriceBdt', 'durationDays'],
+    };
+
+    try {
+      const models = [FALLBACK_MODEL, SECONDARY_MODEL];
+      let interaction: { output_text?: string } | null = null;
+      let lastErr: unknown = null;
+      for (const model of models) {
+        try {
+          interaction = await ai.interactions.create({
+            model,
+            input: promptText,
+            system_instruction: systemInstruction,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: responseSchema,
+            },
+            store: false,
+          });
+          if (interaction?.output_text) break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!interaction?.output_text) {
+        throw lastErr || new Error('Empty AI autofill output');
+      }
+
+      const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text, {});
+      const defaultPrice =
+        mcqCount >= 400 ? 179 : mcqCount >= 300 ? 149 : mcqCount >= 200 ? 119 : mcqCount >= 100 ? 79 : 49;
+      const priceBdt = Math.max(0, Math.min(5000, Math.round(Number(parsed.priceBdt) || defaultPrice)));
+      const rawOriginal = Math.round(Number(parsed.originalPriceBdt) || priceBdt * 2);
+      const originalPriceBdt = rawOriginal > priceBdt ? Math.min(10000, rawOriginal) : priceBdt + 80;
+      const durationRaw = Math.round(Number(parsed.durationDays));
+      const durationDays = Number.isFinite(durationRaw) && durationRaw >= 0 ? Math.min(3650, durationRaw) : 365;
+      const highlights = Array.isArray(parsed.highlights)
+        ? parsed.highlights.map((h) => String(h ?? '').trim().slice(0, 90)).filter(Boolean).slice(0, 4)
+        : [];
+
+      const fallbackTitle =
+        mode === 'recent_special'
+          ? `স্পেশাল সাম্প্রতিক ও AI সাজেশন (${mcqCount} MCQ)`
+          : `${subjects[0] || 'বিসিএস সমন্বিত'} মেগা সাজেশন (${mcqCount} MCQ)`;
+
+      res.json({
+        autoFill: {
+          title: String(parsed.title || fallbackTitle).trim().slice(0, 90),
+          subtitle: String(parsed.subtitle || 'বাছাইকৃত প্রশ্ন, নির্ভুল সমাধান ও দ্রুত রিভিশন নোট').trim().slice(0, 110),
+          topic: String(parsed.topic || (mode === 'recent_special' ? 'রিসেন্ট স্পেশাল' : subjects[0] || 'পূর্ণাঙ্গ সাজেশন')).trim().slice(0, 60),
+          description: String(
+            parsed.description ||
+              `মোট ${mcqCount}টি বাছাইকৃত MCQ ও সমাধান সংকলিত প্রিমিয়াম A4 PDF গাইড বই — পরীক্ষার চূড়ান্ত প্রস্তুতিতে সহায়ক।`,
+          )
+            .trim()
+            .slice(0, 800),
+          highlights:
+            highlights.length > 0
+              ? highlights
+              : [
+                  `মোট ${mcqCount}টি বাছাইকৃত MCQ`,
+                  'প্রতিটি প্রশ্নের নির্ভুল সমাধান ও ব্যাখ্যা',
+                  'প্রিন্ট ও মোবাইল রিডিং উপযোগী A4 PDF',
+                  'দ্রুত রিভিশনের জন্য গোছানো সাজেশন',
+                ],
+          priceBdt,
+          originalPriceBdt,
+          durationDays,
+          seoTags: String(parsed.seoTags || 'bcs preparation, bcs pdf, mcq suggestion').trim().slice(0, 300),
+        },
+        generatedAtMs: Date.now(),
+      });
+    } catch (err) {
+      console.error('Store AI autofill error:', err);
+      const mapped = mapGeminiErrorMessage(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // 3. GitHub Pages Game Repository Sync (Strictly Owner-Admin, token stays on server)
   const GITHUB_GAMES_OWNER = (process.env.GITHUB_GAMES_OWNER || 'proggachorcha').trim();
   const GITHUB_GAMES_REPO = (process.env.GITHUB_GAMES_REPO || 'bcs-animations').trim();

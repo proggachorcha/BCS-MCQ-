@@ -642,6 +642,18 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     setEditorError('');
     setShowAdvanced(true);
 
+    const hasAutoPricing =
+      typeof payload.priceBdt === 'number' && Number.isFinite(payload.priceBdt);
+    const safeDurationDays =
+      typeof payload.durationDays === 'number' && Number.isFinite(payload.durationDays)
+        ? Math.max(0, Math.min(3650, Math.round(payload.durationDays)))
+        : 365;
+    const safePrice = hasAutoPricing ? Math.max(0, Math.round(payload.priceBdt!)) : 0;
+    const safeOriginal =
+      typeof payload.originalPriceBdt === 'number' && Number.isFinite(payload.originalPriceBdt)
+        ? Math.max(0, Math.round(payload.originalPriceBdt))
+        : 0;
+
     if (pdfGenSource === 'toolbar') {
       const fresh = emptyDraft('pdf');
       fresh.title = payload.title;
@@ -652,23 +664,35 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       fresh.fileSizeLabel = formatFileSizeLabel(payload.file.size);
       fresh.pdfFileName = payload.file.name;
       fresh.pdfSizeBytes = payload.file.size;
+      if (hasAutoPricing) fresh.priceBdt = String(safePrice);
+      if (safeOriginal > 0) fresh.originalPriceBdt = String(safeOriginal);
+      if (typeof payload.durationDays === 'number') fresh.durationDays = String(safeDurationDays);
       setDraft(fresh);
       setPendingPdfDeletePaths([]);
       setShowPdfLinkFallback(!githubPdfStatus?.configured);
       setAnimPickerQuery('');
-      setEditorOpen(true);
+      // Open editor right away only if we won't auto-publish directly
+      if (!(payload.autoPublish && githubPdfStatus?.configured)) {
+        setEditorOpen(true);
+      }
     } else {
       setDraft((prev) => ({
         ...prev,
         type: 'pdf',
-        title: prev.title.trim() ? prev.title : payload.title,
-        topic: prev.topic.trim() ? prev.topic : payload.topic,
-        description: prev.description.trim() ? prev.description : payload.description,
-        highlightsText: prev.highlightsText.trim()
-          ? prev.highlightsText
-          : payload.highlights.join('\n'),
+        title: payload.autoPublish || !prev.title.trim() ? payload.title : prev.title,
+        topic: payload.autoPublish || !prev.topic.trim() ? payload.topic : prev.topic,
+        description:
+          payload.autoPublish || !prev.description.trim() ? payload.description : prev.description,
+        highlightsText:
+          payload.autoPublish || !prev.highlightsText.trim()
+            ? payload.highlights.join('\n')
+            : prev.highlightsText,
         pageCount: payload.pageCount > 0 ? String(payload.pageCount) : prev.pageCount,
         fileSizeLabel: formatFileSizeLabel(payload.file.size) || prev.fileSizeLabel,
+        priceBdt: hasAutoPricing ? String(safePrice) : prev.priceBdt,
+        originalPriceBdt: safeOriginal > 0 ? String(safeOriginal) : prev.originalPriceBdt,
+        durationDays:
+          typeof payload.durationDays === 'number' ? String(safeDurationDays) : prev.durationDays,
       }));
     }
 
@@ -681,6 +705,40 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
           title: payload.title,
           onProgress: (pct) => setUploadPdfProgress(pct),
         });
+
+        // Direct 1-click publish when approved from the Auto-Fill & Approval Studio toolbar flow
+        if (payload.autoPublish && pdfGenSource === 'toolbar') {
+          await upsertStoreProduct({
+            title: payload.title,
+            type: 'pdf',
+            topic: payload.topic || 'পূর্ণাঙ্গ সাজেশন',
+            description: payload.description,
+            highlights: payload.highlights,
+            priceBdt: safePrice,
+            originalPriceBdt: safeOriginal,
+            coverUrl: '',
+            animationIds: [],
+            pageCount: payload.pageCount > 0 ? payload.pageCount : uploaded.pageCount || 0,
+            fileSizeLabel: formatFileSizeLabel(uploaded.sizeBytes || payload.file.size),
+            previewUrl: '',
+            featured: false,
+            status: 'published',
+            sortOrder: 10,
+            durationDays: safeDurationDays,
+            storageType: 'github',
+            githubPdfPath: uploaded.path,
+            pdfFileName: uploaded.filename,
+            pdfSizeBytes: uploaded.sizeBytes,
+            deliveryUrl: '',
+            deliveryNote: '',
+          });
+          setEditorOpen(false);
+          setSubTab('products');
+          onToast(`"${payload.title}" তৈরি হয়ে সরাসরি স্টোরে পাবলিশ হয়েছে!`);
+          await loadAll();
+          return;
+        }
+
         setDraft((prev) => {
           const prevPath = prev.githubPdfPath;
           if (prevPath && prevPath !== uploaded.path) {
@@ -707,6 +765,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       } catch (err) {
         triggerPdfBlobDownload(payload.file, payload.file.name);
         const msg = err instanceof Error ? err.message : 'GitHub-এ আপলোড করা যায়নি।';
+        setEditorOpen(true);
         setEditorError(`${msg} (তৈরি হওয়া PDF-টি ডাউনলোড করে দেওয়া হয়েছে)`);
         onToast('PDF ডাউনলোড হয়েছে — GitHub-এ আপলোড করতে পারেননি, লিংক বা পুনরায় আপলোড করুন।');
       } finally {
@@ -716,7 +775,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
     } else {
       triggerPdfBlobDownload(payload.file, payload.file.name);
       onToast(
-        'PDF তৈরি ও ডাউনলোড হয়েছে! প্রোডাক্টের তথ্য পূরণ করা আছে — GitHub টোকেন সেট করলে সরাসরি আপলোডও হবে।',
+        'PDF তৈরি ও ডাউনলোড হয়েছে এবং সব তথ্য অটো-ফিল করা আছে! ফাইল/লিংক দিয়ে পাবলিশ করুন।',
       );
     }
   };
