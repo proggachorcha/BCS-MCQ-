@@ -282,8 +282,8 @@ function renderStoreCoverDataUrl(opts: {
 }): string {
   const pal = getPalette(opts.theme);
   const canvas = document.createElement('canvas');
-  // 1.75x on 1654x2339 gives crisp 350 DPI A4 while staying safely below iOS Safari's 16.7 MP canvas cap
-  const scale = 1.75;
+  // 1.5x on 1654x2339 gives crisp 300 DPI A4 cover
+  const scale = 1.5;
   canvas.width = Math.round(opts.W * scale);
   canvas.height = Math.round(opts.H * scale);
   const ctx = canvas.getContext('2d')!;
@@ -380,7 +380,7 @@ function renderStoreCoverDataUrl(opts: {
   ctx.font = '700 22px "Noto Sans Bengali", sans-serif';
   ctx.fillText(`ডিজিটাল স্টোর বিশেষ প্রকাশনা · ${yearBn}`, opts.W / 2, opts.H - 145);
 
-  const dataUrl = canvas.toDataURL('image/png');
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
   canvas.width = 0;
   canvas.height = 0;
   return dataUrl;
@@ -479,10 +479,15 @@ export async function buildStoreBankGuidePdfFile(
     footerLine: authorLabel,
     theme,
   });
-  doc.addImage(coverUrl, 'PNG', 0, 0, 210, 297, undefined, 'MEDIUM');
+  doc.addImage(coverUrl, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+
+  // Adaptive crisp DPI & JPEG quality keeps text sharp when zoomed while staying well under upload limits
+  const scale =
+    totalCount > 350 ? 1.15 : totalCount > 250 ? 1.25 : totalCount > 150 ? 1.35 : 1.45;
+  const pageJpegQuality =
+    totalCount > 350 ? 0.72 : totalCount > 250 ? 0.76 : totalCount > 150 ? 0.8 : 0.84;
 
   const pageCanvas = document.createElement('canvas');
-  const scale = 1.75;
   pageCanvas.width = Math.round(W * scale);
   pageCanvas.height = Math.round(H * scale);
   const ctx = pageCanvas.getContext('2d')!;
@@ -503,9 +508,9 @@ export async function buildStoreBankGuidePdfFile(
   };
 
   const commitCurrentPage = async (label: string) => {
-    const png = pageCanvas.toDataURL('image/png');
+    const jpeg = pageCanvas.toDataURL('image/jpeg', pageJpegQuality);
     doc.addPage('a4', 'portrait');
-    doc.addImage(png, 'PNG', 0, 0, 210, 297, undefined, 'MEDIUM');
+    doc.addImage(jpeg, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
     onProgress?.(pageNum, label);
     await yieldToUi();
     if (signal?.aborted) throw new Error('cancelled');
@@ -860,10 +865,10 @@ export async function buildStoreEbookPdfFile(
     footerLine: authorLabel,
     theme,
   });
-  doc.addImage(coverUrl, 'PNG', 0, 0, 210, 297, undefined, 'MEDIUM');
+  doc.addImage(coverUrl, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
 
   const pageCanvas = document.createElement('canvas');
-  const scale = 1.75;
+  const scale = 1.45;
   pageCanvas.width = Math.round(W * scale);
   pageCanvas.height = Math.round(H * scale);
   const ctx = pageCanvas.getContext('2d')!;
@@ -890,9 +895,9 @@ export async function buildStoreEbookPdfFile(
   };
 
   const commitCurrentPage = async (label: string) => {
-    const png = pageCanvas.toDataURL('image/png');
+    const jpeg = pageCanvas.toDataURL('image/jpeg', 0.84);
     doc.addPage('a4', 'portrait');
-    doc.addImage(png, 'PNG', 0, 0, 210, 297, undefined, 'MEDIUM');
+    doc.addImage(jpeg, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
     onProgress?.(pageNum, label);
     await yieldToUi();
     if (signal?.aborted) throw new Error('cancelled');
