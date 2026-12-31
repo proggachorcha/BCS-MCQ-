@@ -595,23 +595,61 @@ async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
 
-  // CORS middleware for seamless cross-origin requests from GitHub Pages and AI Studio domains
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const origin = req.headers.origin;
-    if (origin) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-    } else {
-      res.setHeader('Access-Control-Allow-Origin', '*');
+  // Strict CORS allowlist (never emit wildcard * with credentials or on authenticated endpoints)
+  const EXACT_ALLOWED_ORIGINS = new Set<string>([
+    'https://proggachorcha.github.io',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]);
+  const envAppUrl = (process.env.APP_URL || '').trim();
+  if (envAppUrl) {
+    try {
+      EXACT_ALLOWED_ORIGINS.add(new URL(envAppUrl).origin);
+    } catch {
+      // Ignore malformed APP_URL
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  }
+
+  function isAllowedCorsOrigin(origin: string, req: Request): boolean {
+    if (EXACT_ALLOWED_ORIGINS.has(origin)) return true;
+    try {
+      const parsed = new URL(origin);
+      const reqHost = (req.headers.host || '').split(':')[0].toLowerCase();
+      if (reqHost && parsed.hostname.toLowerCase() === reqHost) return true;
+      if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase().endsWith('.run.app')) {
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    res.setHeader('Vary', 'Origin');
+
+    const allowed = origin ? isAllowedCorsOrigin(origin, req) : false;
+    if (origin && allowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, Accept, X-Requested-With, Cache-Control, Pragma, Origin',
+      'Content-Type, Authorization, Accept, Range, X-Requested-With, Cache-Control, Pragma, Origin, X-Pdf-Filename',
     );
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Content-Disposition, Content-Length, Content-Range, Accept-Ranges',
+    );
     res.setHeader('Access-Control-Max-Age', '86400');
 
     if (req.method === 'OPTIONS') {
+      if (origin && !allowed) {
+        res.status(403).json({ error: 'অননুমোদিত অরিজিন।' });
+        return;
+      }
       res.sendStatus(204);
       return;
     }
@@ -1867,30 +1905,155 @@ async function startServer(): Promise<void> {
     return { ok: true, id: created.id, uploadBaseUrl };
   }
 
+  const SAFE_RANGE_HEADER_RE = /^bytes=\d*-\d*$/;
+  const PDF_TICKET_RE = /^[A-Za-z0-9_-]{24,64}$/;
+  const PDF_TICKET_TTL_MS = 5 * 60 * 1000;
+  const MAX_PDF_TICKETS = 500;
+
+  interface PdfStreamTicketRecord {
+    uid: string;
+    productId: string;
+    rawRef: string;
+    releaseLookup?: { tag: string; filename: string };
+    downloadName: string;
+    inline: boolean;
+    expiresAt: number;
+  }
+
+  const pdfStreamTickets = new Map<string, PdfStreamTicketRecord>();
+
+  function pruneExpiredPdfTickets(now = Date.now()): void {
+    for (const [key, val] of pdfStreamTickets.entries()) {
+      if (val.expiresAt <= now) {
+        pdfStreamTickets.delete(key);
+      }
+    }
+    if (pdfStreamTickets.size > MAX_PDF_TICKETS) {
+      const sorted = Array.from(pdfStreamTickets.entries()).sort(
+        (a, b) => a[1].expiresAt - b[1].expiresAt,
+      );
+      const excess = pdfStreamTickets.size - MAX_PDF_TICKETS;
+      for (let i = 0; i < excess; i++) {
+        pdfStreamTickets.delete(sorted[i][0]);
+      }
+    }
+  }
+
+  function parsePrivateGithubUrlForCfg(
+    rawUrl: string,
+    cfg: { owner: string; repo: string; folder: string },
+  ): { rawRef?: string; releaseLookup?: { tag: string; filename: string }; filename?: string } | null {
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed.startsWith('https://')) return null;
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.toLowerCase();
+      const parts = u.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
+      const ownerLc = cfg.owner.toLowerCase();
+      const repoLc = cfg.repo.toLowerCase();
+
+      if (host === 'raw.githubusercontent.com' && parts.length >= 4) {
+        if (parts[0].toLowerCase() !== ownerLc || parts[1].toLowerCase() !== repoLc) return null;
+        // /<owner>/<repo>/<branch>/<path...>
+        const relPath = parts.slice(3).join('/');
+        const safePath = sanitizePdfRelativePath(relPath, cfg.folder);
+        if (!safePath) return null;
+        return { rawRef: safePath, filename: path.basename(safePath) };
+      }
+
+      if (host === 'github.com' && parts.length >= 5) {
+        if (parts[0].toLowerCase() !== ownerLc || parts[1].toLowerCase() !== repoLc) return null;
+        // /<owner>/<repo>/releases/download/<tag>/<filename>
+        if (parts[2] === 'releases' && parts[3] === 'download' && parts.length >= 6) {
+          const tag = parts[4];
+          const fname = sanitizePdfFilename(parts.slice(5).join('/'));
+          if (!SAFE_RELEASE_TAG_RE.test(tag) || !fname) return null;
+          return { releaseLookup: { tag, filename: fname }, filename: fname };
+        }
+        // /<owner>/<repo>/blob/<branch>/<path...> or /raw/<branch>/<path...>
+        if ((parts[2] === 'blob' || parts[2] === 'raw') && parts.length >= 5) {
+          const relPath = parts.slice(4).join('/');
+          const safePath = sanitizePdfRelativePath(relPath, cfg.folder);
+          if (!safePath) return null;
+          return { rawRef: safePath, filename: path.basename(safePath) };
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function resolveReleaseAssetIdByTag(
+    cfg: { token: string; owner: string; repo: string },
+    tag: string,
+    filename: string,
+  ): Promise<string | null> {
+    if (!SAFE_RELEASE_TAG_RE.test(tag)) return null;
+    const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/tags/${encodeURIComponent(tag)}`;
+    const tagRes = await fetch(url, {
+      method: 'GET',
+      headers: githubHeaders(cfg.token),
+    });
+    if (!tagRes.ok) return null;
+    const data = (await tagRes.json()) as {
+      assets?: Array<{ id?: number; name?: string }>;
+    };
+    const match = (data.assets || []).find(
+      (a) => typeof a.id === 'number' && String(a.name || '').toLowerCase() === filename.toLowerCase(),
+    );
+    return match?.id ? String(match.id) : null;
+  }
+
+  function extractSafeRangeHeader(req: Request): string | null {
+    const raw = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    if (!raw || !SAFE_RANGE_HEADER_RE.test(raw)) return null;
+    return raw;
+  }
+
   async function pipeFetchResponseAsPdf(
     ghRes: globalThis.Response,
     downloadName: string,
     inline: boolean,
+    req: Request,
     res: Response,
   ): Promise<void> {
     if (ghRes.status === 404) {
-      res.status(404).json({ error: 'GitHub স্টোরেজে PDF ফাইলটি খুঁজে পাওয়া যায়নি।' });
+      res.status(404).json({ error: 'PDF ফাইলটি স্টোরেজে খুঁজে পাওয়া যায়নি।' });
       return;
     }
-    if (!ghRes.ok || !ghRes.body) {
-      res.status(502).json({ error: 'GitHub থেকে PDF ফাইলটি আনা যায়নি।' });
+    if (ghRes.status === 416) {
+      res.status(416).end();
+      return;
+    }
+    if (!ghRes.ok || (!ghRes.body && req.method !== 'HEAD')) {
+      res.status(502).json({ error: 'সুরক্ষিত স্টোরেজ থেকে PDF ফাইলটি আনা যায়নি।' });
       return;
     }
 
-    res.setHeader('Content-Type', 'application/pdf');
     const contentLen = ghRes.headers.get('content-length');
+    const contentRange = ghRes.headers.get('content-range');
+    const statusCode = ghRes.status === 206 && contentRange ? 206 : 200;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Accept-Ranges', 'bytes');
     if (contentLen && /^\d+$/.test(contentLen)) {
       res.setHeader('Content-Length', contentLen);
     }
+    if (statusCode === 206 && contentRange) {
+      res.setHeader('Content-Range', contentRange);
+    }
     res.setHeader('Content-Disposition', buildContentDisposition(downloadName, inline));
-    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.status(200);
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.status(statusCode);
+
+    if (req.method === 'HEAD' || !ghRes.body) {
+      res.end();
+      return;
+    }
 
     const nodeStream = Readable.fromWeb(ghRes.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>);
     await pipeline(nodeStream, res);
@@ -1901,21 +2064,39 @@ async function startServer(): Promise<void> {
     rawRef: string,
     downloadName: string,
     inline: boolean,
+    req: Request,
     res: Response,
+    releaseLookup?: { tag: string; filename: string },
   ): Promise<void> {
-    const releaseRef = parseReleaseAssetRef(rawRef);
+    const safeRange = extractSafeRangeHeader(req);
+    const extraRangeHeaders: Record<string, string> = safeRange ? { Range: safeRange } : {};
+
+    let effectiveRef = rawRef;
+    if (!effectiveRef && releaseLookup) {
+      const assetId = await resolveReleaseAssetIdByTag(cfg, releaseLookup.tag, releaseLookup.filename);
+      if (!assetId) {
+        res.status(404).json({ error: 'PDF ফাইলটি স্টোরেজে খুঁজে পাওয়া যায়নি।' });
+        return;
+      }
+      effectiveRef = `release:${assetId}:${releaseLookup.filename}`;
+    }
+
+    const releaseRef = parseReleaseAssetRef(effectiveRef);
     if (releaseRef) {
       const assetUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${encodeURIComponent(releaseRef.assetId)}`;
       const ghRes = await fetch(assetUrl, {
         method: 'GET',
-        headers: githubHeaders(cfg.token, 'application/octet-stream'),
+        headers: {
+          ...githubHeaders(cfg.token, 'application/octet-stream'),
+          ...extraRangeHeaders,
+        },
         redirect: 'follow',
       });
-      await pipeFetchResponseAsPdf(ghRes, downloadName || releaseRef.filename, inline, res);
+      await pipeFetchResponseAsPdf(ghRes, downloadName || releaseRef.filename, inline, req, res);
       return;
     }
 
-    const safePath = sanitizePdfRelativePath(rawRef, cfg.folder);
+    const safePath = sanitizePdfRelativePath(effectiveRef, cfg.folder);
     if (!safePath) {
       res.status(400).json({ error: 'অবৈধ PDF ফাইলের নাম।' });
       return;
@@ -1924,9 +2105,91 @@ async function startServer(): Promise<void> {
     const apiUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(cfg.branch)}`;
     const ghRes = await fetch(apiUrl, {
       method: 'GET',
-      headers: githubHeaders(cfg.token, 'application/vnd.github.raw+json'),
+      headers: {
+        ...githubHeaders(cfg.token, 'application/vnd.github.raw+json'),
+        ...extraRangeHeaders,
+      },
     });
-    await pipeFetchResponseAsPdf(ghRes, downloadName || path.basename(safePath), inline, res);
+    await pipeFetchResponseAsPdf(ghRes, downloadName || path.basename(safePath), inline, req, res);
+  }
+
+  async function verifyActiveProductDelivery(
+    productId: string,
+    idToken: string,
+    cfg: { owner: string; repo: string; folder: string },
+  ): Promise<
+    | {
+        ok: true;
+        rawRef: string;
+        releaseLookup?: { tag: string; filename: string };
+        downloadName: string;
+      }
+    | { ok: false; status: number; error: string }
+  > {
+    if (!FIREBASE_CFG.projectId || !idToken) {
+      return { ok: false, status: 401, error: 'অনুমোদন যাচাই করা যায়নি। আবার লগইন করুন।' };
+    }
+
+    // Strictly verify login & active (non-expired, non-revoked) purchase through Firestore security rules using caller's own ID token
+    const fsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_CFG.projectId)}/databases/${encodeURIComponent(FIREBASE_CFG.firestoreDatabaseId)}/documents/storeProducts/${encodeURIComponent(productId)}/delivery/main`;
+    const fsRes = await fetch(fsUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+
+    if (fsRes.status === 403 || fsRes.status === 401) {
+      return { ok: false, status: 403, error: 'এই PDF দেখার বা ডাউনলোড করার অনুমতি আপনার নেই।' };
+    }
+    if (fsRes.status === 404) {
+      return { ok: false, status: 404, error: 'এই PDF ফাইলটি এখনো যুক্ত করা হয়নি।' };
+    }
+    if (!fsRes.ok) {
+      return { ok: false, status: 502, error: 'অ্যাক্সেস যাচাই করতে সমস্যা হয়েছে।' };
+    }
+
+    const docJson = (await fsRes.json()) as {
+      fields?: {
+        githubPdfPath?: { stringValue?: string };
+        pdfFileName?: { stringValue?: string };
+        downloadUrl?: { stringValue?: string };
+      };
+    };
+
+    const candidateRef =
+      docJson.fields?.githubPdfPath?.stringValue ||
+      docJson.fields?.pdfFileName?.stringValue ||
+      '';
+    const releaseRef = parseReleaseAssetRef(candidateRef);
+    const legacyPath = releaseRef ? null : sanitizePdfRelativePath(candidateRef, cfg.folder);
+
+    if (releaseRef || legacyPath) {
+      const downloadName =
+        sanitizePdfFilename(docJson.fields?.pdfFileName?.stringValue) ||
+        (releaseRef ? releaseRef.filename : path.basename(legacyPath || 'note.pdf'));
+      return {
+        ok: true,
+        rawRef: releaseRef ? candidateRef.trim() : (legacyPath as string),
+        downloadName,
+      };
+    }
+
+    // Fallback: if an admin previously stored a private GitHub URL in downloadUrl, resolve it strictly server-side
+    const fallbackUrl = docJson.fields?.downloadUrl?.stringValue || '';
+    const parsedGh = parsePrivateGithubUrlForCfg(fallbackUrl, cfg);
+    if (parsedGh && (parsedGh.rawRef || parsedGh.releaseLookup)) {
+      const downloadName =
+        sanitizePdfFilename(docJson.fields?.pdfFileName?.stringValue) ||
+        parsedGh.filename ||
+        'note.pdf';
+      return {
+        ok: true,
+        rawRef: parsedGh.rawRef || '',
+        releaseLookup: parsedGh.releaseLookup,
+        downloadName,
+      };
+    }
+
+    return { ok: false, status: 404, error: 'এই প্রোডাক্টে কোনো সুরক্ষিত PDF ফাইল পাওয়া যায়নি।' };
   }
 
   app.get('/api/github/pdfs/status', requireOwnerAdmin, (_req: AuthedAdminRequest, res: Response) => {
@@ -2198,11 +2461,138 @@ async function startServer(): Promise<void> {
     const downloadName = releaseRef ? releaseRef.filename : path.basename(legacyPath || 'note.pdf');
     const inline = req.query.mode === 'preview';
     try {
-      await streamGithubPdfToResponse(cfg, rawRef, downloadName, inline, res);
+      await streamGithubPdfToResponse(cfg, rawRef, downloadName, inline, req, res);
     } catch (err) {
       console.error('GitHub PDF admin download error:', err);
       if (!res.headersSent) {
         res.status(502).json({ error: 'PDF ফাইলটি ডাউনলোড করা যায়নি।' });
+      }
+    }
+  });
+
+  // Short-lived opaque stream ticket for mobile-native PDF viewing & download (never leaks GitHub URL or token)
+  app.post('/api/github/pdfs/ticket', requireSignedInUser, async (req: AuthedUserRequest, res: Response) => {
+    const cfg = getGithubPdfConfig();
+    if (!cfg) {
+      res.status(503).json({
+        error: 'PDF স্টোরেজ সার্ভার এখনো কনফিগার করা হয়নি।',
+      });
+      return;
+    }
+
+    const productId = String(req.body?.productId || '').trim();
+    if (!SAFE_PRODUCT_ID_RE.test(productId)) {
+      res.status(400).json({ error: 'অবৈধ প্রোডাক্ট আইডি।' });
+      return;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+    const idToken = match?.[1]?.trim() || '';
+
+    try {
+      const verified = await verifyActiveProductDelivery(productId, idToken, cfg);
+      if (!verified.ok) {
+        res.status(verified.status).json({ error: verified.error });
+        return;
+      }
+
+      pruneExpiredPdfTickets();
+      const ticket = crypto.randomBytes(24).toString('base64url');
+      const inline = req.body?.mode === 'preview';
+      pdfStreamTickets.set(ticket, {
+        uid: req.userUid || '',
+        productId,
+        rawRef: verified.rawRef,
+        releaseLookup: verified.releaseLookup,
+        downloadName: verified.downloadName,
+        inline,
+        expiresAt: Date.now() + PDF_TICKET_TTL_MS,
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({
+        ticket,
+        streamPath: `/api/github/pdfs/stream/${ticket}`,
+        filename: verified.downloadName,
+        expiresInSec: Math.round(PDF_TICKET_TTL_MS / 1000),
+      });
+    } catch (err) {
+      console.error('GitHub PDF ticket error:', err);
+      res.status(502).json({ error: 'PDF স্ট্রিম লিংক তৈরি করা যায়নি।' });
+    }
+  });
+
+  app.get('/api/github/pdfs/stream/:ticket', async (req: Request, res: Response) => {
+    const ticket = String(req.params.ticket || '').trim();
+    if (!PDF_TICKET_RE.test(ticket)) {
+      res.status(404).json({ error: 'অবৈধ PDF লিংক।' });
+      return;
+    }
+
+    const record = pdfStreamTickets.get(ticket);
+    if (!record || record.expiresAt <= Date.now()) {
+      if (record) pdfStreamTickets.delete(ticket);
+      res.status(410).json({ error: 'PDF লিংকটির মেয়াদ শেষ হয়েছে। আবার চেষ্টা করুন।' });
+      return;
+    }
+
+    const cfg = getGithubPdfConfig();
+    if (!cfg) {
+      res.status(503).json({ error: 'PDF স্টোরেজ সার্ভার এখনো কনফিগার করা হয়নি।' });
+      return;
+    }
+
+    const inline = req.query.dl === '1' ? false : record.inline;
+    try {
+      await streamGithubPdfToResponse(
+        cfg,
+        record.rawRef,
+        record.downloadName,
+        inline,
+        req,
+        res,
+        record.releaseLookup,
+      );
+    } catch (err) {
+      console.error('GitHub PDF ticket stream error:', err);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'PDF ফাইলটি আনতে সমস্যা হয়েছে।' });
+      }
+    }
+  });
+
+  app.head('/api/github/pdfs/stream/:ticket', async (req: Request, res: Response) => {
+    const ticket = String(req.params.ticket || '').trim();
+    if (!PDF_TICKET_RE.test(ticket)) {
+      res.sendStatus(404);
+      return;
+    }
+    const record = pdfStreamTickets.get(ticket);
+    if (!record || record.expiresAt <= Date.now()) {
+      if (record) pdfStreamTickets.delete(ticket);
+      res.sendStatus(410);
+      return;
+    }
+    const cfg = getGithubPdfConfig();
+    if (!cfg) {
+      res.sendStatus(503);
+      return;
+    }
+    const inline = req.query.dl === '1' ? false : record.inline;
+    try {
+      await streamGithubPdfToResponse(
+        cfg,
+        record.rawRef,
+        record.downloadName,
+        inline,
+        req,
+        res,
+        record.releaseLookup,
+      );
+    } catch {
+      if (!res.headersSent) {
+        res.sendStatus(502);
       }
     }
   });
@@ -2225,54 +2615,24 @@ async function startServer(): Promise<void> {
     const authHeader = req.headers.authorization || '';
     const match = /^Bearer\s+(.+)$/i.exec(authHeader);
     const idToken = match?.[1]?.trim() || '';
-    if (!FIREBASE_CFG.projectId || !idToken) {
-      res.status(401).json({ error: 'অনুমোদন যাচাই করা যায়নি।' });
-      return;
-    }
 
     try {
-      // Strictly verify access through Firestore security rules using caller's own ID token
-      const fsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_CFG.projectId)}/databases/${encodeURIComponent(FIREBASE_CFG.firestoreDatabaseId)}/documents/storeProducts/${encodeURIComponent(productId)}/delivery/main`;
-      const fsRes = await fetch(fsUrl, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-
-      if (fsRes.status === 403 || fsRes.status === 401) {
-        res.status(403).json({ error: 'এই PDF দেখার বা ডাউনলোড করার অনুমতি আপনার নেই।' });
-        return;
-      }
-      if (fsRes.status === 404) {
-        res.status(404).json({ error: 'এই PDF ফাইলটি এখনো যুক্ত করা হয়নি।' });
-        return;
-      }
-      if (!fsRes.ok) {
-        res.status(502).json({ error: 'অ্যাক্সেস যাচাই করতে সমস্যা হয়েছে।' });
+      const verified = await verifyActiveProductDelivery(productId, idToken, cfg);
+      if (!verified.ok) {
+        res.status(verified.status).json({ error: verified.error });
         return;
       }
 
-      const docJson = (await fsRes.json()) as {
-        fields?: {
-          githubPdfPath?: { stringValue?: string };
-          pdfFileName?: { stringValue?: string };
-        };
-      };
-      const rawRef =
-        docJson.fields?.githubPdfPath?.stringValue ||
-        docJson.fields?.pdfFileName?.stringValue ||
-        '';
-      const releaseRef = parseReleaseAssetRef(rawRef);
-      const legacyPath = releaseRef ? null : sanitizePdfRelativePath(rawRef, cfg.folder);
-      if (!releaseRef && !legacyPath) {
-        res.status(404).json({ error: 'এই প্রোডাক্টে কোনো GitHub PDF ফাইল পাওয়া যায়নি।' });
-        return;
-      }
-
-      const downloadName =
-        sanitizePdfFilename(docJson.fields?.pdfFileName?.stringValue) ||
-        (releaseRef ? releaseRef.filename : path.basename(legacyPath || 'note.pdf'));
       const inline = req.query.mode === 'preview';
-      await streamGithubPdfToResponse(cfg, rawRef, downloadName, inline, res);
+      await streamGithubPdfToResponse(
+        cfg,
+        verified.rawRef,
+        verified.downloadName,
+        inline,
+        req,
+        res,
+        verified.releaseLookup,
+      );
     } catch (err) {
       console.error('GitHub PDF buyer download error:', err);
       if (!res.headersSent) {

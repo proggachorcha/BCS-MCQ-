@@ -2688,7 +2688,7 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                               : 'এখানে ক্লিক করে .pdf ফাইল নির্বাচন করুন'}
                           </span>
                           <span className="text-[10px] text-ink-soft">
-                            (সার্ভারে GITHUB_PDF_TOKEN বা GITHUB_GAMES_TOKEN প্রয়োজন)
+                            (রিপো private থাকবে; সার্ভারে GITHUB_PDF_TOKEN বা GITHUB_GAMES_TOKEN দিয়ে stream হবে)
                           </span>
                           <input
                             type="file"

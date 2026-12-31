@@ -2015,119 +2015,118 @@ export async function deletePdfFromGithub(pathOrFilename: string): Promise<void>
   }
 }
 
-export function getDirectGithubPdfUrl(pathOrRef: string): string {
-  const clean = (pathOrRef || '').trim();
-  if (!clean) return '';
-  if (/^https?:\/\//i.test(clean)) return clean;
-  const m = /^release:\d+:(.+)$/i.exec(clean);
-  if (m && m[1]) {
-    const filename = m[1].trim();
-    return `https://github.com/proggachorcha/bcs-animations/releases/download/store-pdfs-v1/${encodeURIComponent(filename)}`;
+export function isPrivateGithubUrl(rawUrl: string): boolean {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return false;
+  try {
+    const u = new URL(clean);
+    const host = u.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host === 'www.github.com' ||
+      host === 'raw.githubusercontent.com' ||
+      host === 'api.github.com' ||
+      host === 'objects.githubusercontent.com' ||
+      host === 'codeload.github.com'
+    );
+  } catch {
+    return false;
   }
-  const stripped = clean.replace(/^\/+/, '');
-  const finalPath = stripped.startsWith('store-pdfs/') ? stripped : `store-pdfs/${stripped}`;
-  return `https://raw.githubusercontent.com/proggachorcha/bcs-animations/main/${finalPath}`;
 }
 
-async function fetchDirectPdfBlob(delivery: {
-  githubPdfPath?: string;
-  downloadUrl?: string;
-}): Promise<Blob | null> {
-  const candidates: string[] = [];
-  if (delivery.githubPdfPath) {
-    const directGh = getDirectGithubPdfUrl(delivery.githubPdfPath);
-    if (directGh) candidates.push(directGh);
+export interface BuyerPdfStreamTicket {
+  ticket: string;
+  streamUrl: string;
+  downloadUrl: string;
+  filename: string;
+  expiresInSec: number;
+}
+
+export async function requestBuyerPdfStreamTicket(
+  productId: string,
+  mode: 'download' | 'preview' = 'preview',
+): Promise<BuyerPdfStreamTicket> {
+  const headers = await getBearerHeaders(true);
+  const res = await fetch(resolveAiApiUrl('/api/github/pdfs/ticket'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ productId, mode }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ticket?: string;
+    streamPath?: string;
+    filename?: string;
+    expiresInSec?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.ticket || !data.streamPath) {
+    throw new Error(data.error || 'সুরক্ষিত PDF লিংক তৈরি করা যায়নি।');
   }
-  if (delivery.downloadUrl && isValidHttpsUrl(delivery.downloadUrl)) {
-    candidates.push(delivery.downloadUrl);
+  const baseStreamUrl = resolveAiApiUrl(data.streamPath);
+  return {
+    ticket: data.ticket,
+    streamUrl: baseStreamUrl,
+    downloadUrl: `${baseStreamUrl}?dl=1`,
+    filename: data.filename || 'note.pdf',
+    expiresInSec: data.expiresInSec || 300,
+  };
+}
+
+async function normalizePdfBlob(res: Response): Promise<Blob> {
+  const rawBlob = await res.blob();
+  if (rawBlob.size === 0) {
+    throw new Error('PDF ফাইলটি খালি পাওয়া গেছে।');
   }
-  for (const targetUrl of candidates) {
-    try {
-      const res = await fetch(targetUrl);
-      if (res.ok) {
-        const b = await res.blob();
-        if (b.size > 50) return b;
-      }
-    } catch {
-      // CORS or network issue, caller will fallback to opening URL directly
-    }
+  if (rawBlob.type.toLowerCase().includes('pdf')) {
+    return rawBlob;
   }
-  return null;
+  return new Blob([rawBlob], { type: 'application/pdf' });
 }
 
 export async function fetchBuyerPdfBlob(
   productId: string,
   mode: 'download' | 'preview' = 'download',
-  fallbackDelivery?: {
-    githubPdfPath?: string;
-    downloadUrl?: string;
-    pdfFileName?: string;
-  } | null,
 ): Promise<Blob> {
-  let endpointFailed = false;
-  try {
-    const headers = await getBearerHeaders(false);
-    const url = `${resolveAiApiUrl('/api/github/pdfs/download')}?productId=${encodeURIComponent(productId)}&mode=${mode}`;
-    const res = await fetch(url, { headers });
-    if (res.ok) {
-      return await res.blob();
-    }
-    endpointFailed = true;
-    if (fallbackDelivery) {
-      const directBlob = await fetchDirectPdfBlob(fallbackDelivery);
-      if (directBlob) return directBlob;
-    }
+  const headers = await getBearerHeaders(false);
+  const url = `${resolveAiApiUrl('/api/github/pdfs/download')}?productId=${encodeURIComponent(productId)}&mode=${mode}`;
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
     const errData = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errData.error || 'PDF ফাইলটি সার্ভার থেকে আনা যায়নি।');
-  } catch (err) {
-    if (fallbackDelivery) {
-      const directBlob = await fetchDirectPdfBlob(fallbackDelivery);
-      if (directBlob) return directBlob;
-    }
-    if (endpointFailed) {
-      throw new Error('PDF ফাইলটি সরাসরি পাওয়া যায়নি। অ্যাডমিন প্যানেলে ফাইলের লিংক বা আপলোড চেক করুন।');
-    }
-    throw err;
+    throw new Error(errData.error || 'সুরক্ষিত সার্ভার থেকে PDF ফাইলটি আনা যায়নি।');
   }
+  return normalizePdfBlob(res);
 }
 
-export async function fetchAdminPdfBlob(pathOrFilename: string): Promise<Blob> {
-  try {
-    const headers = await getBearerHeaders(false);
-    const url = `${resolveAiApiUrl('/api/github/pdfs/admin-download')}?path=${encodeURIComponent(pathOrFilename)}`;
-    const res = await fetch(url, { headers });
-    if (res.ok) {
-      return await res.blob();
-    }
-    const directUrl = getDirectGithubPdfUrl(pathOrFilename);
-    if (directUrl) {
-      const directRes = await fetch(directUrl);
-      if (directRes.ok) return await directRes.blob();
-    }
+export async function fetchAdminPdfBlob(
+  pathOrFilename: string,
+  mode: 'download' | 'preview' = 'download',
+): Promise<Blob> {
+  const headers = await getBearerHeaders(false);
+  const url = `${resolveAiApiUrl('/api/github/pdfs/admin-download')}?path=${encodeURIComponent(pathOrFilename)}&mode=${mode}`;
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
     const errData = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(errData.error || 'PDF ফাইলটি ডাউনলোড করা যায়নি।');
-  } catch (err) {
-    const directUrl = getDirectGithubPdfUrl(pathOrFilename);
-    if (directUrl) {
-      try {
-        const directRes = await fetch(directUrl);
-        if (directRes.ok) return await directRes.blob();
-      } catch {}
-    }
-    throw err;
   }
+  return normalizePdfBlob(res);
 }
 
 export function triggerPdfBlobDownload(blob: Blob, filename: string): void {
   const safeName = filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`;
-  const url = URL.createObjectURL(blob);
+  const pdfBlob = blob.type.toLowerCase().includes('pdf')
+    ? blob
+    : new Blob([blob], { type: 'application/pdf' });
+  const url = URL.createObjectURL(pdfBlob);
   const a = document.createElement('a');
   a.href = url;
   a.download = safeName;
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  // Keep object URL alive longer so mobile browsers finish saving large PDFs
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 // ---------- AI E-Book Generator for Store PDFs ----------

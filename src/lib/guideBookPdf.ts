@@ -229,7 +229,7 @@ function renderCoverDataUrl(
   answerKeyMode: boolean,
 ): string {
   const canvas = document.createElement('canvas');
-  const scale = 1.25;
+  const scale = 1.75;
   canvas.width = Math.round(W * scale);
   canvas.height = Math.round(H * scale);
   const ctx = canvas.getContext('2d')!;
@@ -335,7 +335,7 @@ function renderCoverDataUrl(
   ctx.font = '700 32px "Cormorant Garamond", Georgia, serif';
   ctx.fillText(BOOK_SITE_URL, W / 2, H - 315);
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+  const dataUrl = canvas.toDataURL('image/png');
   canvas.width = 0;
   canvas.height = 0;
   return dataUrl;
@@ -392,10 +392,11 @@ export async function downloadGuideBookPdf(
 
   // Page 1: Cover
   const coverUrl = renderCoverDataUrl(W, H, categoryLabel, totalCount, answerKeyMode);
-  doc.addImage(coverUrl, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+  doc.addImage(coverUrl, 'PNG', 0, 0, 210, 297, undefined, 'MEDIUM');
 
   const pageCanvas = document.createElement('canvas');
-  const pageScale = 1.25;
+  // 1.75x on 1654x2339 gives crisp 350 DPI A4 while staying safely below iOS Safari's 16.7 MP canvas cap
+  const pageScale = 1.75;
   pageCanvas.width = Math.round(W * pageScale);
   pageCanvas.height = Math.round(H * pageScale);
   const ctx = pageCanvas.getContext('2d')!;
@@ -435,9 +436,9 @@ export async function downloadGuideBookPdf(
   };
 
   const commitCurrentPage = async (label: string) => {
-    const jpg = pageCanvas.toDataURL('image/jpeg', 0.93);
+    const png = pageCanvas.toDataURL('image/png');
     doc.addPage('a4', 'portrait');
-    doc.addImage(jpg, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+    doc.addImage(png, 'PNG', 0, 0, 210, 297, undefined, 'MEDIUM');
     onProgress?.(currentPageNum, label);
     await yieldToUi();
     if (signal?.aborted) throw new Error('cancelled');

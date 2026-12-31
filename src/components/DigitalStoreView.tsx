@@ -40,15 +40,18 @@ import {
   getDiscountPercent,
   getRemainingAccessDays,
   getStoreProductTotalLessons,
+  isPrivateGithubUrl,
   isPurchaseExpired,
   isValidHttpsUrl,
   redeemFreeCouponOrder,
+  requestBuyerPdfStreamTicket,
   sanitizeCouponCode,
   sanitizePhone,
   sanitizeTrxId,
   submitStoreOrder,
   triggerPdfBlobDownload,
   validateStoreCoupon,
+  type BuyerPdfStreamTicket,
   type PaymentMethod,
   type StoreConfig,
   type StoreDelivery,
@@ -259,6 +262,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     error: string;
   } | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfStreamTicket, setPdfStreamTicket] = useState<BuyerPdfStreamTicket | null>(null);
   const [pdfFileLoading, setPdfFileLoading] = useState<'download' | 'preview' | null>(null);
   const [pdfFileError, setPdfFileError] = useState('');
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
@@ -286,6 +290,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     setAutoPdfStatus('');
     setDeliveryModal(null);
     setPdfPreviewOpen(false);
+    setPdfStreamTicket(null);
     setPdfFileError('');
     setPdfFileLoading(null);
     setPdfBlobUrl((prev) => {
@@ -619,6 +624,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
+    setPdfStreamTicket(null);
     setPdfPreviewOpen(false);
     setPdfFileError('');
     setPdfFileLoading(null);
@@ -692,24 +698,46 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     }
   };
 
+  const isMobileDevice = () => {
+    if (typeof navigator === 'undefined') return false;
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  };
+
+  const triggerNativeDownloadLink = (url: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   const handleDownloadGithubPdf = async () => {
     if (!deliveryModal?.delivery) return;
     setPdfFileLoading('download');
     setPdfFileError('');
     const delivery = deliveryModal.delivery;
+    const fallbackName = delivery.pdfFileName || `${deliveryModal.product.title}.pdf`;
     try {
-      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'download', delivery);
-      const fileName =
-        delivery.pdfFileName || `${deliveryModal.product.title}.pdf`;
-      triggerPdfBlobDownload(blob, fileName);
-      onToast('PDF ডাউনলোড শুরু হয়েছে');
-    } catch (err) {
-      if (delivery.downloadUrl && isValidHttpsUrl(delivery.downloadUrl)) {
-        window.open(delivery.downloadUrl, '_blank', 'noopener,noreferrer');
-        onToast('বিকল্প লিংক থেকে PDF খোলা হয়েছে');
+      // Strictly stream via authenticated server-side proxy (never expose GitHub URL or token)
+      if (isMobileDevice()) {
+        const ticket = await requestBuyerPdfStreamTicket(deliveryModal.product.id, 'download');
+        setPdfStreamTicket(ticket);
+        triggerNativeDownloadLink(ticket.downloadUrl, ticket.filename || fallbackName);
+        onToast('PDF ডাউনলোড শুরু হয়েছে');
         return;
       }
-      setPdfFileError(err instanceof Error ? err.message : 'PDF ফাইলটি আনা যায়নি। অ্যাডমিন প্যানেল থেকে লিংক বা ফাইল চেক করুন।');
+      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'download');
+      triggerPdfBlobDownload(blob, fallbackName);
+      onToast('PDF ডাউনলোড শুরু হয়েছে');
+    } catch (err) {
+      setPdfFileError(
+        err instanceof Error
+          ? err.message
+          : 'সুরক্ষিত সার্ভার থেকে PDF ফাইলটি আনা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
+      );
     } finally {
       setPdfFileLoading(null);
     }
@@ -721,28 +749,35 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       setPdfPreviewOpen(false);
       return;
     }
-    if (pdfBlobUrl) {
+    if (pdfStreamTicket || pdfBlobUrl) {
       setPdfPreviewOpen(true);
       return;
     }
     setPdfFileLoading('preview');
     setPdfFileError('');
-    const delivery = deliveryModal.delivery;
     try {
-      const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'preview', delivery);
-      const nextUrl = URL.createObjectURL(blob);
-      setPdfBlobUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return nextUrl;
-      });
+      // Issue a short-lived server-verified opaque stream link so mobile PDF viewers & Range requests work cleanly
+      const ticket = await requestBuyerPdfStreamTicket(deliveryModal.product.id, 'preview');
+      setPdfStreamTicket(ticket);
       setPdfPreviewOpen(true);
-    } catch (err) {
-      if (delivery.downloadUrl && isValidHttpsUrl(delivery.downloadUrl)) {
-        window.open(delivery.downloadUrl, '_blank', 'noopener,noreferrer');
-        onToast('বিকল্প লিংক থেকে PDF খোলা হয়েছে');
-        return;
+    } catch (ticketErr) {
+      try {
+        const blob = await fetchBuyerPdfBlob(deliveryModal.product.id, 'preview');
+        const nextUrl = URL.createObjectURL(blob);
+        setPdfBlobUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+        setPdfPreviewOpen(true);
+      } catch (err) {
+        setPdfFileError(
+          err instanceof Error
+            ? err.message
+            : ticketErr instanceof Error
+              ? ticketErr.message
+              : 'PDF রিডার লোড করা যায়নি।',
+        );
       }
-      setPdfFileError(err instanceof Error ? err.message : 'PDF রিডার লোড করা যায়নি।');
     } finally {
       setPdfFileLoading(null);
     }
@@ -1706,9 +1741,10 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       </div>
                     )}
 
-                    {/* Primary Action: Direct Google Drive or External Download Link */}
+                    {/* Primary Action: Non-GitHub external link (e.g., Google Drive). Private GitHub links are NEVER exposed to browsers. */}
                     {deliveryModal.delivery?.downloadUrl &&
                     isValidHttpsUrl(deliveryModal.delivery.downloadUrl) &&
+                    !isPrivateGithubUrl(deliveryModal.delivery.downloadUrl) &&
                     !pdfPreviewOpen && (
                       <a
                         href={deliveryModal.delivery.downloadUrl}
@@ -1766,7 +1802,8 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           onClick={() => void handleAutoDownloadProductPdf(deliveryModal.product)}
                           className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs sm:text-sm font-extrabold transition-all cursor-pointer disabled:opacity-60 ${
                             deliveryModal.delivery?.downloadUrl &&
-                            isValidHttpsUrl(deliveryModal.delivery.downloadUrl)
+                            isValidHttpsUrl(deliveryModal.delivery.downloadUrl) &&
+                            !isPrivateGithubUrl(deliveryModal.delivery.downloadUrl)
                               ? 'border border-emerald-brand/40 bg-surface text-emerald-deep dark:text-[#f0d07a] hover:brightness-95'
                               : 'bg-emerald-deep text-white shadow-md hover:brightness-110'
                           }`}
@@ -1785,8 +1822,12 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       </div>
                     )}
 
-                    {/* Optional Uploaded File: Only if an actual GitHub file path is configured */}
-                    {Boolean(deliveryModal.delivery?.githubPdfPath?.trim()) && (
+                    {/* Private Server-Streamed Paid PDF (handles both githubPdfPath and legacy private GitHub URLs strictly server-side) */}
+                    {Boolean(
+                      deliveryModal.delivery?.githubPdfPath?.trim() ||
+                        (deliveryModal.delivery?.downloadUrl &&
+                          isPrivateGithubUrl(deliveryModal.delivery.downloadUrl)),
+                    ) && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <button
                           type="button"
@@ -1799,7 +1840,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           ) : (
                             <Download className="h-4 w-4 text-emerald-brand" />
                           )}
-                          সরাসরি ফাইল ডাউনলোড
+                          সুরক্ষিত PDF ডাউনলোড
                         </button>
                         <button
                           type="button"
@@ -1823,13 +1864,72 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       </p>
                     )}
 
-                    {pdfPreviewOpen && pdfBlobUrl && (
-                      <div className="flex-1 min-h-[52vh] overflow-hidden rounded-2xl border border-line bg-white">
-                        <iframe
-                          src={pdfBlobUrl}
-                          title={deliveryModal.product.title}
-                          className="h-full w-full"
-                        />
+                    {!pdfPreviewOpen && pdfStreamTicket && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-brand/35 bg-emerald-tint/35 dark:bg-emerald-deep/25 px-3 py-2.5">
+                        <span className="text-[11px] font-semibold text-ink-muted">
+                          ডাউনলোড শুরু না হলে সরাসরি ট্যাপ করুন:
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={pdfStreamTicket.streamUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-brand/40 bg-surface px-2.5 py-1.5 text-[11px] font-bold text-emerald-deep dark:text-[#f0d07a]"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            খুলুন
+                          </a>
+                          <a
+                            href={pdfStreamTicket.downloadUrl}
+                            download={pdfStreamTicket.filename}
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-deep px-2.5 py-1.5 text-[11px] font-bold text-[#f0d07a]"
+                          >
+                            <Download className="h-3 w-3" />
+                            ডাউনলোড
+                          </a>
+                        </div>
+                      </div>
+                    )}
+
+                    {pdfPreviewOpen && (pdfStreamTicket || pdfBlobUrl) && (
+                      <div className="flex-1 flex flex-col gap-2 min-h-[52vh]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas/80 px-3 py-2">
+                          <span className="text-[11px] font-semibold text-ink-muted">
+                            মোবাইলে প্রিভিউ না দেখালে নিচের বাটনে পূর্ণ স্ক্রিনে খুলুন বা সেভ করুন।
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <a
+                              href={pdfStreamTicket ? pdfStreamTicket.streamUrl : pdfBlobUrl || '#'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-deep px-2.5 py-1.5 text-[11px] font-bold text-[#f0d07a] hover:brightness-110"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              পূর্ণ স্ক্রিনে খুলুন
+                            </a>
+                            <a
+                              href={pdfStreamTicket ? pdfStreamTicket.downloadUrl : pdfBlobUrl || '#'}
+                              download={
+                                pdfStreamTicket?.filename ||
+                                deliveryModal.delivery?.pdfFileName ||
+                                `${deliveryModal.product.title}.pdf`
+                              }
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-brand/40 bg-surface px-2.5 py-1.5 text-[11px] font-bold text-emerald-deep dark:text-[#f0d07a] hover:brightness-95"
+                            >
+                              <Download className="h-3 w-3" />
+                              সেভ করুন
+                            </a>
+                          </div>
+                        </div>
+                        <div className="flex-1 min-h-[45vh] overflow-hidden rounded-2xl border border-line bg-white">
+                          <iframe
+                            src={pdfStreamTicket ? pdfStreamTicket.streamUrl : pdfBlobUrl || ''}
+                            title={deliveryModal.product.title}
+                            className="h-full w-full"
+                          />
+                        </div>
                       </div>
                     )}
                   </>
