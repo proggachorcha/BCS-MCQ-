@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://proggachorcha.github.io/BCS-MCQ-/sitemap.xml
