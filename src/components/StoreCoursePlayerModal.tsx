@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Film,
   Loader2,
   Maximize2,
@@ -31,6 +32,8 @@ import {
   type StoreLesson,
   type StoreProduct,
 } from '../lib/storeApi';
+import { downloadAutoProductGuidePdf } from '../lib/storePdfGenerator';
+import type { Question } from '../types';
 
 interface PlayableItem {
   id: string;
@@ -46,16 +49,65 @@ interface PlayableItem {
 interface StoreCoursePlayerModalProps {
   product: StoreProduct;
   currentUserId?: string;
+  buyerName?: string;
+  questions?: Question[];
   initialLessonId?: string;
+  onToast?: (msg: string) => void;
   onClose: () => void;
 }
 
 export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
   product,
   currentUserId,
+  buyerName,
+  questions = [],
   initialLessonId,
+  onToast,
   onClose,
 }) => {
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState('');
+  const pdfAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      pdfAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleDownloadCoursePdf = async () => {
+    if (pdfBusy) return;
+    if (!questions.length) {
+      onToast?.('প্রশ্নব্যাংক লোড হলে আবার চেষ্টা করুন।');
+      return;
+    }
+    const ctrl = new AbortController();
+    pdfAbortRef.current = ctrl;
+    setPdfBusy(true);
+    setPdfStatus('প্রস্তুত হচ্ছে...');
+    try {
+      const res = await downloadAutoProductGuidePdf({
+        product,
+        questions,
+        buyerName,
+        answerMode: 'inline',
+        includeExplanations: true,
+        theme: 'emerald',
+        signal: ctrl.signal,
+        onProgress: (_page, text) => setPdfStatus(text),
+      });
+      onToast?.(
+        `কোর্স গাইড PDF ডাউনলোড হয়েছে (${toBanglaDigits(res.pageCount)} পৃষ্ঠা)`,
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message === 'cancelled') return;
+      onToast?.(err instanceof Error ? err.message : 'PDF তৈরি করা যায়নি।');
+    } finally {
+      pdfAbortRef.current = null;
+      setPdfBusy(false);
+      setPdfStatus('');
+    }
+  };
   const [items, setItems] = useState<PlayableItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -384,6 +436,24 @@ export const StoreCoursePlayerModal: React.FC<StoreCoursePlayerModalProps> = ({
                 {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
             </>
+          )}
+          {questions.length > 0 && (
+            <button
+              type="button"
+              disabled={pdfBusy}
+              onClick={() => void handleDownloadCoursePdf()}
+              title={pdfStatus || 'কোর্সের গাইড PDF ডাউনলোড করুন'}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#f0d07a]/50 bg-[#f0d07a]/18 px-3 text-xs font-extrabold text-[#f7e7b4] hover:bg-[#f0d07a]/28 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {pdfBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f0d07a]" />
+              ) : (
+                <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+              )}
+              <span className="hidden sm:inline">
+                {pdfBusy ? pdfStatus || 'PDF হচ্ছে...' : 'গাইড PDF'}
+              </span>
+            </button>
           )}
           <button
             type="button"

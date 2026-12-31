@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -37,7 +37,6 @@ import {
   fetchStoreProducts,
   fetchUserPurchases,
   formatFileSizeLabel,
-  getDirectGithubPdfUrl,
   getDiscountPercent,
   getRemainingAccessDays,
   getStoreProductTotalLessons,
@@ -60,6 +59,8 @@ import {
 import { StoreCoursePlayerModal } from './StoreCoursePlayerModal';
 import { StoreProductDetailsModal } from './StoreProductDetailsModal';
 import { LastLessonResumeBanner } from './LastLessonResumeBanner';
+import { downloadAutoProductGuidePdf } from '../lib/storePdfGenerator';
+import type { Question } from '../types';
 
 interface DigitalStoreViewProps {
   onClose?: () => void;
@@ -67,6 +68,7 @@ interface DigitalStoreViewProps {
   currentUserId?: string;
   currentUserName?: string;
   isAdmin?: boolean;
+  questions?: Question[];
   onRequireLogin: () => void;
   onOpenAnimationBundle?: (bundle: StoreProduct) => void;
   onOpenAdminStore?: () => void;
@@ -199,6 +201,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   currentUserId,
   currentUserName,
   isAdmin = false,
+  questions = [],
   onRequireLogin,
   onOpenAnimationBundle,
   onOpenAdminStore,
@@ -259,6 +262,10 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   const [pdfFileLoading, setPdfFileLoading] = useState<'download' | 'preview' | null>(null);
   const [pdfFileError, setPdfFileError] = useState('');
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
+  const [autoPdfProductId, setAutoPdfProductId] = useState<string | null>(null);
+  const [autoPdfStatus, setAutoPdfStatus] = useState('');
+  const [autoPdfMode, setAutoPdfMode] = useState<'inline' | 'appendix' | 'questions_only'>('inline');
+  const autoPdfAbortRef = useRef<AbortController | null>(null);
 
   const [detailsProduct, setDetailsProduct] = useState<StoreProduct | null>(null);
   const [activeCourse, setActiveCourse] = useState<{
@@ -266,7 +273,17 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     initialLessonId?: string;
   } | null>(null);
 
+  useEffect(() => {
+    return () => {
+      autoPdfAbortRef.current?.abort();
+    };
+  }, []);
+
   const closeDeliveryModal = useCallback(() => {
+    autoPdfAbortRef.current?.abort();
+    autoPdfAbortRef.current = null;
+    setAutoPdfProductId(null);
+    setAutoPdfStatus('');
     setDeliveryModal(null);
     setPdfPreviewOpen(false);
     setPdfFileError('');
@@ -608,25 +625,70 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     setDeliveryModal({ product, delivery: null, loading: true, error: '' });
     try {
       const delivery = await fetchStoreDelivery(product.id);
-      const hasGithubPdf =
-        Boolean(delivery?.githubPdfPath) || delivery?.storageType === 'github';
-      if (!delivery || (!hasGithubPdf && !delivery.downloadUrl && !delivery.accessNote)) {
-        setDeliveryModal({
-          product,
-          delivery: null,
-          loading: false,
-          error: 'এই PDF ফাইলটি এখনো আপলোড করা হয়নি। শীঘ্রই যুক্ত করা হবে।',
-        });
-        return;
-      }
       setDeliveryModal({ product, delivery, loading: false, error: '' });
     } catch {
+      // Even if a custom link/file doc is missing or inaccessible for free/auto items,
+      // allow the unlocked user to download the auto-generated PDF if unlocked.
+      if (isAdmin || product.priceBdt <= 0 || ownedIdSet.has(product.id)) {
+        setDeliveryModal({ product, delivery: null, loading: false, error: '' });
+        return;
+      }
       setDeliveryModal({
         product,
         delivery: null,
         loading: false,
         error: 'অ্যাক্সেস যাচাই করা যায়নি। পেমেন্ট অনুমোদিত কিনা দেখুন অথবা রিলোড দিন।',
       });
+    }
+  };
+
+  const handleAutoDownloadProductPdf = async (
+    product: StoreProduct,
+    modeOverride?: 'inline' | 'appendix' | 'questions_only',
+  ) => {
+    if (!currentUserId) {
+      onToast('ডাউনলোড করতে আগে লগইন করুন');
+      onRequireLogin();
+      return;
+    }
+    if (!isUnlocked(product)) {
+      onToast('PDF ডাউনলোড করতে আগে ১০০% কুপন ব্যবহার করুন অথবা পেমেন্ট অনুমোদন নিন।');
+      return;
+    }
+    if (!questions.length) {
+      onToast('প্রশ্নব্যাংক লোড হয়নি। একটু পর আবার চেষ্টা করুন।');
+      return;
+    }
+    if (autoPdfProductId) return;
+
+    const ctrl = new AbortController();
+    autoPdfAbortRef.current = ctrl;
+    setAutoPdfProductId(product.id);
+    setAutoPdfStatus('PDF প্রস্তুত হচ্ছে...');
+    setPdfFileError('');
+    try {
+      const res = await downloadAutoProductGuidePdf({
+        product,
+        questions,
+        buyerName: currentUserName,
+        answerMode: modeOverride || autoPdfMode,
+        includeExplanations: (modeOverride || autoPdfMode) === 'inline',
+        theme: 'emerald',
+        signal: ctrl.signal,
+        onProgress: (_page, text) => setAutoPdfStatus(text),
+      });
+      onToast(
+        `PDF ডাউনলোড হয়েছে (${toBanglaDigits(res.pageCount)} পৃষ্ঠা · ${toBanglaDigits(res.questionCount)}টি প্রশ্ন)`,
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message === 'cancelled') return;
+      const msg = err instanceof Error ? err.message : 'PDF তৈরি করা যায়নি।';
+      setPdfFileError(msg);
+      onToast(msg);
+    } finally {
+      autoPdfAbortRef.current = null;
+      setAutoPdfProductId(null);
+      setAutoPdfStatus('');
     }
   };
 
@@ -642,22 +704,12 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       triggerPdfBlobDownload(blob, fileName);
       onToast('PDF ডাউনলোড শুরু হয়েছে');
     } catch (err) {
-      const directUrl = delivery.githubPdfPath
-        ? getDirectGithubPdfUrl(delivery.githubPdfPath)
-        : delivery.downloadUrl;
-      if (directUrl && isValidHttpsUrl(directUrl)) {
-        const a = document.createElement('a');
-        a.href = directUrl;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.download = delivery.pdfFileName || `${deliveryModal.product.title}.pdf`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        onToast('PDF ফাইলটি ডাউনলোড হচ্ছে...');
+      if (delivery.downloadUrl && isValidHttpsUrl(delivery.downloadUrl)) {
+        window.open(delivery.downloadUrl, '_blank', 'noopener,noreferrer');
+        onToast('বিকল্প লিংক থেকে PDF খোলা হয়েছে');
         return;
       }
-      setPdfFileError(err instanceof Error ? err.message : 'PDF ডাউনলোড করা যায়নি।');
+      setPdfFileError(err instanceof Error ? err.message : 'PDF ফাইলটি আনা যায়নি। অ্যাডমিন প্যানেল থেকে লিংক বা ফাইল চেক করুন।');
     } finally {
       setPdfFileLoading(null);
     }
@@ -685,15 +737,12 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       });
       setPdfPreviewOpen(true);
     } catch (err) {
-      const directUrl = delivery.githubPdfPath
-        ? getDirectGithubPdfUrl(delivery.githubPdfPath)
-        : delivery.downloadUrl;
-      if (directUrl && isValidHttpsUrl(directUrl)) {
-        window.open(directUrl, '_blank', 'noopener,noreferrer');
-        onToast('PDF ফাইলটি নতুন ট্যাবে খোলা হয়েছে');
+      if (delivery.downloadUrl && isValidHttpsUrl(delivery.downloadUrl)) {
+        window.open(delivery.downloadUrl, '_blank', 'noopener,noreferrer');
+        onToast('বিকল্প লিংক থেকে PDF খোলা হয়েছে');
         return;
       }
-      setPdfFileError(err instanceof Error ? err.message : 'PDF লোড করা যায়নি।');
+      setPdfFileError(err instanceof Error ? err.message : 'PDF রিডার লোড করা যায়নি।');
     } finally {
       setPdfFileLoading(null);
     }
@@ -1020,27 +1069,45 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                         );
                       }
                       return (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            product.type === 'pdf'
-                              ? void handleOpenPdfDelivery(product)
-                              : handleOpenCourse(product)
-                          }
-                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
-                        >
-                          {product.type === 'pdf' ? (
-                            <>
-                              <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
-                              PDF খুলুন
-                            </>
-                          ) : (
-                            <>
-                              <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
-                              কোর্স খুলুন
-                            </>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {product.type === 'animation_bundle' && questions.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={autoPdfProductId === product.id}
+                              onClick={() => void handleAutoDownloadProductPdf(product)}
+                              title="কোর্সের গাইড PDF ডাউনলোড করুন"
+                              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border border-emerald-brand/40 bg-emerald-tint/60 px-3 py-2.5 text-xs font-extrabold text-emerald-deep dark:bg-emerald-deep/35 dark:text-[#f0d07a] hover:brightness-95 transition-all cursor-pointer disabled:opacity-60"
+                            >
+                              {autoPdfProductId === product.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Download className="h-3.5 w-3.5" />
+                              )}
+                              PDF
+                            </button>
                           )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              product.type === 'pdf'
+                                ? void handleOpenPdfDelivery(product)
+                                : handleOpenCourse(product)
+                            }
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
+                          >
+                            {product.type === 'pdf' ? (
+                              <>
+                                <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                                PDF ডাউনলোড
+                              </>
+                            ) : (
+                              <>
+                                <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
+                                কোর্স খুলুন
+                              </>
+                            )}
+                          </button>
+                        </div>
                       );
                     })()}
                   </article>
@@ -1218,27 +1285,45 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
 
                     <div className="mt-2.5 flex gap-2">
                       {unlocked ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            product.type === 'pdf'
-                              ? void handleOpenPdfDelivery(product)
-                              : handleOpenCourse(product)
-                          }
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
-                        >
-                          {product.type === 'pdf' ? (
-                            <>
-                              <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
-                              PDF খুলুন
-                            </>
-                          ) : (
-                            <>
-                              <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
-                              চালু করুন
-                            </>
+                        <div className="flex flex-1 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              product.type === 'pdf'
+                                ? void handleOpenPdfDelivery(product)
+                                : handleOpenCourse(product)
+                            }
+                            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
+                          >
+                            {product.type === 'pdf' ? (
+                              <>
+                                <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                                PDF ডাউনলোড
+                              </>
+                            ) : (
+                              <>
+                                <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
+                                চালু করুন
+                              </>
+                            )}
+                          </button>
+                          {product.type === 'animation_bundle' && questions.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={autoPdfProductId === product.id}
+                              onClick={() => void handleAutoDownloadProductPdf(product)}
+                              title="কোর্সের গাইড PDF ডাউনলোড করুন"
+                              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border border-emerald-brand/40 bg-emerald-tint/60 px-3 py-2.5 text-xs font-extrabold text-emerald-deep dark:bg-emerald-deep/35 dark:text-[#f0d07a] hover:brightness-95 transition-all cursor-pointer disabled:opacity-60"
+                            >
+                              {autoPdfProductId === product.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Download className="h-3.5 w-3.5" />
+                              )}
+                              <span>{autoPdfProductId === product.id ? '...' : 'PDF'}</span>
+                            </button>
                           )}
-                        </button>
+                        </div>
                       ) : pendingOrder ? (
                         <button
                           type="button"
@@ -1621,21 +1706,100 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                       </div>
                     )}
 
-                    {(deliveryModal.delivery?.storageType === 'github' ||
-                      Boolean(deliveryModal.delivery?.githubPdfPath)) && (
+                    {/* Primary Action: Direct Google Drive or External Download Link */}
+                    {deliveryModal.delivery?.downloadUrl &&
+                    isValidHttpsUrl(deliveryModal.delivery.downloadUrl) &&
+                    !pdfPreviewOpen && (
+                      <a
+                        href={deliveryModal.delivery.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-deep px-5 py-3.5 text-xs sm:text-sm font-extrabold text-white hover:brightness-110 shadow-md transition-all cursor-pointer"
+                      >
+                        <Download className="h-4 w-4 text-[#f0d07a]" />
+                        <span>PDF ডাউনলোড / ওপেন করুন</span>
+                        <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+                      </a>
+                    )}
+
+                    {/* Built-in Auto-Generated Guide PDF (Zero server / token needed) */}
+                    {questions.length > 0 && !pdfPreviewOpen && (
+                      <div className="rounded-2xl border border-emerald-brand/35 bg-emerald-tint/35 dark:bg-emerald-deep/25 p-3.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                              অটো গাইড PDF (অ্যাপ থেকেই রেডি হবে)
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-ink-muted leading-snug">
+                              কোনো সার্ভার বা লিংক ছাড়াই আপনার ফোনে সুন্দর A4 PDF তৈরি হয়ে ডাউনলোড হবে।
+                            </p>
+                          </div>
+                          <FileText className="h-4 w-4 shrink-0 text-emerald-brand" />
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'inline', label: 'সমাধানসহ' },
+                              { id: 'appendix', label: 'শেষে উত্তর' },
+                              { id: 'questions_only', label: 'প্রশ্নপত্র' },
+                            ] as const
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setAutoPdfMode(m.id)}
+                              className={`rounded-xl px-2 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                                autoPdfMode === m.id
+                                  ? 'bg-emerald-deep text-[#f0d07a]'
+                                  : 'border border-line bg-surface text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={autoPdfProductId === deliveryModal.product.id}
+                          onClick={() => void handleAutoDownloadProductPdf(deliveryModal.product)}
+                          className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs sm:text-sm font-extrabold transition-all cursor-pointer disabled:opacity-60 ${
+                            deliveryModal.delivery?.downloadUrl &&
+                            isValidHttpsUrl(deliveryModal.delivery.downloadUrl)
+                              ? 'border border-emerald-brand/40 bg-surface text-emerald-deep dark:text-[#f0d07a] hover:brightness-95'
+                              : 'bg-emerald-deep text-white shadow-md hover:brightness-110'
+                          }`}
+                        >
+                          {autoPdfProductId === deliveryModal.product.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Download className="h-4 w-4" />
+                          )}
+                          <span>
+                            {autoPdfProductId === deliveryModal.product.id
+                              ? autoPdfStatus || 'PDF তৈরি হচ্ছে...'
+                              : 'গাইড PDF তৈরি ও ডাউনলোড'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Optional Uploaded File: Only if an actual GitHub file path is configured */}
+                    {Boolean(deliveryModal.delivery?.githubPdfPath?.trim()) && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <button
                           type="button"
                           disabled={pdfFileLoading !== null}
                           onClick={() => void handleDownloadGithubPdf()}
-                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-deep px-4 py-3 text-xs sm:text-sm font-extrabold text-white hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
+                          className="flex w-full items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-4 py-3 text-xs sm:text-sm font-extrabold text-ink hover:border-emerald-brand/40 transition-all cursor-pointer disabled:opacity-60"
                         >
                           {pdfFileLoading === 'download' ? (
-                            <Loader2 className="h-4 w-4 animate-spin text-[#f0d07a]" />
+                            <Loader2 className="h-4 w-4 animate-spin text-emerald-brand" />
                           ) : (
-                            <Download className="h-4 w-4 text-[#f0d07a]" />
+                            <Download className="h-4 w-4 text-emerald-brand" />
                           )}
-                          PDF ডাউনলোড করুন
+                          সরাসরি ফাইল ডাউনলোড
                         </button>
                         <button
                           type="button"
@@ -1668,27 +1832,6 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                         />
                       </div>
                     )}
-
-                    {deliveryModal.delivery?.downloadUrl &&
-                    isValidHttpsUrl(deliveryModal.delivery.downloadUrl) &&
-                    !pdfPreviewOpen ? (
-                      <a
-                        href={deliveryModal.delivery.downloadUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs sm:text-sm font-extrabold transition-all ${
-                          deliveryModal.delivery?.githubPdfPath
-                            ? 'border border-line bg-canvas text-ink hover:border-emerald-brand/40'
-                            : 'bg-emerald-deep text-white hover:brightness-110'
-                        }`}
-                      >
-                        <Download className={`h-4 w-4 ${deliveryModal.delivery?.githubPdfPath ? 'text-emerald-brand' : 'text-[#f0d07a]'}`} />
-                        {deliveryModal.delivery?.githubPdfPath
-                          ? 'বিকল্প লিংকে খুলুন'
-                          : 'PDF ডাউনলোড / ওপেন করুন'}
-                        <ExternalLink className="h-3.5 w-3.5 opacity-80" />
-                      </a>
-                    ) : null}
                   </>
                 )}
 
@@ -1730,6 +1873,15 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
             setDetailsProduct(null);
             void handleOpenPdfDelivery(target);
           }}
+          onDownloadAutoPdf={
+            questions.length > 0
+              ? () => {
+                  const target = detailsProduct;
+                  void handleAutoDownloadProductPdf(target);
+                }
+              : undefined
+          }
+          autoPdfBusy={autoPdfProductId === detailsProduct.id}
           onViewOrders={() => {
             setDetailsProduct(null);
             setTab('orders');
@@ -1742,7 +1894,10 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         <StoreCoursePlayerModal
           product={activeCourse.product}
           currentUserId={currentUserId}
+          buyerName={currentUserName}
+          questions={questions}
           initialLessonId={activeCourse.initialLessonId}
+          onToast={onToast}
           onClose={() => setActiveCourse(null)}
         />
       )}

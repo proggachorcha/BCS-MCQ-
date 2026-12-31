@@ -59,7 +59,6 @@ import {
   formatFileSizeLabel,
   formatStoreError,
   getBangladeshWhatsAppUrl,
-  getDirectGithubPdfUrl,
   getStoreProductTotalLessons,
   getTelHref,
   grantFreeOrManualPurchase,
@@ -591,12 +590,6 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
       triggerPdfBlobDownload(blob, name);
       onToast('PDF ডাউনলোড শুরু হয়েছে');
     } catch (err) {
-      const directUrl = getDirectGithubPdfUrl(pathOrFilename);
-      if (directUrl && isValidHttpsUrl(directUrl)) {
-        window.open(directUrl, '_blank', 'noopener,noreferrer');
-        onToast('PDF ডাউনলোড লিংক সরাসরি ওপেন করা হয়েছে');
-        return;
-      }
       onToast(err instanceof Error ? err.message : 'PDF ডাউনলোড করা যায়নি');
     } finally {
       setDownloadingPdf(false);
@@ -2567,213 +2560,147 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   </div>
                 </div>
 
-                {/* 4. Core Content: GitHub PDF Upload/Replace/Download OR HTML Course Lessons */}
+                {/* 4. Core Content: Google Drive / Direct PDF Link (Easiest) OR GitHub File Upload OR Course Lessons */}
                 {draft.type === 'pdf' ? (
                   <div className="rounded-2xl border border-emerald-brand/30 bg-emerald-tint/30 p-3.5 space-y-3 dark:bg-emerald-deep/20">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-extrabold text-emerald-deep dark:text-[#f0d07a]">
-                          PDF ফাইল (GitHub স্টোরেজ)
+                          PDF ডেলিভারি অপশন
                         </p>
                         <p className="text-[11px] text-ink-muted">
-                          {githubPdfStatus?.configured
-                            ? 'সরাসরি স্ট্রিমিং আপলোড · বড় PDF সাপোর্টেড (২ GB পর্যন্ত / ফাইল)'
-                            : 'সার্ভারে GITHUB_PDF_TOKEN বা GITHUB_GAMES_TOKEN সেট থাকলে সরাসরি আপলোড কাজ করবে।'}
+                          ক্রেতারা আনলক করার পর কোন PDF ফাইল বা লিংক পাবে তা নির্ধারণ করুন।
                         </p>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={uploadingPdf}
-                          onClick={() => {
-                            setPdfGenSource('editor');
-                            setPdfGenOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#c3922e] px-2.5 py-1 text-[10.5px] font-extrabold text-[#11221c] hover:brightness-105 cursor-pointer disabled:opacity-50"
-                        >
-                          <Sparkles className="h-3 w-3" />
-                          অটো PDF বানান
-                        </button>
-                        {githubPdfStatus?.configured && (
-                          <span className="rounded-lg bg-emerald-deep/90 px-2 py-0.5 text-[10px] font-bold text-[#f0d07a]">
-                            সংযুক্ত
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {draft.githubPdfPath ? (
-                      <div className="rounded-xl border border-line bg-surface p-3 space-y-2.5">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#f0d07a]">
-                            <FileText className="h-4 w-4" />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-extrabold text-ink">
-                              {draft.pdfFileName || getPdfRefDisplayName(draft.githubPdfPath)}
-                            </p>
-                            <p className="text-[11px] text-ink-soft tabular-nums">
-                              {draft.pdfSizeBytes > 0 ? formatFileSizeLabel(draft.pdfSizeBytes) : draft.fileSizeLabel || 'PDF'}
-                              {Number(draft.pageCount) > 0 ? ` · ${toBanglaDigits(Number(draft.pageCount))} পৃষ্ঠা` : ''}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={downloadingPdf || uploadingPdf}
-                            onClick={() =>
-                              void handleDownloadAdminPdf(draft.githubPdfPath, draft.pdfFileName)
-                            }
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-[11px] font-bold text-ink hover:border-emerald-brand/50 cursor-pointer disabled:opacity-50"
-                          >
-                            {downloadingPdf ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Download className="h-3.5 w-3.5 text-emerald-brand" />
-                            )}
-                            ডাউনলোড
-                          </button>
-
-                          <label
-                            className={`inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-deep px-3 text-[11px] font-bold text-[#f0d07a] hover:brightness-110 cursor-pointer ${
-                              uploadingPdf ? 'opacity-60 pointer-events-none' : ''
-                            }`}
-                          >
-                            {uploadingPdf ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Upload className="h-3.5 w-3.5" />
-                            )}
-                            ফাইল পরিবর্তন
-                            <input
-                              type="file"
-                              accept="application/pdf,.pdf"
-                              className="hidden"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                e.target.value = '';
-                                void handlePdfFileUpload(f);
-                              }}
-                            />
-                          </label>
-
-                          <button
-                            type="button"
-                            disabled={uploadingPdf}
-                            onClick={handleRequestRemoveDraftPdf}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-bad-line bg-bad-bg px-2.5 text-[11px] font-bold text-bad hover:brightness-95 cursor-pointer disabled:opacity-50"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            মুছুন
-                          </button>
-                        </div>
-
-                        {uploadingPdf && (
-                          <div className="space-y-1">
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
-                              <div
-                                className="h-full rounded-full bg-emerald-brand transition-all duration-200"
-                                style={{ width: `${Math.max(5, uploadPdfProgress)}%` }}
-                              />
-                            </div>
-                            <p className="text-[10.5px] font-semibold text-ink-soft tabular-nums">
-                              {uploadPdfProgress >= 99
-                                ? 'GitHub-এ সেভ হচ্ছে...'
-                                : `আপলোড হচ্ছে... ${toBanglaDigits(uploadPdfProgress)}%`}
-                            </p>
-                          </div>
-                        )}
-
-                        {draft.originalGithubPdfPath &&
-                          draft.originalGithubPdfPath !== draft.githubPdfPath && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-line bg-warn-bg/60 px-2.5 py-1.5 text-[11px] text-warn">
-                              <span className="font-semibold">
-                                নতুন ফাইল নির্বাচিত — সেভ করলে পুরোনোটি মুছে যাবে।
-                              </span>
-                              <button
-                                type="button"
-                                disabled={downloadingPdf}
-                                onClick={() =>
-                                  void handleDownloadAdminPdf(draft.originalGithubPdfPath)
-                                }
-                                className="inline-flex items-center gap-1 font-extrabold underline cursor-pointer"
-                              >
-                                <Download className="h-3 w-3" />
-                                পুরোনোটি ডাউনলোড
-                              </button>
-                            </div>
-                          )}
-                      </div>
-                    ) : (
-                      <label
-                        className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-emerald-brand/45 bg-surface px-4 py-5 text-center transition-colors hover:border-emerald-brand cursor-pointer ${
-                          uploadingPdf ? 'opacity-65 pointer-events-none' : ''
-                        }`}
-                      >
-                        {uploadingPdf ? (
-                          <Loader2 className="h-6 w-6 animate-spin text-emerald-brand" />
-                        ) : (
-                          <Upload className="h-6 w-6 text-emerald-brand" />
-                        )}
-                        <span className="text-xs font-extrabold text-ink">
-                          {uploadingPdf
-                            ? uploadPdfProgress >= 99
-                              ? 'GitHub-এ সেভ হচ্ছে...'
-                              : `আপলোড হচ্ছে... ${toBanglaDigits(uploadPdfProgress)}%`
-                            : 'এখানে ক্লিক করে PDF ফাইল আপলোড করুন'}
-                        </span>
-                        {uploadingPdf ? (
-                          <div className="w-full max-w-[220px] h-1.5 overflow-hidden rounded-full bg-canvas">
-                            <div
-                              className="h-full rounded-full bg-emerald-brand transition-all duration-200"
-                              style={{ width: `${Math.max(5, uploadPdfProgress)}%` }}
-                            />
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-ink-soft">
-                            যেকোনো সাইজের .pdf ফাইল · ২ GB পর্যন্ত (GitHub-এর সর্বোচ্চ সীমা)
-                          </span>
-                        )}
-                        <input
-                          type="file"
-                          accept="application/pdf,.pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handlePdfFileUpload(f);
-                          }}
-                        />
-                      </label>
-                    )}
-
-                    {/* Optional external link fallback */}
-                    <div>
                       <button
                         type="button"
-                        onClick={() => setShowPdfLinkFallback((v) => !v)}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-soft hover:text-ink cursor-pointer"
+                        disabled={uploadingPdf}
+                        onClick={() => {
+                          setPdfGenSource('editor');
+                          setPdfGenOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#c3922e] px-2.5 py-1 text-[10.5px] font-extrabold text-[#11221c] hover:brightness-105 cursor-pointer disabled:opacity-50"
                       >
-                        {showPdfLinkFallback ? (
-                          <ChevronUp className="h-3 w-3" />
-                        ) : (
-                          <ChevronDown className="h-3 w-3" />
-                        )}
-                        বিকল্প: এক্সটারনাল HTTPS লিংক {draft.deliveryUrl ? '(যুক্ত আছে)' : '(ঐচ্ছিক)'}
+                        <Sparkles className="h-3 w-3" />
+                        AI দিয়ে PDF বানান
                       </button>
-                      {showPdfLinkFallback && (
-                        <input
-                          type="text"
-                          inputMode="url"
-                          value={draft.deliveryUrl}
-                          onChange={(e) =>
-                            setDraft((d) => ({ ...d, deliveryUrl: e.target.value }))
-                          }
-                          placeholder="https://..."
-                          className="mt-2 w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-xs text-ink outline-none focus:border-emerald-brand"
-                        />
+                    </div>
+
+                    {/* Primary: Google Drive / Direct HTTPS Link */}
+                    <div className="rounded-xl border border-emerald-brand/40 bg-surface p-3 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-ink">
+                          PDF ডাউনলোড বা ভিউ লিংক (Google Drive / ড্রপবক্স / যেকোনো লিংক)
+                        </label>
+                        <span className="rounded bg-emerald-tint px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-deep dark:bg-emerald-deep/50 dark:text-[#f0d07a]">
+                          সবচেয়ে সহজ ও নির্ভরযোগ্য
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-soft leading-relaxed">
+                        আপনার PDF ফাইলটি Google Drive-এ আপলোড করে <strong>"Anyone with the link can view"</strong> করে সেই লিংকটি এখানে দিন। ক্রেতা কোনো সার্ভার বা টোকেন সমস্যা ছাড়াই সরাসরি এক ক্লিকে পড়তে ও ডাউনলোড করতে পারবে।
+                      </p>
+                      <input
+                        type="text"
+                        inputMode="url"
+                        value={draft.deliveryUrl}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            deliveryUrl: e.target.value,
+                            storageType: d.githubPdfPath ? 'github' : 'link',
+                          }))
+                        }
+                        placeholder="https://drive.google.com/file/d/... বা https://..."
+                        className="w-full rounded-xl border border-line bg-canvas/70 px-3.5 py-2 text-xs text-ink outline-none focus:border-emerald-brand font-mono"
+                      />
+                    </div>
+
+                    {/* Secondary: GitHub Direct Upload (Requires server token) */}
+                    <div className="rounded-xl border border-line/80 bg-surface/60 p-3 space-y-2">
+                      <p className="text-xs font-bold text-ink-soft">
+                        অথবা: সরাসরি ফাইল আপলোড (GitHub স্টোরেজ)
+                      </p>
+
+                      {draft.githubPdfPath ? (
+                        <div className="rounded-lg border border-line bg-surface p-2.5 space-y-2">
+                          <div className="flex items-start gap-2 min-w-0">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-tint text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#f0d07a]">
+                              <FileText className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-bold text-ink">
+                                {draft.pdfFileName || getPdfRefDisplayName(draft.githubPdfPath)}
+                              </p>
+                              <p className="text-[10.5px] text-ink-soft tabular-nums">
+                                {draft.pdfSizeBytes > 0 ? formatFileSizeLabel(draft.pdfSizeBytes) : draft.fileSizeLabel || 'PDF'}
+                                {Number(draft.pageCount) > 0 ? ` · ${toBanglaDigits(Number(draft.pageCount))} পৃষ্ঠা` : ''}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label
+                              className={`inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-deep px-2.5 text-[10.5px] font-bold text-[#f0d07a] hover:brightness-110 cursor-pointer ${
+                                uploadingPdf ? 'opacity-60 pointer-events-none' : ''
+                              }`}
+                            >
+                              <Upload className="h-3 w-3" />
+                              ফাইল পরিবর্তন
+                              <input
+                                type="file"
+                                accept="application/pdf,.pdf"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  void handlePdfFileUpload(f);
+                                }}
+                              />
+                            </label>
+
+                            <button
+                              type="button"
+                              disabled={uploadingPdf}
+                              onClick={handleRequestRemoveDraftPdf}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-bad-line bg-bad-bg px-2 text-[10.5px] font-bold text-bad hover:brightness-95 cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              মুছুন
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <label
+                          className={`flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line bg-canvas/40 px-3 py-3.5 text-center transition-colors hover:border-emerald-brand cursor-pointer ${
+                            uploadingPdf ? 'opacity-65 pointer-events-none' : ''
+                          }`}
+                        >
+                          {uploadingPdf ? (
+                            <Loader2 className="h-5 w-5 animate-spin text-emerald-brand" />
+                          ) : (
+                            <Upload className="h-5 w-5 text-ink-soft" />
+                          )}
+                          <span className="text-[11.5px] font-bold text-ink">
+                            {uploadingPdf
+                              ? uploadPdfProgress >= 99
+                                ? 'GitHub-এ সেভ হচ্ছে...'
+                                : `আপলোড হচ্ছে... ${toBanglaDigits(uploadPdfProgress)}%`
+                              : 'এখানে ক্লিক করে .pdf ফাইল নির্বাচন করুন'}
+                          </span>
+                          <span className="text-[10px] text-ink-soft">
+                            (সার্ভারে GITHUB_PDF_TOKEN বা GITHUB_GAMES_TOKEN প্রয়োজন)
+                          </span>
+                          <input
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              void handlePdfFileUpload(f);
+                            }}
+                          />
+                        </label>
                       )}
                     </div>
                   </div>

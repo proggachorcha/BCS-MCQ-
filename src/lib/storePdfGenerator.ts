@@ -1,8 +1,8 @@
 import { jsPDF } from 'jspdf';
 import type { Question } from '../types';
 import { OPTION_LETTERS } from './constants';
-import { ensureAppFontsLoaded, toBanglaDigits } from './bangladesh';
-import type { StoreEbookPayload } from './storeApi';
+import { ensureAppFontsLoaded, toBanglaDigits, triggerBlobDownload } from './bangladesh';
+import type { StoreEbookPayload, StoreProduct } from './storeApi';
 
 export type StorePdfTheme = 'cream' | 'emerald' | 'classic';
 
@@ -1194,3 +1194,149 @@ export async function buildStoreEbookPdfFile(
     sizeBytes: file.size,
   };
 }
+
+const SUBJECT_ALIAS_GROUPS: string[][] = [
+  ['গণিত', 'অঙ্ক', 'math', 'mathematics', 'algebra', 'geometry', 'পাটিগণিত', 'বীজগণিত', 'জ্যামিতি'],
+  ['বিজ্ঞান', 'science', 'physics', 'chemistry', 'biology', 'পদার্থ', 'রসায়ন', 'জীববিজ্ঞান'],
+  ['বাংলা', 'bangla', 'bengali', 'সাহিত্য', 'ব্যাকরণ'],
+  ['ইংরেজি', 'english', 'grammar', 'vocabulary', 'literature'],
+  ['বাংলাদেশ', 'bangladesh', 'মুক্তিযুদ্ধ', 'সংবিধান', 'ইতিহাস'],
+  ['আন্তর্জাতিক', 'international', 'বিশ্ব', 'সংস্থা', 'global'],
+  ['কম্পিউটার', 'তথ্যপ্রযুক্তি', 'ict', 'computer', 'technology'],
+  ['মানসিক', 'দক্ষতা', 'mental', 'ability', 'iq'],
+  ['ভূগোল', 'পরিবেশ', 'geography', 'environment', 'দুর্যোগ'],
+  ['নৈতিকতা', 'মূল্যবোধ', 'সুশাসন', 'ethics', 'governance'],
+  ['কারেন্ট', 'সাম্প্রতিক', 'current', 'affairs'],
+];
+
+/**
+ * Selects relevant questions from the app's local/cloud question bank for a store course or PDF product.
+ */
+export function matchQuestionsForStoreProduct(
+  product: Pick<StoreProduct, 'title' | 'topic' | 'description'>,
+  allQuestions: Question[],
+  maxQuestions = 150,
+): { sections: { name: string; items: Question[] }[]; matchedSpecific: boolean; totalCount: number } {
+  if (!allQuestions.length) {
+    return { sections: [], matchedSpecific: false, totalCount: 0 };
+  }
+
+  const hay = `${product.topic || ''} ${product.title || ''}`.toLowerCase();
+  const isFullSuggestion = /পূর্ণাঙ্গ|সাজেশন|মডেল|সকল বিষয়|সব বিষয়|full/.test(hay);
+
+  const activeAliases = new Set<string>();
+  for (const group of SUBJECT_ALIAS_GROUPS) {
+    if (group.some((kw) => hay.includes(kw))) {
+      group.forEach((kw) => activeAliases.add(kw));
+    }
+  }
+
+  const directWords = hay
+    .split(/[\s,·—\-–()/:|]+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 3 && !['বিসিএস', 'প্রস্তুতি', 'কোর্স', 'বান্ডেল', 'প্যাক', 'শর্টকাট', 'গাইড', 'পিডিএফ', 'pdf', 'bcs'].includes(w));
+
+  let matched: Question[] = [];
+  if (!isFullSuggestion && (activeAliases.size > 0 || directWords.length > 0)) {
+    matched = allQuestions.filter((q) => {
+      const cat = (q.cat || '').toLowerCase();
+      if (activeAliases.size > 0) {
+        for (const alias of activeAliases) {
+          if (cat.includes(alias)) return true;
+        }
+      }
+      for (const word of directWords) {
+        if (cat.includes(word)) return true;
+      }
+      return false;
+    });
+  }
+
+  const matchedSpecific = matched.length >= 5;
+  const sourcePool = matchedSpecific ? matched : allQuestions;
+  const capped = sourcePool.slice(0, Math.max(10, Math.min(300, maxQuestions)));
+
+  const grouped = new Map<string, Question[]>();
+  for (const q of capped) {
+    const key = (q.cat || product.topic || 'সাধারণ প্রস্তুতি').trim();
+    const list = grouped.get(key);
+    if (list) list.push(q);
+    else grouped.set(key, [q]);
+  }
+
+  const sections = Array.from(grouped.entries()).map(([name, items]) => ({ name, items }));
+  return {
+    sections,
+    matchedSpecific,
+    totalCount: capped.length,
+  };
+}
+
+export interface AutoProductGuideOptions {
+  product: StoreProduct;
+  questions: Question[];
+  buyerName?: string;
+  answerMode?: 'inline' | 'appendix' | 'questions_only';
+  includeExplanations?: boolean;
+  theme?: StorePdfTheme;
+  onProgress?: (page: number, statusText: string) => void;
+  signal?: AbortSignal;
+}
+
+/**
+ * Generates and downloads a branded Bengali A4 study guide PDF directly on the buyer's device
+ * after verifying unlock (100% coupon redemption or admin-approved payment).
+ */
+export async function downloadAutoProductGuidePdf(
+  opts: AutoProductGuideOptions,
+): Promise<{ pageCount: number; questionCount: number; filename: string }> {
+  const {
+    product,
+    questions,
+    buyerName,
+    answerMode = 'inline',
+    includeExplanations = true,
+    theme = 'emerald',
+    onProgress,
+    signal,
+  } = opts;
+
+  const { sections, totalCount } = matchQuestionsForStoreProduct(product, questions, 150);
+  if (totalCount === 0 || sections.length === 0) {
+    throw new Error('অ্যাপে এখন কোনো প্রশ্ন পাওয়া যায়নি। প্রশ্নব্যাংক লোড হলে আবার চেষ্টা করুন।');
+  }
+
+  const cleanBuyer = (buyerName || '').trim().slice(0, 60);
+  const subtitleParts: string[] = [];
+  if (product.topic) subtitleParts.push(product.topic);
+  subtitleParts.push(
+    product.type === 'animation_bundle'
+      ? 'কোর্স সহায়ক গাইড ও বাছাইকৃত প্রশ্নোত্তর সংকলন'
+      : 'অ্যাপ থেকে অটো-জেনারেটেড সাজেশন ও সমাধান গাইড',
+  );
+
+  const authorLabel = cleanBuyer
+    ? `প্রজ্ঞাচর্চা ডিজিটাল স্টোর · লাইসেন্সপ্রাপ্ত ক্রেতা: ${cleanBuyer}`
+    : 'সম্পাদনা: প্রজ্ঞাচর্চা ডিজিটাল স্টোর';
+
+  const result = await buildStoreBankGuidePdfFile({
+    bookTitle: product.title,
+    subtitle: subtitleParts.join(' · '),
+    topic: product.topic || 'বিসিএস প্রস্তুতি',
+    authorLabel,
+    sections,
+    answerMode,
+    includeExplanations,
+    theme,
+    onProgress,
+    signal,
+  });
+
+  triggerBlobDownload(result.file, result.file.name);
+  return {
+    pageCount: result.pageCount,
+    questionCount: totalCount,
+    filename: result.file.name,
+  };
+}
+
