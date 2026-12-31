@@ -1329,17 +1329,59 @@ async function startServer(): Promise<void> {
     };
 
     try {
-      const interaction = await runInteractionFastWithFallback(ai, {
-        input: promptText,
-        system_instruction: systemInstruction,
-        ...(useWebSearch ? { tools: [{ type: 'google_search' }] } : {}),
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: responseSchema,
-        },
-        store: false,
-      });
+      const ebookAttempts: Array<{ model: string; keepTools: boolean }> = useWebSearch
+        ? [
+            { model: FALLBACK_MODEL, keepTools: true },
+            { model: SECONDARY_MODEL, keepTools: true },
+            { model: FALLBACK_MODEL, keepTools: false },
+            { model: SECONDARY_MODEL, keepTools: false },
+          ]
+        : [
+            { model: FALLBACK_MODEL, keepTools: false },
+            { model: SECONDARY_MODEL, keepTools: false },
+          ];
+
+      let interaction: NonStreamInteraction | null = null;
+      let lastEbookErr: unknown = null;
+      for (let i = 0; i < ebookAttempts.length; i++) {
+        const att = ebookAttempts[i];
+        try {
+          const reqPayload: Parameters<GoogleGenAI['interactions']['create']>[0] = {
+            model: att.model,
+            input: promptText,
+            system_instruction: systemInstruction,
+            ...(att.keepTools ? { tools: [{ type: 'google_search' }] } : {}),
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: responseSchema,
+            },
+            store: false,
+            stream: false,
+          };
+          interaction = (await ai.interactions.create(reqPayload)) as NonStreamInteraction;
+          break;
+        } catch (err) {
+          lastEbookErr = err;
+          const status = Number((err as { status?: number })?.status) || 0;
+          const msg = String((err as { message?: string })?.message || err || '');
+          const retryable =
+            status === 429 ||
+            status === 503 ||
+            status === 500 ||
+            status === 404 ||
+            (status === 400 && att.keepTools) ||
+            /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|too_many_requests|NOT_FOUND/i.test(msg);
+          if (!retryable || i === ebookAttempts.length - 1) {
+            throw err;
+          }
+          console.log(`AI PDF eBook attempt on ${att.model} failed (${status}), trying next`);
+        }
+      }
+
+      if (!interaction) {
+        throw lastEbookErr || new Error('AI response empty');
+      }
 
       const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text || '', {});
       const rawChapters = Array.isArray(parsed.chapters) ? parsed.chapters : [];

@@ -2180,6 +2180,11 @@ export async function generateAiStoreEbook(input: {
     ebook?: StoreEbookPayload;
   };
   if (!res.ok || !data.ebook) {
+    if (res.status === 404) {
+      throw new Error(
+        'এই সার্ভারে /api/ai/store-pdf-ebook রুটটি এখনো চালু নেই। অ্যাপের মূল (Run/AI Studio) লিংক থেকে AI PDF তৈরি করুন অথবা Cloudflare Worker-এ রুটটি যুক্ত করুন।',
+      );
+    }
     throw new Error(data.error || 'AI দিয়ে PDF নোট তৈরি করা যায়নি।');
   }
   return data.ebook;

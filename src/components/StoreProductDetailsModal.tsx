@@ -37,8 +37,6 @@ interface StoreProductDetailsModalProps {
   onBuy: () => void;
   onOpenCourse: (lessonId?: string) => void;
   onOpenPdf: () => void;
-  onDownloadAutoPdf?: () => void;
-  autoPdfBusy?: boolean;
   onViewOrders: () => void;
 }
 
@@ -58,8 +56,6 @@ export const StoreProductDetailsModal: React.FC<StoreProductDetailsModalProps> =
   onBuy,
   onOpenCourse,
   onOpenPdf,
-  onDownloadAutoPdf,
-  autoPdfBusy = false,
   onViewOrders,
 }) => {
   useBackHandler(true, onClose, 'store-product-details');
@@ -305,36 +301,23 @@ export const StoreProductDetailsModal: React.FC<StoreProductDetailsModalProps> =
               </a>
             )}
             {unlocked ? (
-              <div className="flex items-center gap-2">
-                {isCourse && onDownloadAutoPdf && (
-                  <button
-                    type="button"
-                    disabled={autoPdfBusy}
-                    onClick={onDownloadAutoPdf}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-brand/40 bg-emerald-tint/60 px-3.5 text-xs font-extrabold text-emerald-deep dark:bg-emerald-deep/35 dark:text-[#f0d07a] hover:brightness-95 transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>{autoPdfBusy ? 'তৈরি হচ্ছে...' : 'গাইড PDF'}</span>
-                  </button>
+              <button
+                type="button"
+                onClick={() => (isCourse ? onOpenCourse() : onOpenPdf())}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-deep px-5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
+              >
+                {isCourse ? (
+                  <>
+                    <Play className="h-3.5 w-3.5 text-[#f0d07a] fill-current" />
+                    কোর্স চালু করুন
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                    PDF ডাউনলোড
+                  </>
                 )}
-                <button
-                  type="button"
-                  onClick={() => (isCourse ? onOpenCourse() : onOpenPdf())}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-deep px-5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
-                >
-                  {isCourse ? (
-                    <>
-                      <Play className="h-3.5 w-3.5 text-[#f0d07a] fill-current" />
-                      কোর্স চালু করুন
-                    </>
-                  ) : (
-                    <>
-                      <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
-                      PDF ডাউনলোড
-                    </>
-                  )}
-                </button>
-              </div>
+              </button>
             ) : isPending ? (
               <button
                 type="button"

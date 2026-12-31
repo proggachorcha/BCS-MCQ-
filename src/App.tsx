@@ -4728,7 +4728,6 @@ export default function App() {
                 currentUserId={user?.uid}
                 currentUserName={user?.displayName || userUsername || undefined}
                 isAdmin={isAdmin}
-                questions={allQuestions}
                 onRequireLogin={() => openLoginModal('login')}
                 onOpenAdminStore={
                   isAdmin
