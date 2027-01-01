@@ -4,6 +4,8 @@ import {
   BadgeCheck,
   Bold,
   Bookmark,
+  CheckCircle2,
+  Clock,
   Code2,
   Copy,
   ExternalLink,
@@ -13,6 +15,7 @@ import {
   Image as ImageIcon,
   Link2,
   List,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -20,6 +23,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  Sparkles,
   Tag,
   Trash2,
   Upload,
@@ -29,6 +33,8 @@ import { toBanglaDigits } from '../lib/bangladesh';
 import { useBackHandler } from '../lib/backNavigation';
 import {
   BLOG_CATEGORIES,
+  approveBlogDraft,
+  attachGeneratedCoverToPost,
   buildBlogShareUrl,
   compressGalleryImage,
   createBlogPost,
@@ -36,16 +42,25 @@ import {
   fetchBlogContent,
   fetchBlogImage,
   fetchBlogPosts,
+  generateAiBlogDraft,
   hasUserLikedBlogPost,
+  isAiDraftPost,
+  loadAutoBlogConfig,
   sanitizeSlug,
+  saveAutoBlogConfig,
+  shouldRunAutoBlogDraft,
   syncPostUrlParam,
   toggleBlogPostLike,
   toggleBlogPostPinned,
   updateBlogPost,
+  type AutoBlogConfig,
+  type AutoBlogIntervalHours,
   type BlogPostMeta,
   type BlogPostStatus,
   type CompressedImageResult,
 } from '../lib/blogApi';
+import { generateBlogCoverImage } from '../lib/blogCoverGenerator';
+import { applyBlogFeedSeo, applyBlogPostSeo, applyDefaultSeo } from '../lib/seo';
 import { BlogMarkdown } from './BlogMarkdown';
 
 const BOOKMARKS_KEY = 'prg_blog_bookmarks_v1';
@@ -163,7 +178,7 @@ const BlogPostImage: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [post.id, post.coverUrl, post.hasUploadedImage]);
+  }, [post.id, post.coverUrl, post.hasUploadedImage, post.updatedAtMs]);
 
   const src = post.coverUrl || dataUrl;
   if (!post.coverUrl && !post.hasUploadedImage) return null;
@@ -267,9 +282,20 @@ export const BlogModal: React.FC<BlogModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [loadingEditBody, setLoadingEditBody] = useState(false);
 
+  // Admin AI Auto-Blog & Approval Queue state
+  const [autoBlogCfg, setAutoBlogCfg] = useState<AutoBlogConfig>(() => loadAutoBlogConfig());
+  const [aiGenOpen, setAiGenOpen] = useState(false);
+  const [aiGenCat, setAiGenCat] = useState<string>('');
+  const [aiGenTopic, setAiGenTopic] = useState<string>('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [generatingCoverId, setGeneratingCoverId] = useState<string | null>(null);
+  const [aiStatusNote, setAiStatusNote] = useState<string>('');
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const handledSlugRef = useRef<string | null>(null);
+  const autoCheckedRef = useRef(false);
 
   const loadPosts = useCallback(async () => {
     setLoading(true);
@@ -292,6 +318,175 @@ export const BlogModal: React.FC<BlogModalProps> = ({
       void loadPosts();
     }
   }, [open, hasLoaded, loadedAsAdmin, isAdmin, loadPosts]);
+
+  const sortPostsLocal = useCallback(
+    (list: BlogPostMeta[]) =>
+      [...list].sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return (b.publishedAtMs || b.createdAtMs || 0) - (a.publishedAtMs || a.createdAtMs || 0);
+      }),
+    [],
+  );
+
+  const updateAutoBlogCfg = useCallback((patch: Partial<AutoBlogConfig>) => {
+    setAutoBlogCfg((prev) => {
+      const next: AutoBlogConfig = { ...prev, ...patch };
+      saveAutoBlogConfig(next);
+      return next;
+    });
+  }, []);
+
+  const handleGenerateAiDraft = useCallback(
+    async (opts?: { autoMode?: boolean; category?: string; topic?: string }) => {
+      if (!isAdmin || aiGenerating) return;
+      const isAuto = Boolean(opts?.autoMode);
+      setAiGenerating(true);
+      setAiStatusNote(
+        isAuto ? 'স্বয়ংক্রিয়ভাবে নতুন AI খসড়া তৈরি হচ্ছে...' : 'AI ব্লগ খসড়া তৈরি হচ্ছে...',
+      );
+      try {
+        const created = await generateAiBlogDraft({
+          category: opts?.category ?? (isAuto ? '' : aiGenCat),
+          topic: opts?.topic ?? (isAuto ? '' : aiGenTopic.trim()),
+          existingTitles: posts.map((p) => p.title),
+          autoMode: isAuto,
+        });
+        setPosts((prev) => sortPostsLocal([created, ...prev]));
+        const now = Date.now();
+        updateAutoBlogCfg({
+          lastAutoRunMs: isAuto ? now : autoBlogCfg.lastAutoRunMs || now,
+          lastAutoAttemptMs: 0,
+        });
+        if (!isAuto) {
+          setAiGenTopic('');
+          setAiGenOpen(false);
+          setActiveCategory('drafts');
+          onToast('নতুন AI ব্লগ খসড়া তৈরি হয়েছে — অনুমোদনের অপেক্ষায়!');
+        } else {
+          onToast('স্বয়ংক্রিয়ভাবে নতুন AI ব্লগ খসড়া তৈরি হয়েছে — অনুমোদনের অপেক্ষায়!');
+        }
+        setAiStatusNote('');
+      } catch (err) {
+        if (isAuto) {
+          updateAutoBlogCfg({ lastAutoAttemptMs: Date.now() });
+          setAiStatusNote('');
+        } else {
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : 'AI ব্লগ খসড়া তৈরি করা যায়নি।';
+          setAiStatusNote('');
+          onToast(msg);
+        }
+      } finally {
+        setAiGenerating(false);
+      }
+    },
+    [
+      isAdmin,
+      aiGenerating,
+      aiGenCat,
+      aiGenTopic,
+      posts,
+      sortPostsLocal,
+      updateAutoBlogCfg,
+      autoBlogCfg.lastAutoRunMs,
+      onToast,
+    ],
+  );
+
+  // Smart background auto-draft trigger when admin opens the Blog tab (deferred so UI renders immediately)
+  useEffect(() => {
+    if (!open || !isAdmin || !hasLoaded || !loadedAsAdmin || autoCheckedRef.current) return;
+    if (aiGenerating) return;
+    if (!shouldRunAutoBlogDraft(posts, autoBlogCfg)) return;
+    autoCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleGenerateAiDraft({ autoMode: true });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [
+    open,
+    isAdmin,
+    hasLoaded,
+    loadedAsAdmin,
+    posts,
+    autoBlogCfg,
+    aiGenerating,
+    handleGenerateAiDraft,
+  ]);
+
+  const handleApproveDraft = useCallback(
+    async (post: BlogPostMeta) => {
+      if (!isAdmin || approvingId) return;
+      setApprovingId(post.id);
+      setMenuOpenId(null);
+      try {
+        const published = await approveBlogDraft(post);
+        setPosts((prev) =>
+          sortPostsLocal(prev.map((p) => (p.id === post.id ? published : p))),
+        );
+        if (readingPost?.id === post.id) {
+          setReadingPost(published);
+        }
+        onToast('পোস্টটি অনুমোদিত হয়ে সবার জন্য প্রকাশিত হয়েছে!');
+      } catch {
+        onToast('পোস্টটি অনুমোদন করা যায়নি। আবার চেষ্টা করুন।');
+      } finally {
+        setApprovingId(null);
+      }
+    },
+    [isAdmin, approvingId, readingPost?.id, sortPostsLocal, onToast],
+  );
+
+  const handleGenerateComposerCover = useCallback(async () => {
+    const labelTitle =
+      title.trim() ||
+      body
+        .split('\n')
+        .map((l) => l.replace(/[#>*_`~]+/g, '').trim())
+        .find(Boolean) ||
+      `${category} • বিসিএস প্রস্তুতি`;
+    setCompressing(true);
+    setFormError('');
+    try {
+      const cover = await generateBlogCoverImage({
+        title: labelTitle,
+        category,
+      });
+      setImageMode('gallery');
+      setCoverUrl('');
+      setRemoveUploadedImage(false);
+      setUploadedImage(cover);
+      if (!coverCredit.trim()) setCoverCredit('প্রজ্ঞাচর্চা | Nafi');
+      onToast(`কভার ছবি তৈরি হয়েছে (${toBanglaDigits(cover.sizeKb)} KB)!`);
+    } catch {
+      onToast('কভার ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।');
+    } finally {
+      setCompressing(false);
+    }
+  }, [title, body, category, coverCredit, onToast]);
+
+  const handleGenerateCoverForPost = useCallback(
+    async (post: BlogPostMeta) => {
+      if (!isAdmin || generatingCoverId) return;
+      setMenuOpenId(null);
+      setGeneratingCoverId(post.id);
+      try {
+        const updated = await attachGeneratedCoverToPost(post);
+        setPosts((prev) => prev.map((p) => (p.id === post.id ? updated : p)));
+        if (readingPost?.id === post.id) {
+          setReadingPost(updated);
+        }
+        onToast('পোস্টের সাথে মিল রেখে কভার ছবি যুক্ত হয়েছে!');
+      } catch {
+        onToast('কভার ছবি যুক্ত করা যায়নি। আবার চেষ্টা করুন।');
+      } finally {
+        setGeneratingCoverId(null);
+      }
+    },
+    [isAdmin, generatingCoverId, readingPost?.id, onToast],
+  );
 
   const openReader = useCallback(
     async (post: BlogPostMeta) => {
@@ -402,6 +597,22 @@ export const BlogModal: React.FC<BlogModalProps> = ({
       window.removeEventListener('resize', updateProgress);
     };
   }, [readingPost]);
+
+  // Dynamically sync page title, meta description, canonical URL, and Blog/BlogPosting JSON-LD for SEO
+  useEffect(() => {
+    if (!open) {
+      applyDefaultSeo();
+      return;
+    }
+    if (readingPost) {
+      applyBlogPostSeo(readingPost, readingBody);
+    } else {
+      applyBlogFeedSeo();
+    }
+    return () => {
+      applyDefaultSeo();
+    };
+  }, [open, readingPost, readingBody]);
 
   const toggleBookmark = (id: string) => {
     setBookmarks((prev) => {
@@ -780,6 +991,22 @@ export const BlogModal: React.FC<BlogModalProps> = ({
         ? coverUrl
         : null;
 
+  const pendingDraftsCount = useMemo(
+    () => (isAdmin ? posts.filter((p) => p.status === 'draft').length : 0),
+    [isAdmin, posts],
+  );
+
+  useEffect(() => {
+    if (activeCategory === 'drafts' && hasLoaded && !loading && !aiGenerating && pendingDraftsCount === 0) {
+      setActiveCategory('all');
+    }
+  }, [activeCategory, hasLoaded, loading, aiGenerating, pendingDraftsCount]);
+
+  const pendingAiDraftsCount = useMemo(
+    () => (isAdmin ? posts.filter((p) => isAiDraftPost(p)).length : 0),
+    [isAdmin, posts],
+  );
+
   const bookmarkedCount = useMemo(
     () => posts.filter((p) => Boolean(bookmarks[p.id])).length,
     [posts, bookmarks],
@@ -792,20 +1019,30 @@ export const BlogModal: React.FC<BlogModalProps> = ({
     });
     return [
       { id: 'all', label: `সবগুলো (${toBanglaDigits(posts.length)})` },
+      ...(isAdmin && pendingDraftsCount > 0
+        ? [
+            {
+              id: 'drafts',
+              label: `অনুমোদনের অপেক্ষায় (${toBanglaDigits(pendingDraftsCount)})`,
+            },
+          ]
+        : []),
       ...Array.from(unique).map((c) => ({ id: c, label: c })),
       { id: 'bookmark', label: `সেভড (${toBanglaDigits(bookmarkedCount)})` },
     ];
-  }, [posts, bookmarkedCount]);
+  }, [posts, bookmarkedCount, isAdmin, pendingDraftsCount]);
 
   const filteredPosts = useMemo(() => {
     const q = normalizeSearch(searchQuery);
     return posts.filter((p) => {
       if (activeCategory === 'bookmark' && !bookmarks[p.id]) return false;
-      // When searching, scan across all topics (except inside Saved tab) so matches are never hidden
+      if (activeCategory === 'drafts' && p.status !== 'draft') return false;
+      // When searching, scan across all topics (except inside Saved/Drafts tab) so matches are never hidden
       if (
         !q &&
         activeCategory !== 'all' &&
         activeCategory !== 'bookmark' &&
+        activeCategory !== 'drafts' &&
         p.category.trim() !== activeCategory
       ) {
         return false;
@@ -986,6 +1223,43 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {isAdmin && readingPost.status === 'draft' && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-brass-line bg-brass-tint/65 px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+                      {isAiDraftPost(readingPost) ? (
+                        <Sparkles className="h-3.5 w-3.5 text-brass" />
+                      ) : (
+                        <Clock className="h-3.5 w-3.5 text-brass" />
+                      )}
+                      <span>
+                        {isAiDraftPost(readingPost)
+                          ? 'AI অটো-ড্রাফট — অনুমোদনের অপেক্ষায় আছে'
+                          : 'খসড়া পোস্ট — এখনো প্রকাশিত হয়নি'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-ink-soft">
+                      তথ্য যাচাই করে সরাসরি অনুমোদন করুন অথবা এডিট করে প্রকাশ করুন।
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveDraft(readingPost)}
+                      disabled={approvingId === readingPost.id}
+                      className="btn-primary h-8.5 px-3.5 text-xs inline-flex items-center gap-1.5"
+                    >
+                      {approvingId === readingPost.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>অনুমোদন ও প্রকাশ</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {loadingBody ? (
                 <div className="space-y-3 py-4">
@@ -1363,6 +1637,15 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                         </button>
                         <button
                           type="button"
+                          onClick={() => void handleGenerateComposerCover()}
+                          disabled={compressing}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-brass-line bg-brass-tint/70 px-3 py-1.5 text-xs font-bold text-warn transition hover:bg-brass-tint cursor-pointer disabled:opacity-60"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>অটো কভার তৈরি</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setImageMode('url')}
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                             imageMode === 'url'
@@ -1525,6 +1808,149 @@ export const BlogModal: React.FC<BlogModalProps> = ({
               </form>
             )}
 
+            {/* Admin AI Auto-Blog & Approval Queue Control Bar */}
+            {isAdmin && (
+              <div className="rounded-2xl border border-brass-line/85 bg-surface p-3.5 shadow-xs space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brass-tint text-brass">
+                      <Sparkles className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-ink flex flex-wrap items-center gap-1.5">
+                        <span>AI অটো-ব্লগ ও অনুমোদন কিউ</span>
+                        {pendingDraftsCount > 0 && (
+                          <span className="rounded-md bg-brass-tint px-1.5 py-0.5 text-[10.5px] font-bold text-warn tabular-nums">
+                            {toBanglaDigits(pendingDraftsCount)}টি বাকি
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-[11px] text-ink-soft truncate">
+                        {aiGenerating
+                          ? aiStatusNote || 'AI খসড়া তৈরি হচ্ছে...'
+                          : autoBlogCfg.enabled
+                            ? `স্বয়ংক্রিয় খসড়া চালু (${
+                                autoBlogCfg.intervalHours === 24
+                                  ? 'প্রতি ২৪ ঘণ্টা'
+                                  : autoBlogCfg.intervalHours === 168
+                                    ? 'সাপ্তাহিক'
+                                    : 'প্রতি ৪৮ ঘণ্টা'
+                              }) · প্রকাশের আগে আপনার অনুমোদন নেবে`
+                            : 'স্বয়ংক্রিয় খসড়া বন্ধ আছে — চাইলে ম্যানুয়ালি তৈরি করুন'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {pendingDraftsCount > 0 && activeCategory !== 'drafts' && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveCategory('drafts')}
+                        className="rounded-xl border border-brass-line bg-brass-tint/70 px-2.5 py-1.5 text-[11px] font-bold text-warn hover:bg-brass-tint cursor-pointer whitespace-nowrap"
+                      >
+                        খসড়া দেখুন ({toBanglaDigits(pendingAiDraftsCount || pendingDraftsCount)})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setAiGenOpen((v) => !v)}
+                      disabled={aiGenerating}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-deep px-3 py-1.5 text-[11px] font-bold text-white hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      {aiGenerating ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      <span>{aiGenerating ? 'তৈরি হচ্ছে...' : 'নতুন AI খসড়া'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline AI Generator + Auto Schedule Controls */}
+                {aiGenOpen && (
+                  <div className="rounded-xl border border-line bg-canvas/70 p-3 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <select
+                        value={aiGenCat}
+                        onChange={(e) => setAiGenCat(e.target.value)}
+                        aria-label="খসড়ার ক্যাটাগরি"
+                        className="rounded-xl border border-line bg-surface px-2.5 py-2 text-xs font-semibold text-ink focus:border-emerald-brand focus:outline-none"
+                      >
+                        <option value="">অটো টপিক নির্বাচন</option>
+                        {BLOG_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={aiGenTopic}
+                        onChange={(e) => setAiGenTopic(e.target.value)}
+                        maxLength={180}
+                        placeholder="নির্দিষ্ট টপিক লিখুন (খালি রাখলে AI নিজে বেছে নেবে)"
+                        className="sm:col-span-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-soft focus:border-emerald-brand focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => updateAutoBlogCfg({ enabled: !autoBlogCfg.enabled })}
+                          className={`rounded-lg border px-2 py-1 font-bold cursor-pointer ${
+                            autoBlogCfg.enabled
+                              ? 'border-emerald-brand/40 bg-emerald-tint/60 text-emerald-deep'
+                              : 'border-line bg-surface text-ink-soft'
+                          }`}
+                        >
+                          অটো-ড্রাফট: {autoBlogCfg.enabled ? 'চালু' : 'বন্ধ'}
+                        </button>
+                        {autoBlogCfg.enabled && (
+                          <div className="flex items-center gap-1">
+                            {([24, 48, 168] as AutoBlogIntervalHours[]).map((hrs) => (
+                              <button
+                                key={hrs}
+                                type="button"
+                                onClick={() => updateAutoBlogCfg({ intervalHours: hrs })}
+                                className={`rounded-lg px-2 py-1 font-bold cursor-pointer ${
+                                  autoBlogCfg.intervalHours === hrs
+                                    ? 'bg-emerald-deep text-white'
+                                    : 'bg-surface text-ink-soft hover:text-ink'
+                                }`}
+                              >
+                                {hrs === 24 ? '২৪ঘঃ' : hrs === 48 ? '৪৮ঘঃ' : 'সপ্তাহ'}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setAiGenOpen(false)}
+                          className="btn-secondary h-8 px-3 text-[11.5px]"
+                        >
+                          বন্ধ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleGenerateAiDraft({ autoMode: false })}
+                          disabled={aiGenerating}
+                          className="btn-primary h-8 px-3.5 text-[11.5px] inline-flex items-center gap-1.5"
+                        >
+                          {aiGenerating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          <span>খসড়া তৈরি করুন</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Topic Filter Chips */}
             {categoryTabs.length > 1 && (
               <div className="no-scrollbar flex items-center gap-2 overflow-x-auto overflow-y-hidden sm:flex-wrap sm:overflow-visible pb-0.5">
@@ -1646,8 +2072,17 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                                 </span>
                               )}
                               {post.status === 'draft' && (
-                                <span className="rounded-md bg-bad-bg px-1.5 py-0.5 text-[10px] font-bold text-bad">
-                                  খসড়া
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                    isAiDraftPost(post)
+                                      ? 'bg-brass-tint text-warn border border-brass-line'
+                                      : 'bg-bad-bg text-bad'
+                                  }`}
+                                >
+                                  {isAiDraftPost(post) && <Sparkles className="h-2.5 w-2.5" />}
+                                  <span>
+                                    {isAiDraftPost(post) ? 'AI ড্রাফট · অনুমোদন বাকি' : 'খসড়া'}
+                                  </span>
                                 </span>
                               )}
                             </div>
@@ -1667,7 +2102,7 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                               <MoreHorizontal className="h-5 w-5" />
                             </button>
                             {menuOpen && (
-                              <div className="absolute right-0 top-9 z-10 w-36 overflow-hidden rounded-xl border border-line bg-surface shadow-lg py-1 text-xs font-bold">
+                              <div className="absolute right-0 top-9 z-10 w-44 overflow-hidden rounded-xl border border-line bg-surface shadow-lg py-1 text-xs font-bold">
                                 <button
                                   type="button"
                                   onClick={() => void handleTogglePin(post)}
@@ -1675,6 +2110,23 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                                 >
                                   <Pin className="h-3.5 w-3.5 text-brass" />
                                   <span>{post.pinned ? 'আনপিন করুন' : 'পিন করুন'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleGenerateCoverForPost(post)}
+                                  disabled={generatingCoverId === post.id}
+                                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-ink hover:bg-canvas cursor-pointer disabled:opacity-60"
+                                >
+                                  {generatingCoverId === post.id ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-brass" />
+                                  ) : (
+                                    <Sparkles className="h-3.5 w-3.5 text-brass" />
+                                  )}
+                                  <span>
+                                    {post.hasUploadedImage || post.coverUrl
+                                      ? 'নতুন কভার তৈরি'
+                                      : 'কভার ছবি তৈরি'}
+                                  </span>
                                 </button>
                                 <button
                                   type="button"
@@ -1750,42 +2202,76 @@ export const BlogModal: React.FC<BlogModalProps> = ({
                       {/* Full-Width Post Image + Centered Credit */}
                       <BlogPostImage post={post} onClick={() => void openReader(post)} />
 
-                      {/* Bottom 3-Action Bar */}
-                      <div className="grid grid-cols-3 border-t border-line pt-2 text-xs font-bold font-['Hind_Siliguri','Noto_Sans_Bengali',sans-serif]">
-                        <button
-                          type="button"
-                          onClick={() => void handleLike(post)}
-                          disabled={likingId === post.id}
-                          className={`flex items-center justify-center gap-1.5 rounded-xl py-2 transition cursor-pointer disabled:opacity-60 ${
-                            isLiked
-                              ? 'text-bad bg-bad-bg/60'
-                              : 'text-ink-soft hover:bg-canvas hover:text-ink'
-                          }`}
-                        >
-                          <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
-                          <span>উপকারী ({toBanglaDigits(post.likeCount)})</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleBookmark(post.id)}
-                          className={`flex items-center justify-center gap-1.5 rounded-xl py-2 transition cursor-pointer ${
-                            isSaved
-                              ? 'text-warn bg-brass-tint/60'
-                              : 'text-ink-soft hover:bg-canvas hover:text-ink'
-                          }`}
-                        >
-                          <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
-                          <span>{isSaved ? 'সেভড' : 'সেভ'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSharePost(post)}
-                          className="flex items-center justify-center gap-1.5 rounded-xl py-2 text-ink-soft transition hover:bg-canvas hover:text-ink cursor-pointer"
-                        >
-                          <Share2 className="h-4 w-4" />
-                          <span>শেয়ার</span>
-                        </button>
-                      </div>
+                      {/* Bottom Action Bar: Admin Draft Approval vs Public Reactions */}
+                      {isAdmin && post.status === 'draft' ? (
+                        <div className="grid grid-cols-3 gap-2 border-t border-brass-line/60 pt-2.5 text-xs font-bold font-['Hind_Siliguri','Noto_Sans_Bengali',sans-serif]">
+                          <button
+                            type="button"
+                            onClick={() => void handleApproveDraft(post)}
+                            disabled={approvingId === post.id}
+                            className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-deep py-2 text-white transition hover:brightness-110 cursor-pointer disabled:opacity-60"
+                          >
+                            {approvingId === post.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            )}
+                            <span>অনুমোদন</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void startEditPost(post)}
+                            className="flex items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas py-2 text-ink transition hover:border-emerald-brand cursor-pointer"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-emerald-brand" />
+                            <span>এডিট</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteId(post.id)}
+                            className="flex items-center justify-center gap-1.5 rounded-xl border border-bad-line bg-bad-bg py-2 text-bad transition hover:brightness-95 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>বাতিল</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-3 border-t border-line pt-2 text-xs font-bold font-['Hind_Siliguri','Noto_Sans_Bengali',sans-serif]">
+                          <button
+                            type="button"
+                            onClick={() => void handleLike(post)}
+                            disabled={likingId === post.id}
+                            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 transition cursor-pointer disabled:opacity-60 ${
+                              isLiked
+                                ? 'text-bad bg-bad-bg/60'
+                                : 'text-ink-soft hover:bg-canvas hover:text-ink'
+                            }`}
+                          >
+                            <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
+                            <span>উপকারী ({toBanglaDigits(post.likeCount)})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleBookmark(post.id)}
+                            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 transition cursor-pointer ${
+                              isSaved
+                                ? 'text-warn bg-brass-tint/60'
+                                : 'text-ink-soft hover:bg-canvas hover:text-ink'
+                            }`}
+                          >
+                            <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
+                            <span>{isSaved ? 'সেভড' : 'সেভ'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSharePost(post)}
+                            className="flex items-center justify-center gap-1.5 rounded-xl py-2 text-ink-soft transition hover:bg-canvas hover:text-ink cursor-pointer"
+                          >
+                            <Share2 className="h-4 w-4" />
+                            <span>শেয়ার</span>
+                          </button>
+                        </div>
+                      )}
                     </article>
                   );
                 })}

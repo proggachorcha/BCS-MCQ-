@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  Crown,
   Download,
   Eye,
   EyeOff,
@@ -133,13 +134,22 @@ interface ProductDraft {
 
 function emptyDraft(type: StoreProductType = 'animation_bundle'): ProductDraft {
   return {
-    title: '',
+    title: type === 'combo_pass' ? 'অল-ইন-ওয়ান মাস্টার কমবো পাস' : '',
     type,
-    topic: type === 'animation_bundle' ? 'গণিত শর্টকাট' : 'কারেন্ট অ্যাফেয়ার্স',
-    description: '',
+    topic:
+      type === 'combo_pass'
+        ? 'অল-ইন-ওয়ান কমবো পাস'
+        : type === 'animation_bundle'
+          ? 'গণিত শর্টকাট'
+          : 'কারেন্ট অ্যাফেয়ার্স',
+    description:
+      type === 'combo_pass'
+        ? 'একবার নিলেই স্টোরের সব PDF নোট, অ্যানিমেশন প্যাক ও প্রিমিয়াম কোর্স নির্ধারিত মেয়াদে আনলক থাকবে।'
+        : '',
     highlightsText: '',
-    priceBdt: type === 'animation_bundle' ? '149' : '99',
-    originalPriceBdt: type === 'animation_bundle' ? '299' : '199',
+    priceBdt: type === 'combo_pass' ? '299' : type === 'animation_bundle' ? '149' : '99',
+    originalPriceBdt:
+      type === 'combo_pass' ? '999' : type === 'animation_bundle' ? '299' : '199',
     coverUrl: '',
     coverMode: 'auto',
     animationIds: [],
@@ -1750,6 +1760,18 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setEditorError('');
+                  setShowAdvanced(false);
+                  handleOpenNewProduct('combo_pass');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-brass-line bg-gradient-to-r from-[#2c2107] to-[#113d2d] px-3.5 py-2 text-xs font-extrabold text-[#fde68a] shadow-xs hover:brightness-110 cursor-pointer"
+              >
+                <Crown className="h-3.5 w-3.5" />
+                কমবো পাস
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setPdfGenSource('toolbar');
                   setPdfGenOpen(true);
                 }}
@@ -1810,11 +1832,13 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                 <div className="flex flex-1 flex-col p-4">
                   <p className="text-[11px] font-semibold text-emerald-brand">
                     {product.topic} ·{' '}
-                    {product.type === 'animation_bundle'
-                      ? `${toBanglaDigits(getStoreProductTotalLessons(product))}টি লেসন`
-                      : product.pageCount
-                        ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
-                        : 'PDF নোট'}
+                    {product.type === 'combo_pass'
+                      ? 'অল-ইন-ওয়ান কমবো'
+                      : product.type === 'animation_bundle'
+                        ? `${toBanglaDigits(getStoreProductTotalLessons(product))}টি লেসন`
+                        : product.pageCount
+                          ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
+                          : 'PDF নোট'}
                     {' · '}
                     <span className="text-ink-soft">
                       {product.durationDays === 0
@@ -2476,12 +2500,20 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
             >
               <div className="hero-surface flex items-center justify-between px-5 py-3.5 text-white">
                 <h3 className="flex items-center gap-2 text-sm sm:text-base font-extrabold">
-                  {draft.type === 'animation_bundle' ? (
+                  {draft.type === 'combo_pass' ? (
+                    <Crown className="h-4 w-4 text-[#f0d07a]" />
+                  ) : draft.type === 'animation_bundle' ? (
                     <Film className="h-4 w-4 text-[#f0d07a]" />
                   ) : (
                     <FileText className="h-4 w-4 text-[#f0d07a]" />
                   )}
-                  {draft.id ? 'সম্পাদনা' : draft.type === 'animation_bundle' ? 'নতুন অ্যানিমেশন প্যাক' : 'নতুন PDF নোট'}
+                  {draft.id
+                    ? 'সম্পাদনা'
+                    : draft.type === 'combo_pass'
+                      ? 'নতুন কমবো পাস'
+                      : draft.type === 'animation_bundle'
+                        ? 'নতুন অ্যানিমেশন প্যাক'
+                        : 'নতুন PDF নোট'}
                 </h3>
                 <button
                   type="button"
@@ -2494,11 +2526,11 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
 
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
                 {/* 1. Type Switch */}
-                <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-canvas/70 p-1">
+                <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-canvas/70 p-1">
                   <button
                     type="button"
                     onClick={() => setDraft((d) => ({ ...d, type: 'animation_bundle' }))}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 text-[11.5px] font-bold cursor-pointer ${
                       draft.type === 'animation_bundle'
                         ? 'bg-emerald-deep text-white'
                         : 'text-ink-muted'
@@ -2509,13 +2541,24 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => setDraft((d) => ({ ...d, type: 'pdf' }))}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 text-[11.5px] font-bold cursor-pointer ${
                       draft.type === 'pdf'
                         ? 'bg-emerald-deep text-white'
                         : 'text-ink-muted'
                     }`}
                   >
                     <FileText className="h-3.5 w-3.5" /> PDF নোট
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraft((d) => ({ ...d, type: 'combo_pass' }))}
+                    className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 text-[11.5px] font-bold cursor-pointer ${
+                      draft.type === 'combo_pass'
+                        ? 'bg-emerald-deep text-[#f0d07a]'
+                        : 'text-ink-muted'
+                    }`}
+                  >
+                    <Crown className="h-3.5 w-3.5" /> কমবো পাস
                   </button>
                 </div>
 
@@ -2528,9 +2571,11 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                     value={draft.title}
                     onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
                     placeholder={
-                      draft.type === 'animation_bundle'
-                        ? 'যেমন: গণিত শর্টকাট প্যাক'
-                        : 'যেমন: কারেন্ট অ্যাফেয়ার্স PDF'
+                      draft.type === 'combo_pass'
+                        ? 'যেমন: অল-ইন-ওয়ান বিসিএস মাস্টার পাস'
+                        : draft.type === 'animation_bundle'
+                          ? 'যেমন: গণিত শর্টকাট প্যাক'
+                          : 'যেমন: কারেন্ট অ্যাফেয়ার্স PDF'
                     }
                     className="w-full rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm font-semibold text-ink outline-none focus:border-emerald-brand"
                   />
@@ -2553,7 +2598,14 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                     onClick={() =>
                       setDraft((d) => ({
                         ...d,
-                        priceBdt: Number(d.priceBdt) === 0 ? (d.type === 'animation_bundle' ? '149' : '99') : '0',
+                        priceBdt:
+                          Number(d.priceBdt) === 0
+                            ? d.type === 'combo_pass'
+                              ? '299'
+                              : d.type === 'animation_bundle'
+                                ? '149'
+                                : '99'
+                            : '0',
                       }))
                     }
                     className={`inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold cursor-pointer transition-colors ${
@@ -2762,6 +2814,18 @@ export const AdminStoreSection: React.FC<AdminStoreSectionProps> = ({
                         </label>
                       )}
                     </div>
+                  </div>
+                ) : draft.type === 'combo_pass' ? (
+                  <div className="rounded-2xl border border-brass-line bg-brass-tint/45 p-3.5 space-y-1.5">
+                    <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#6b4d12] dark:text-[#f0d07a]">
+                      <Crown className="h-3.5 w-3.5" />
+                      অল-ইন-ওয়ান কমবো অ্যাক্সেস
+                    </p>
+                    <p className="text-[11.5px] leading-relaxed text-ink-muted">
+                      এই কমবো পাস অনুমোদিত হলে ক্রেতা নির্ধারিত মেয়াদে স্টোরের{' '}
+                      <strong>সব প্রকাশিত PDF নোট, HTML কোর্স ও প্রিমিয়াম অ্যানিমেশন</strong>{' '}
+                      স্বয়ংক্রিয়ভাবে আনলক পেয়ে যাবেন।
+                    </p>
                   </div>
                 ) : (
                   <div className="rounded-2xl border border-emerald-brand/30 bg-emerald-tint/35 p-3.5 space-y-2.5 dark:bg-emerald-deep/20">

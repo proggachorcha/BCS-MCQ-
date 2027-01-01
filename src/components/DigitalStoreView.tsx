@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Crown,
   Download,
   ExternalLink,
   Eye,
@@ -19,6 +20,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Star,
   Tag,
   Unlock,
   X,
@@ -35,6 +37,7 @@ import {
   fetchStoreConfig,
   fetchStoreDelivery,
   fetchStoreProducts,
+  fetchStoreReviewSummaryMap,
   fetchUserPurchases,
   formatFileSizeLabel,
   getDiscountPercent,
@@ -57,10 +60,13 @@ import {
   type StoreDelivery,
   type StoreOrder,
   type StoreProduct,
+  type StoreReviewStats,
   type UserPurchase,
 } from '../lib/storeApi';
+import type { Question } from '../types';
 import { StoreCoursePlayerModal } from './StoreCoursePlayerModal';
 import { StoreProductDetailsModal } from './StoreProductDetailsModal';
+import { StoreSamplePreviewModal } from './StoreSamplePreviewModal';
 import { LastLessonResumeBanner } from './LastLessonResumeBanner';
 
 interface DigitalStoreViewProps {
@@ -77,6 +83,7 @@ interface DigitalStoreViewProps {
   onClearFocusProduct?: () => void;
   resumeTarget?: { productId: string; lessonId: string } | null;
   onClearResumeTarget?: () => void;
+  questions?: Question[];
 }
 
 export type StoreTab = 'all' | 'animation_bundle' | 'pdf' | 'owned' | 'orders';
@@ -162,24 +169,31 @@ export const ProductPosterCover: React.FC<{
   }
 
   const metaBadge =
-    product.type === 'pdf'
-      ? product.pageCount > 0
-        ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
-        : product.fileSizeLabel || 'A4 PDF'
-      : (() => {
-          const totalLessons = getStoreProductTotalLessons(product);
-          return totalLessons > 0 ? `${toBanglaDigits(totalLessons)}টি লেসন` : 'পূর্ণাঙ্গ কোর্স';
-        })();
+    product.type === 'combo_pass'
+      ? 'সব আনলক'
+      : product.type === 'pdf'
+        ? product.pageCount > 0
+          ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
+          : product.fileSizeLabel || 'A4 PDF'
+        : (() => {
+            const totalLessons = getStoreProductTotalLessons(product);
+            return totalLessons > 0 ? `${toBanglaDigits(totalLessons)}টি লেসন` : 'পূর্ণাঙ্গ কোর্স';
+          })();
+
+  const isCombo = product.type === 'combo_pass';
+  const coverBg = isCombo
+    ? 'bg-gradient-to-br from-[#0d3b2b] via-[#13543d] to-[#3f2c0b]'
+    : tone.bg;
 
   return (
     <div
-      className={`relative flex w-full flex-col justify-between overflow-hidden p-4 sm:p-5 text-white ${tone.bg} ${
+      className={`relative flex w-full flex-col justify-between overflow-hidden p-4 sm:p-5 text-white ${coverBg} ${
         compact ? 'aspect-[16/9]' : 'aspect-[16/10]'
       }`}
     >
       {/* Luxury ambient sheen & fine editorial frame */}
-      <div className="pointer-events-none absolute inset-2.5 rounded-xl border border-[#f0d07a]/18" />
-      <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[#f0d07a]/12 blur-2xl" />
+      <div className="pointer-events-none absolute inset-2.5 rounded-xl border border-[#f0d07a]/22" />
+      <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[#f0d07a]/15 blur-2xl" />
       <div className="pointer-events-none absolute -left-10 -bottom-10 h-32 w-32 rounded-full bg-black/25 blur-xl" />
       <div className="pointer-events-none absolute bottom-0 right-0 left-0 h-2/3 bg-gradient-to-t from-black/38 via-black/10 to-transparent" />
 
@@ -193,8 +207,22 @@ export const ProductPosterCover: React.FC<{
       />
 
       <div className="relative z-10 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 rounded-md border border-[#f0d07a]/30 bg-black/20 px-2 py-0.5 text-[10.5px] font-bold tracking-wide text-[#f7e097] backdrop-blur-xs">
-          {product.type === 'animation_bundle' ? 'কোর্স প্যাক' : 'PDF নোট'}
+        <span
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-bold tracking-wide backdrop-blur-xs ${
+            isCombo
+              ? 'border-[#f0d07a]/60 bg-[#f0d07a]/20 text-[#fde68a]'
+              : 'border-[#f0d07a]/30 bg-black/20 text-[#f7e097]'
+          }`}
+        >
+          {isCombo ? (
+            <>
+              <Crown className="h-3 w-3" /> অল-ইন-ওয়ান কমবো
+            </>
+          ) : product.type === 'animation_bundle' ? (
+            'কোর্স প্যাক'
+          ) : (
+            'PDF নোট'
+          )}
         </span>
         <span className="rounded-md bg-black/25 px-2 py-0.5 text-[10px] font-semibold text-white/90 tabular-nums backdrop-blur-xs">
           {metaBadge}
@@ -237,6 +265,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   onClearFocusProduct,
   resumeTarget,
   onClearResumeTarget,
+  questions = [],
 }) => {
   const [tab, setTab] = useState<StoreTab>(() => {
     if (initialFilter && initialFilter !== 'all') return initialFilter;
@@ -256,6 +285,7 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     }
     return 'all';
   });
+  const [sortBy, setSortBy] = useState<'default' | 'popular' | 'top_rated' | 'free' | 'low_price'>('default');
   const [config, setConfig] = useState<StoreConfig>({ ...DEFAULT_STORE_CONFIG });
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [purchases, setPurchases] = useState<UserPurchase[]>([]);
@@ -292,6 +322,8 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
 
   const [detailsProduct, setDetailsProduct] = useState<StoreProduct | null>(null);
+  const [samplePreviewProduct, setSamplePreviewProduct] = useState<StoreProduct | null>(null);
+  const [reviewStatsByProduct, setReviewStatsByProduct] = useState<Record<string, StoreReviewStats>>({});
   const [activeCourse, setActiveCourse] = useState<{
     product: StoreProduct;
     initialLessonId?: string;
@@ -315,6 +347,12 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     };
   }, [pdfBlobUrl]);
 
+  const activeComboPurchase = useMemo(
+    () =>
+      purchases.find((p) => p.productType === 'combo_pass' && !isPurchaseExpired(p)) || null,
+    [purchases],
+  );
+
   const handleOpenCourse = useCallback(
     (product: StoreProduct, initialLessonId?: string) => {
       if (!currentUserId && !isAdmin && product.priceBdt > 0) {
@@ -324,14 +362,15 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       }
       if (!isAdmin && product.priceBdt > 0) {
         const match = purchases.find((p) => p.productId === product.id);
-        if (!match || isPurchaseExpired(match)) {
+        const hasValidDirect = Boolean(match && !isPurchaseExpired(match));
+        if (!hasValidDirect && !activeComboPurchase) {
           onToast('আপনার অ্যাক্সেসের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় আনলক করুন।');
           return;
         }
       }
       setActiveCourse({ product, initialLessonId });
     },
-    [currentUserId, isAdmin, onRequireLogin, onToast, purchases],
+    [activeComboPurchase, currentUserId, isAdmin, onRequireLogin, onToast, purchases],
   );
 
   const loadData = useCallback(
@@ -346,16 +385,23 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         setConfig(cfg);
         setProducts(list);
 
+        const statsPromise = fetchStoreReviewSummaryMap(list.map((p) => p.id)).catch(
+          () => ({} as Record<string, StoreReviewStats>),
+        );
+
         if (currentUserId) {
-          const [owned, myOrders] = await Promise.all([
+          const [owned, myOrders, statsMap] = await Promise.all([
             fetchUserPurchases(currentUserId).catch(() => []),
             fetchMyStoreOrders(currentUserId).catch(() => []),
+            statsPromise,
           ]);
           setPurchases(owned);
           setOrders(myOrders);
+          setReviewStatsByProduct(statsMap);
         } else {
           setPurchases([]);
           setOrders([]);
+          setReviewStatsByProduct(await statsPromise);
         }
       } finally {
         setLoading(false);
@@ -440,10 +486,23 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     }
   }, [availableMethods, paymentMethod]);
 
+  const getEffectivePurchase = useCallback(
+    (product: StoreProduct): UserPurchase | undefined => {
+      const direct = purchaseByProductId.get(product.id);
+      if (direct && !isPurchaseExpired(direct)) return direct;
+      if (activeComboPurchase) return activeComboPurchase;
+      return direct;
+    },
+    [activeComboPurchase, purchaseByProductId],
+  );
+
   const isUnlocked = useCallback(
     (product: StoreProduct) =>
-      isAdmin || product.priceBdt <= 0 || ownedIdSet.has(product.id),
-    [isAdmin, ownedIdSet],
+      isAdmin ||
+      product.priceBdt <= 0 ||
+      ownedIdSet.has(product.id) ||
+      Boolean(activeComboPurchase),
+    [activeComboPurchase, isAdmin, ownedIdSet],
   );
 
   const handleOpenCheckout = useCallback(
@@ -471,7 +530,11 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       if (!isUnlocked(match) && !pendingOrderByProduct.has(match.id)) {
         handleOpenCheckout(match);
       } else {
-        setTab(match.type);
+        setTab(
+          match.type === 'animation_bundle' || match.type === 'pdf'
+            ? match.type
+            : 'all',
+        );
       }
       onClearFocusProduct?.();
     }
@@ -625,7 +688,8 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     }
     if (!isAdmin && product.priceBdt > 0) {
       const match = purchaseByProductId.get(product.id);
-      if (!match || isPurchaseExpired(match)) {
+      const hasValidDirect = Boolean(match && !isPurchaseExpired(match));
+      if (!hasValidDirect && !activeComboPurchase) {
         onToast('এই PDF অ্যাক্সেসের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় আনলক করুন।');
         return;
       }
@@ -737,19 +801,58 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     }
   };
 
-  const filteredProducts = useMemo(() => {
-    if (tab === 'animation_bundle') {
-      return products.filter((p) => p.type === 'animation_bundle');
-    }
-    if (tab === 'pdf') {
-      return products.filter((p) => p.type === 'pdf');
-    }
-    if (tab === 'owned') {
-      return products.filter((p) => isUnlocked(p));
-    }
-    return products;
-  }, [isUnlocked, products, tab]);
+  const comboProducts = useMemo(
+    () => products.filter((p) => p.type === 'combo_pass'),
+    [products],
+  );
+  const includedPackCount = useMemo(
+    () => products.filter((p) => p.type !== 'combo_pass').length,
+    [products],
+  );
+  const totalIndividualPrice = useMemo(
+    () =>
+      products
+        .filter((p) => p.type !== 'combo_pass')
+        .reduce((sum, p) => sum + Math.max(0, p.priceBdt || 0), 0),
+    [products],
+  );
 
+  const filteredProducts = useMemo(() => {
+    let base = products;
+    if (tab === 'animation_bundle') {
+      base = base.filter((p) => p.type === 'animation_bundle');
+    } else if (tab === 'pdf') {
+      base = base.filter((p) => p.type === 'pdf');
+    } else if (tab === 'owned') {
+      base = base.filter((p) => isUnlocked(p));
+    }
+
+    if (sortBy === 'free') {
+      return base.filter((p) => (p.priceBdt || 0) <= 0);
+    }
+
+    const list = base.slice();
+    if (sortBy === 'popular') {
+      list.sort((a, b) => {
+        const featDiff = (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
+        if (featDiff !== 0) return featDiff;
+        const countDiff =
+          (reviewStatsByProduct[b.id]?.count || 0) - (reviewStatsByProduct[a.id]?.count || 0);
+        if (countDiff !== 0) return countDiff;
+        return (reviewStatsByProduct[b.id]?.avg || 0) - (reviewStatsByProduct[a.id]?.avg || 0);
+      });
+    } else if (sortBy === 'top_rated') {
+      list.sort((a, b) => {
+        const avgDiff =
+          (reviewStatsByProduct[b.id]?.avg || 0) - (reviewStatsByProduct[a.id]?.avg || 0);
+        if (avgDiff !== 0) return avgDiff;
+        return (reviewStatsByProduct[b.id]?.count || 0) - (reviewStatsByProduct[a.id]?.count || 0);
+      });
+    } else if (sortBy === 'low_price') {
+      list.sort((a, b) => (a.priceBdt || 0) - (b.priceBdt || 0));
+    }
+    return list;
+  }, [isUnlocked, products, reviewStatsByProduct, sortBy, tab]);
   const animCount = useMemo(
     () => products.filter((p) => p.type === 'animation_bundle').length,
     [products],
@@ -759,8 +862,11 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
     [products],
   );
   const ownedCount = useMemo(
-    () => products.filter((p) => ownedIdSet.has(p.id)).length,
-    [ownedIdSet, products],
+    () =>
+      activeComboPurchase
+        ? products.length
+        : products.filter((p) => ownedIdSet.has(p.id)).length,
+    [activeComboPurchase, ownedIdSet, products],
   );
 
   const selectedMethodObj = availableMethods.find((m) => m.method === paymentMethod);
@@ -910,6 +1016,145 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         })}
       </div>
 
+      {/* Quick Sort & Value Filter Chips */}
+      {!loading && tab !== 'orders' && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {(
+            [
+              { id: 'default', label: 'সব আইটেম' },
+              { id: 'popular', label: 'সবচেয়ে জনপ্রিয়' },
+              { id: 'top_rated', label: 'সেরা রেটিং ★' },
+              { id: 'free', label: 'ফ্রি আইটেম' },
+              { id: 'low_price', label: 'কম দাম' },
+            ] as const
+          ).map((chip) => {
+            const active = sortBy === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setSortBy(chip.id)}
+                className={`shrink-0 rounded-xl border px-3 py-1.5 text-[11.5px] font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-emerald-brand bg-emerald-tint text-emerald-deep dark:bg-emerald-deep/50 dark:text-[#f0d07a]'
+                    : 'border-line bg-surface text-ink-muted hover:text-ink'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Master Combo Pass Spotlight */}
+      {!loading &&
+        tab === 'all' &&
+        sortBy !== 'free' &&
+        comboProducts.length > 0 &&
+        (() => {
+          const primaryCombo = comboProducts[0];
+          const comboUnlocked = isUnlocked(primaryCombo);
+          const comboPending = pendingOrderByProduct.has(primaryCombo.id);
+          const comboRemaining = activeComboPurchase
+            ? getRemainingAccessDays(activeComboPurchase)
+            : null;
+          const comboRefTotal = Math.max(totalIndividualPrice, primaryCombo.originalPriceBdt || 0);
+          const comboSavings = Math.max(0, comboRefTotal - (primaryCombo.priceBdt || 0));
+          const comboDiscount = getDiscountPercent(
+            primaryCombo.priceBdt,
+            comboRefTotal,
+          );
+          return (
+            <section className="relative overflow-hidden rounded-3xl border border-brass-line bg-gradient-to-br from-[#0e3f2d] via-[#13533c] to-[#2e2409] p-4 sm:p-5 text-white shadow-soft">
+              <div className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-[#f0d07a]/15 blur-2xl" />
+              <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#f0d07a]/45 bg-[#f0d07a]/18 px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#fde68a]">
+                      <Crown className="h-3 w-3" /> মাস্টার কমবো পাস
+                    </span>
+                    {comboUnlocked ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-0.5 text-[10.5px] font-bold text-[#a7f3d0]">
+                        <Unlock className="h-3 w-3" />
+                        সক্রিয়
+                        {comboRemaining !== null ? ` (${toBanglaDigits(comboRemaining)} দিন বাকি)` : ''}
+                      </span>
+                    ) : (
+                      comboDiscount > 0 && (
+                        <span className="rounded-lg bg-[#b91c1c] px-2 py-0.5 text-[10.5px] font-extrabold text-white">
+                          -{toBanglaDigits(comboDiscount)}% সাশ্রয়
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <h3 className="text-base sm:text-lg font-extrabold leading-snug">
+                    {primaryCombo.title}
+                  </h3>
+                  <p className="text-[12px] text-white/80 leading-relaxed">
+                    একটি পাসেই স্টোরের সব{' '}
+                    <strong className="text-[#fde68a]">
+                      {toBanglaDigits(includedPackCount)}টি
+                    </strong>{' '}
+                    PDF বান্ডেল, কোর্স ও প্রিমিয়াম অ্যানিমেশন আনলক হবে।
+                  </p>
+                  {comboSavings > 0 && (
+                    <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border border-[#f0d07a]/30 bg-black/25 px-3 py-1.5 text-[11.5px] font-bold tabular-nums">
+                      <span className="text-white/80">
+                        আলাদা নিলে <span className="line-through">{formatBdt(comboRefTotal)}</span>
+                      </span>
+                      <span className="text-[#f0d07a]">→ কমবোতে {formatBdt(primaryCombo.priceBdt)}</span>
+                      <span className="rounded-md bg-[#f0d07a] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#11221c]">
+                        সাশ্রয় {formatBdt(comboSavings)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSamplePreviewProduct(primaryCombo)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-white/18 transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#f0d07a]" />
+                    ফ্রি প্রিভিউ
+                  </button>
+                  {comboUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => setDetailsProduct(primaryCombo)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0d07a] px-4 py-2.5 text-xs font-extrabold text-[#11221c] hover:brightness-95 transition-all cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      সুবিধা দেখুন
+                    </button>
+                  ) : comboPending ? (
+                    <button
+                      type="button"
+                      onClick={() => setTab('orders')}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-warn-bg px-4 py-2.5 text-xs font-extrabold text-warn cursor-pointer"
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      যাচাই চলছে
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!config.storeEnabled && !isAdmin}
+                      onClick={() => handleOpenCheckout(primaryCombo)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0d07a] px-4 py-2.5 text-xs font-extrabold text-[#11221c] shadow-sm hover:brightness-95 transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <Crown className="h-3.5 w-3.5" />
+                      {formatBdt(primaryCombo.priceBdt)} · আনলক করুন
+                    </button>
+                  )}
+                </div>
+              </div>
+            </section>
+          );
+        })()}
+
       {/* Store Temporarily Paused Notice */}
       {!loading && !config.storeEnabled && !isAdmin && (
         <div className="surface-card rounded-2xl border border-warn-line bg-warn-bg/60 p-4 text-center text-sm text-warn font-semibold">
@@ -1034,8 +1279,15 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
 
                     {order.status === 'approved' && product && (() => {
                       const purchase = purchaseByProductId.get(order.productId);
-                      const isExpired = Boolean(purchase && isPurchaseExpired(purchase));
-                      const isRevoked = Boolean(order.accessRevoked) || (!isAdmin && product.priceBdt > 0 && !purchase);
+                      const effectiveCombo =
+                        order.productType === 'combo_pass' || product.type === 'combo_pass'
+                          ? activeComboPurchase || purchase
+                          : undefined;
+                      const relevantPurchase = effectiveCombo || purchase;
+                      const isExpired = Boolean(relevantPurchase && isPurchaseExpired(relevantPurchase));
+                      const isRevoked =
+                        Boolean(order.accessRevoked) ||
+                        (!isAdmin && product.priceBdt > 0 && !relevantPurchase && !activeComboPurchase);
                       if (isExpired && !isAdmin && product.priceBdt > 0) {
                         return (
                           <button
@@ -1055,6 +1307,18 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                             <Lock className="h-3.5 w-3.5" />
                             অ্যাক্সেস বন্ধ
                           </span>
+                        );
+                      }
+                      if (order.productType === 'combo_pass' || product.type === 'combo_pass') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setTab('all')}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-bold text-[#f0d07a] hover:brightness-110 transition-all cursor-pointer"
+                          >
+                            <Crown className="h-3.5 w-3.5" />
+                            কমবো সক্রিয় · স্টোর দেখুন
+                          </button>
                         );
                       }
                       return (
@@ -1116,17 +1380,24 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredProducts.map((product) => {
             const unlocked = isUnlocked(product);
-            const purchase = purchaseByProductId.get(product.id);
+            const purchase = getEffectivePurchase(product);
             const expired = !unlocked && expiredIdSet.has(product.id);
-            const remainingDays = unlocked && purchase && !isAdmin && product.priceBdt > 0 ? getRemainingAccessDays(purchase) : null;
+            const remainingDays =
+              unlocked && purchase && !isAdmin && product.priceBdt > 0
+                ? getRemainingAccessDays(purchase)
+                : null;
             const pendingOrder = pendingOrderByProduct.get(product.id);
             const discountPct = getDiscountPercent(product.priceBdt, product.originalPriceBdt);
-            const canPreview = Boolean(product.previewUrl && isValidHttpsUrl(product.previewUrl));
+            const ratingStats = reviewStatsByProduct[product.id];
 
             return (
               <article
                 key={product.id}
-                className="surface-card group flex h-full flex-col overflow-hidden rounded-3xl transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-brand/45 hover:shadow-md"
+                className={`surface-card group flex h-full flex-col overflow-hidden rounded-3xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
+                  product.type === 'combo_pass'
+                    ? 'border-brass-line/80 hover:border-brass'
+                    : 'hover:border-emerald-brand/45'
+                }`}
               >
                 <button
                   type="button"
@@ -1160,27 +1431,47 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                 </button>
 
                 <div className="flex flex-1 flex-col p-4">
-                  {/* Quiet metadata line */}
-                  <p className="text-[11px] font-semibold text-ink-soft">
-                    <span className="text-emerald-brand">{product.topic}</span>
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    {product.type === 'animation_bundle' ? (
-                      <span className="tabular-nums">
-                        {toBanglaDigits(getStoreProductTotalLessons(product))}টি লেসন
+                  {/* Quiet metadata + verified rating row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="min-w-0 truncate text-[11px] font-semibold text-ink-soft">
+                      <span className="text-emerald-brand">{product.topic}</span>
+                      <span className="mx-1.5" aria-hidden="true">·</span>
+                      {product.type === 'combo_pass' ? (
+                        <span className="tabular-nums">
+                          {toBanglaDigits(includedPackCount)}টি প্যাক
+                        </span>
+                      ) : product.type === 'animation_bundle' ? (
+                        <span className="tabular-nums">
+                          {toBanglaDigits(getStoreProductTotalLessons(product))}টি লেসন
+                        </span>
+                      ) : (
+                        <span className="tabular-nums">
+                          {product.pageCount > 0 ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা` : 'PDF'}
+                          {product.fileSizeLabel ? ` · ${product.fileSizeLabel}` : ''}
+                        </span>
+                      )}
+                      <span className="mx-1.5" aria-hidden="true">·</span>
+                      <span>
+                        {product.durationDays === 0
+                          ? 'আজীবন'
+                          : `${toBanglaDigits(product.durationDays ?? 365)} দিন`}
                       </span>
-                    ) : (
-                      <span className="tabular-nums">
-                        {product.pageCount > 0 ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা` : 'PDF'}
-                        {product.fileSizeLabel ? ` · ${product.fileSizeLabel}` : ''}
-                      </span>
+                    </p>
+                    {ratingStats && ratingStats.count > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setDetailsProduct(product)}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-brass-tint/70 px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#7c5910] dark:text-[#f0d07a] cursor-pointer"
+                        title="ক্রেতাদের রেটিং ও রিভিউ দেখুন"
+                      >
+                        <Star className="h-3 w-3 fill-[#d99b1e] text-[#d99b1e]" />
+                        <span className="tabular-nums">{toBanglaDigits(ratingStats.avg)}</span>
+                        <span className="font-semibold opacity-80 tabular-nums">
+                          ({toBanglaDigits(ratingStats.count)})
+                        </span>
+                      </button>
                     )}
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    <span>
-                      {product.durationDays === 0
-                        ? 'আজীবন'
-                        : `${toBanglaDigits(product.durationDays ?? 365)} দিন`}
-                    </span>
-                  </p>
+                  </div>
 
                   <h3 className="mt-1 text-[15.5px] font-extrabold leading-snug text-ink">
                     <button
@@ -1212,7 +1503,19 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                     </ul>
                   )}
 
-                  {/* Footer price + CTA */}
+                  {product.type === 'combo_pass' &&
+                    (() => {
+                      const refTotal = Math.max(totalIndividualPrice, product.originalPriceBdt || 0);
+                      const savings = Math.max(0, refTotal - (product.priceBdt || 0));
+                      if (savings <= 0) return null;
+                      return (
+                        <div className="mt-2.5 rounded-xl border border-brass-line bg-brass-tint/60 px-2.5 py-1.5 text-[11px] font-bold text-[#7c5910] dark:text-[#f0d07a] tabular-nums">
+                          আলাদা নিলে {formatBdt(refTotal)} → কমবোতে {formatBdt(product.priceBdt)} (সাশ্রয় {formatBdt(savings)})
+                        </div>
+                      );
+                    })()}
+
+                  {/* Footer price + Free 2-Page Preview + CTA */}
                   <div className="mt-auto pt-3.5">
                     <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
                       <div className="flex items-baseline gap-1.5">
@@ -1225,7 +1528,15 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setSamplePreviewProduct(product)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-tint/65 px-2 py-1 text-[11px] font-bold text-emerald-deep hover:brightness-95 dark:bg-emerald-deep/40 dark:text-[#f0d07a] transition-all cursor-pointer"
+                        >
+                          <BookOpen className="h-3 w-3" />
+                          ফ্রি প্রিভিউ
+                        </button>
                         <button
                           type="button"
                           onClick={() => setDetailsProduct(product)}
@@ -1234,16 +1545,6 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                           <Eye className="h-3.5 w-3.5" />
                           বিস্তারিত
                         </button>
-                        {canPreview && (
-                          <a
-                            href={product.previewUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11.5px] font-bold text-emerald-brand hover:underline"
-                          >
-                            নমুনা
-                          </a>
-                        )}
                       </div>
                     </div>
 
@@ -1257,27 +1558,38 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
                     <div className="mt-2.5 flex gap-2">
                       {unlocked ? (
                         <div className="flex flex-1 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              product.type === 'pdf'
-                                ? void handleOpenPdfDelivery(product)
-                                : handleOpenCourse(product)
-                            }
-                            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
-                          >
-                            {product.type === 'pdf' ? (
-                              <>
-                                <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
-                                PDF ডাউনলোড
-                              </>
-                            ) : (
-                              <>
-                                <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
-                                চালু করুন
-                              </>
-                            )}
-                          </button>
+                          {product.type === 'combo_pass' ? (
+                            <button
+                              type="button"
+                              onClick={() => setDetailsProduct(product)}
+                              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-[#f0d07a] hover:brightness-110 transition-all cursor-pointer"
+                            >
+                              <Crown className="h-3.5 w-3.5" />
+                              সব আনলকড · বিস্তারিত দেখুন
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                product.type === 'pdf'
+                                  ? void handleOpenPdfDelivery(product)
+                                  : handleOpenCourse(product)
+                              }
+                              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-deep px-4 py-2.5 text-xs font-extrabold text-white hover:brightness-110 transition-all cursor-pointer"
+                            >
+                              {product.type === 'pdf' ? (
+                                <>
+                                  <Download className="h-3.5 w-3.5 text-[#f0d07a]" />
+                                  PDF ডাউনলোড
+                                </>
+                              ) : (
+                                <>
+                                  <Film className="h-3.5 w-3.5 text-[#f0d07a]" />
+                                  চালু করুন
+                                </>
+                              )}
+                            </button>
+                          )}
                         </div>
                       ) : pendingOrder ? (
                         <button
@@ -1822,11 +2134,14 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
       {detailsProduct && (
         <StoreProductDetailsModal
           product={detailsProduct}
-          purchase={purchaseByProductId.get(detailsProduct.id)}
+          allProducts={products}
+          purchase={getEffectivePurchase(detailsProduct)}
           unlocked={isUnlocked(detailsProduct)}
           isPending={pendingOrderByProduct.has(detailsProduct.id)}
           storeEnabled={config.storeEnabled}
           isAdmin={isAdmin}
+          currentUserId={currentUserId}
+          currentUserName={currentUserName}
           onClose={() => setDetailsProduct(null)}
           onBuy={() => {
             const target = detailsProduct;
@@ -1846,6 +2161,49 @@ export const DigitalStoreView: React.FC<DigitalStoreViewProps> = ({
           onViewOrders={() => {
             setDetailsProduct(null);
             setTab('orders');
+          }}
+          onOpenSamplePreview={() => {
+            const target = detailsProduct;
+            setDetailsProduct(null);
+            setSamplePreviewProduct(target);
+          }}
+          onReviewsUpdated={(pid, stats) => {
+            setReviewStatsByProduct((prev) => {
+              const next = { ...prev };
+              if (stats) next[pid] = stats;
+              else delete next[pid];
+              return next;
+            });
+          }}
+          onToast={onToast}
+        />
+      )}
+
+      {/* Free 2-Page Sample Preview Modal */}
+      {samplePreviewProduct && (
+        <StoreSamplePreviewModal
+          product={samplePreviewProduct}
+          allProducts={products}
+          questions={questions}
+          unlocked={isUnlocked(samplePreviewProduct)}
+          storeEnabled={config.storeEnabled}
+          isAdmin={isAdmin}
+          onClose={() => setSamplePreviewProduct(null)}
+          onBuy={() => {
+            const target = samplePreviewProduct;
+            setSamplePreviewProduct(null);
+            handleOpenCheckout(target);
+          }}
+          onOpenUnlocked={() => {
+            const target = samplePreviewProduct;
+            setSamplePreviewProduct(null);
+            if (target.type === 'pdf') {
+              void handleOpenPdfDelivery(target);
+            } else if (target.type === 'animation_bundle') {
+              handleOpenCourse(target);
+            } else {
+              setDetailsProduct(target);
+            }
           }}
         />
       )}

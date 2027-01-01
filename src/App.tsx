@@ -8,6 +8,7 @@ import {
   Award,
   Bell,
   BookOpen,
+  Check,
   ClipboardCheck,
   History,
   Home,
@@ -172,6 +173,17 @@ import { StudyPlannerModal } from './components/StudyPlannerModal';
 import { AiTutorModal, type AiTutorSeedRequest } from './components/AiTutorModal';
 import { StudyArenaModal, type ArenaMode } from './components/StudyArenaModal';
 import { OmrExamModal } from './components/OmrExamModal';
+import { BcsSimulatorModal, type BcsSimulatorLaunchConfig } from './components/BcsSimulatorModal';
+import { CheatSheetsModal } from './components/CheatSheetsModal';
+import {
+  claimReferralCode,
+  fetchReferralSummary,
+  isValidReferralCodeFormat,
+  loadPendingReferralCode,
+  normalizeReferralCode,
+  savePendingReferralCode,
+  type ReferralSummary,
+} from './lib/referralApi';
 import { PraggaLudoModal } from './components/PraggaLudoModal';
 import { unlockLudoAudio } from './lib/ludoEngine';
 import {
@@ -528,6 +540,35 @@ export default function App() {
     setLudoOpen(true);
   }, []);
   const [omrOpen, setOmrOpen] = useState(false);
+  const [bcsSimulatorOpen, setBcsSimulatorOpen] = useState(false);
+  const [cheatSheetsOpen, setCheatSheetsOpen] = useState(false);
+  const [referralSummary, setReferralSummary] = useState<ReferralSummary | null>(null);
+  const [referralLoading, setReferralLoading] = useState(false);
+  const referralBonusXpRef = useRef(0);
+  const [pendingReferralCode, setPendingReferralCode] = useState<string>(() => {
+    try {
+      const url = new URL(window.location.href);
+      const refParam = normalizeReferralCode(url.searchParams.get('ref') || '');
+      if (isValidReferralCodeFormat(refParam)) {
+        savePendingReferralCode(refParam);
+        return refParam;
+      }
+    } catch {
+      // ignore
+    }
+    return loadPendingReferralCode();
+  });
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('ref')) {
+        url.searchParams.delete('ref');
+        replaceUrlPreservingState(url.pathname + url.search + url.hash);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
   const [userRewards, setUserRewards] = useState<UserRewardsState>(() =>
     loadLocalRewardsState(null),
   );
@@ -695,6 +736,8 @@ export default function App() {
 
   const [zoom, setZoom] = useState<number>(() => readInitialZoom());
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme());
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const [scrollPct, setScrollPct] = useState(0);
   const [isScrolled, setIsScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -852,10 +895,8 @@ export default function App() {
     };
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const order: ThemeMode[] = ['light', 'paper', 'sage', 'dark', 'midnight'];
-      const next = order[(order.indexOf(prev) + 1) % order.length];
+  const selectThemeWithToast = useCallback(
+    (next: ThemeMode) => {
       const labels: Record<ThemeMode, string> = {
         light: 'দিনের মোড (Light)',
         paper: 'পেপার রিডিং মোড',
@@ -863,10 +904,30 @@ export default function App() {
         dark: 'রাতের মোড (Dark)',
         midnight: 'রয়্যাল মিডনাইট থিম',
       };
+      setTheme(next);
+      setThemeMenuOpen(false);
       showToast(labels[next]);
-      return next;
-    });
-  }, [showToast]);
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThemeMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [themeMenuOpen]);
 
   const adjustZoom = (delta: number, reset = false) => {
     setZoom((prev) =>
@@ -1148,7 +1209,7 @@ export default function App() {
       if (!active) return;
       const archived =
         overrideArchived !== undefined ? overrideArchived : cloudArchivedStatsRef.current;
-      const computed = computeUserStats(historyList, archived);
+      const computed = computeUserStats(historyList, archived, referralBonusXpRef.current);
       try {
         await upsertLeaderboardEntry(
           active,
@@ -1553,6 +1614,9 @@ export default function App() {
         setLoadingRepliesMap({});
         setAdminNotifOpen(false);
         setFocusTicketRequest(null);
+        setReferralSummary(null);
+        setReferralLoading(false);
+        referralBonusXpRef.current = 0;
         setTab((prev) => (prev === 'up' ? 'lib' : prev));
         return;
       }
@@ -1602,15 +1666,39 @@ export default function App() {
           cloudArchivedStatsRef.current = loadedArchived;
           setCloudHistory(sessions);
           setMyFeedback(userMessages);
-          if (sessions.length > 0 || loadedArchived) {
-            void syncUserLeaderboard(
-              sessions,
-              nextUser,
-              undefined,
-              resolvedUsername || undefined,
-              loadedArchived,
-            );
-          }
+
+          setReferralLoading(true);
+          void fetchReferralSummary(nextUser, resolvedUsername || undefined)
+            .then((summary) => {
+              if (userRef.current?.uid !== nextUser.uid) return;
+              setReferralSummary(summary);
+              referralBonusXpRef.current = summary.totalBonusXp;
+              if (sessions.length > 0 || loadedArchived || summary.totalBonusXp > 0) {
+                void syncUserLeaderboard(
+                  sessions,
+                  nextUser,
+                  undefined,
+                  resolvedUsername || undefined,
+                  loadedArchived,
+                );
+              }
+            })
+            .catch(() => {
+              if (userRef.current?.uid === nextUser.uid && (sessions.length > 0 || loadedArchived)) {
+                void syncUserLeaderboard(
+                  sessions,
+                  nextUser,
+                  undefined,
+                  resolvedUsername || undefined,
+                  loadedArchived,
+                );
+              }
+            })
+            .finally(() => {
+              if (userRef.current?.uid === nextUser.uid) {
+                setReferralLoading(false);
+              }
+            });
         }
         if (isOwnerAdmin(nextUser)) {
           const [cfg, existingCloud] = await Promise.all([
@@ -2148,7 +2236,11 @@ export default function App() {
   const handleClaimUsername = async (rawUsername: string) => {
     const active = userRef.current;
     if (!active) return;
-    const computed = computeUserStats(cloudHistory, cloudArchivedStatsRef.current);
+    const computed = computeUserStats(
+      cloudHistory,
+      cloudArchivedStatsRef.current,
+      referralBonusXpRef.current,
+    );
     const claimed = await claimUsername(
       active,
       rawUsername,
@@ -2254,6 +2346,9 @@ export default function App() {
       cloudArchivedStatsRef.current = undefined;
       setMyFeedback([]);
       setAdminFeedback([]);
+      setReferralSummary(null);
+      setReferralLoading(false);
+      referralBonusXpRef.current = 0;
       setTab('lib');
       if (window.location.hash === '#admin') {
         replaceUrlPreservingState(window.location.pathname + window.location.search);
@@ -3475,8 +3570,13 @@ export default function App() {
   const displayedHistory = user ? cloudHistory : db.history;
   const displayedArchived = user ? cloudArchivedStats : db.archivedStats;
   const userStats = useMemo(
-    () => computeUserStats(displayedHistory, displayedArchived),
-    [displayedHistory, displayedArchived],
+    () =>
+      computeUserStats(
+        displayedHistory,
+        displayedArchived,
+        referralSummary?.totalBonusXp || 0,
+      ),
+    [displayedHistory, displayedArchived, referralSummary?.totalBonusXp],
   );
   const userRank = useMemo(() => {
     if (!user) return null;
@@ -3607,6 +3707,68 @@ export default function App() {
     });
     showToast(`২০০ নম্বরের বিসিএস প্রিলি মক শুরু হয়েছে (${built.questions.length}টি প্রশ্ন · ১২০ মিনিট)`);
   }, [allQuestions, setup, showToast, startSession]);
+
+  const handleStartBcsSimulatorExam = useCallback(
+    (cfg: BcsSimulatorLaunchConfig) => {
+      if (!cfg.questions.length) {
+        showToast('শুরু করার জন্য কোনো প্রশ্ন পাওয়া যায়নি।');
+        return;
+      }
+      activeExamRoomIdRef.current = null;
+      setBcsSimulatorOpen(false);
+      startSession(cfg.questions, {
+        ...setup,
+        cats: Array.from(new Set(cfg.questions.map((q) => q.cat))),
+        mode: cfg.mode,
+        n: String(cfg.questions.length),
+        min: cfg.mode === 'exam' ? String(cfg.minutes) : '',
+        neg: cfg.mode === 'exam' ? String(cfg.neg) : '0',
+        shuf: false,
+        sopt: true,
+      });
+      goTab('exam');
+      showToast(`${cfg.title} শুরু হয়েছে (${toBanglaDigits(cfg.questions.length)}টি প্রশ্ন)`);
+    },
+    [goTab, setup, showToast, startSession],
+  );
+
+  const handleClaimReferralCode = useCallback(
+    async (rawCode: string) => {
+      const active = userRef.current;
+      if (!active) {
+        setLoginMode('login');
+        setLoginModalOpen(true);
+        return;
+      }
+      const res = await claimReferralCode(
+        active,
+        rawCode,
+        userUsernameRef.current || active.displayName || undefined,
+      );
+      const refreshed = await fetchReferralSummary(
+        active,
+        userUsernameRef.current || undefined,
+      ).catch(() => null);
+      if (refreshed) {
+        setReferralSummary(refreshed);
+        referralBonusXpRef.current = refreshed.totalBonusXp;
+      } else {
+        referralBonusXpRef.current = (referralBonusXpRef.current || 0) + res.rewardXp;
+      }
+      setPendingReferralCode('');
+      void syncUserLeaderboard(
+        cloudHistory,
+        active,
+        undefined,
+        userUsernameRef.current || undefined,
+        cloudArchivedStatsRef.current,
+      );
+      showToast(
+        `অভিনন্দন! ${res.referrerName}-এর ইনভাইট বোনাস +${toBanglaDigits(res.rewardXp)} XP যোগ হয়েছে।`,
+      );
+    },
+    [cloudHistory, showToast, syncUserLeaderboard],
+  );
 
   const handleStartReadyModelTest = useCallback(
     (testSet: ReadyModelTestSet, mode: 'practice' | 'exam') => {
@@ -3804,6 +3966,8 @@ export default function App() {
   }, [refreshLeaderboard, showToast]);
 
   useBackHandler(omrOpen, () => setOmrOpen(false), 'app-omr-exam');
+  useBackHandler(bcsSimulatorOpen, () => setBcsSimulatorOpen(false), 'app-bcs-simulator');
+  useBackHandler(cheatSheetsOpen, () => setCheatSheetsOpen(false), 'app-cheat-sheets');
   useBackHandler(arenaOpen, () => setArenaOpen(false), 'app-study-arena');
   useBackHandler(searchOpen, () => setSearchOpen(false), 'app-smart-search');
   useBackHandler(revisionBookletOpen, () => {
@@ -4089,13 +4253,13 @@ export default function App() {
           <aside className="no-print sticky top-0 z-30 lg:top-8 space-y-4 pt-2 lg:pt-0">
             {/* Brand Card (single slim frosted row on mobile, stacked sidebar on lg) */}
             <header
-              className={`hero-surface relative z-30 rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-5 sm:py-3 lg:p-5 text-white transition-all duration-200 ${
+              className={`hero-surface relative z-30 rounded-2xl sm:rounded-3xl px-3.5 py-2.5 sm:px-5 sm:py-3.5 lg:p-5 text-white transition-all duration-200 ${
                 isScrolled ? 'nav-glass-scrolled backdrop-blur-md' : ''
               }`}
             >
-              <div className="flex flex-row items-center justify-between gap-2 lg:flex-col lg:items-stretch lg:gap-3.5 min-w-0 w-full">
-                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                  <BrandMark className="h-[32px] w-[32px] sm:h-[38px] sm:w-[38px] lg:h-[40px] lg:w-[40px] shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.28)]" />
+              <div className="flex flex-row items-center justify-between gap-2.5 lg:flex-col lg:items-stretch lg:gap-3.5 min-w-0 w-full">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                  <BrandMark className="h-[34px] w-[34px] sm:h-[38px] sm:w-[38px] lg:h-[40px] lg:w-[40px] shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.28)]" />
                   <div className="min-w-0">
                     <h1 className="text-[16px] sm:text-[18.5px] lg:text-[19px] font-bold tracking-tight text-white leading-tight whitespace-nowrap">
                       প্রজ্ঞাচর্চা
@@ -4106,16 +4270,16 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end lg:justify-between gap-0 min-[380px]:gap-0.5 sm:gap-1 lg:pt-2.5 lg:border-t lg:border-white/15 shrink-0">
+                <div className="flex items-center justify-end lg:justify-between gap-0.5 sm:gap-1.5 lg:pt-2.5 lg:border-t lg:border-white/15 shrink-0">
                   {/* Universal Smart Search (Ctrl+K) */}
                   <button
                     type="button"
                     onClick={() => setSearchOpen(true)}
                     aria-label="স্মার্ট সার্চ"
                     title="স্মার্ট সার্চ (Ctrl+K)"
-                    className="flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    className="flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
-                    <Search className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                    <Search className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* AI Tutor Chat */}
@@ -4124,13 +4288,13 @@ export default function App() {
                     onClick={() => openAiTutor()}
                     aria-label="প্রজ্ঞাচর্চা AI টিউটর"
                     title="প্রজ্ঞাচর্চা AI টিউটর"
-                    className={`flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                    className={`flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                       aiTutorOpen
                         ? 'bg-white/18 text-[#f0d07a]'
                         : 'text-[#f0d07a] hover:bg-white/12 hover:text-white'
                     }`}
                   >
-                    <Sparkles className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                    <Sparkles className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
                   {/* Pomodoro Focus Timer Toggle */}
@@ -4139,56 +4303,95 @@ export default function App() {
                     onClick={() => setPomodoroOpen((v) => !v)}
                     aria-label="পমোডোরো টাইমার"
                     title="পমোডোরো টাইমার"
-                    className={`flex h-[32px] w-[32px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                    className={`flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                       pomodoroOpen
                         ? 'bg-white/18 text-[#f0d07a]'
                         : 'text-white/88 hover:bg-white/12 hover:text-white'
                     }`}
                   >
-                    <Timer className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                    <Timer className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                   </button>
 
-                  {/* Focus Reading Mode Toggle (desktop/tablet; also available in Library & Pomodoro on mobile) */}
-                  <button
-                    type="button"
-                    onClick={toggleFocusMode}
-                    aria-label="ফোকাস রিডিং মোড"
-                    title="ফোকাস রিডিং মোড"
-                    className="hidden sm:flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <BookOpen className="h-[17px] w-[17px]" strokeWidth={2} />
-                  </button>
+                  {/* Visual 5-Color Theme Picker Popover */}
+                  <div ref={themeMenuRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setThemeMenuOpen((v) => !v)}
+                      aria-expanded={themeMenuOpen}
+                      aria-haspopup="menu"
+                      aria-label="থিম বাছাই করুন"
+                      title="থিম বাছাই করুন"
+                      className={`flex h-[34px] w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                        themeMenuOpen
+                          ? 'bg-white/20 text-[#f0d07a]'
+                          : 'text-white/88 hover:bg-white/12 hover:text-white'
+                      }`}
+                    >
+                      {theme === 'midnight' ? (
+                        <Star className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#f2c862]" strokeWidth={2} />
+                      ) : theme === 'dark' ? (
+                        <Sun className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#f0d07a]" strokeWidth={2} />
+                      ) : theme === 'sage' ? (
+                        <Leaf className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#b4e8c9]" strokeWidth={2} />
+                      ) : theme === 'paper' ? (
+                        <ScrollText className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-[#f5d27b]" strokeWidth={2} />
+                      ) : (
+                        <Moon className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                      )}
+                    </button>
 
-                  {/* 5-Step Reading Theme Toggle (Light -> Paper -> Sage -> Dark -> Royal Midnight) */}
-                  <button
-                    type="button"
-                    onClick={toggleTheme}
-                    aria-label="থিম পরিবর্তন করুন"
-                    title={
-                      theme === 'light'
-                        ? 'থিম: দিন (ক্লিকে পেপার)'
-                        : theme === 'paper'
-                          ? 'থিম: পেপার (ক্লিকে সেজ লাইব্রেরি)'
-                          : theme === 'sage'
-                            ? 'থিম: সেজ লাইব্রেরি (ক্লিকে রাত)'
-                            : theme === 'dark'
-                              ? 'থিম: রাত (ক্লিকে রয়্যাল মিডনাইট)'
-                              : 'থিম: রয়্যাল মিডনাইট (ক্লিকে দিন)'
-                    }
-                    className="flex h-[32px] w-[32px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
-                  >
-                    {theme === 'midnight' ? (
-                      <Star className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#f2c862]" strokeWidth={2} />
-                    ) : theme === 'dark' ? (
-                      <Sun className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#f0d07a]" strokeWidth={2} />
-                    ) : theme === 'sage' ? (
-                      <Leaf className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#b4e8c9]" strokeWidth={2} />
-                    ) : theme === 'paper' ? (
-                      <ScrollText className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#f5d27b]" strokeWidth={2} />
-                    ) : (
-                      <Moon className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
+                    {themeMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="পড়ার থিম নির্বাচন"
+                        className="absolute right-0 lg:left-0 lg:right-auto top-11 z-50 w-52 rounded-2xl border border-line bg-surface p-2 text-ink shadow-2xl"
+                      >
+                        <p className="px-2.5 py-1 text-[10.5px] font-bold text-ink-soft">
+                          পড়ার থিম বাছাই করুন
+                        </p>
+                        <div className="mt-0.5 space-y-0.5">
+                          {(
+                            [
+                              { id: 'light', label: 'দিন (Light)', dot: '#fafaf9', ring: '#064e3b' },
+                              { id: 'paper', label: 'পেপার', dot: '#f4ecd8', ring: '#926717' },
+                              { id: 'sage', label: 'সেজ লাইব্রেরি', dot: '#e5f0e8', ring: '#15803d' },
+                              { id: 'dark', label: 'রাত (Dark)', dot: '#1a1d24', ring: '#f0d07a' },
+                              { id: 'midnight', label: 'রয়্যাল মিডনাইট', dot: '#0c1824', ring: '#f2c862' },
+                            ] as const
+                          ).map((item) => {
+                            const active = theme === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={active}
+                                onClick={() => selectThemeWithToast(item.id)}
+                                className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-emerald-deep text-white'
+                                    : 'text-ink hover:bg-canvas'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-4 w-4 shrink-0 rounded-full border-2 shadow-xs"
+                                    style={{
+                                      backgroundColor: item.dot,
+                                      borderColor: item.ring,
+                                    }}
+                                  />
+                                  <span className="truncate">{item.label}</span>
+                                </span>
+                                {active && <Check className="h-3.5 w-3.5 shrink-0 text-[#f0d07a]" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
-                  </button>
+                  </div>
 
                   {/* Admin Notification Bell (Admin Panel button lives cleanly in Profile & desktop sidebar) */}
                   {isAdmin && (
@@ -4638,8 +4841,42 @@ export default function App() {
                 syllabusCoverage={syllabusCoverage}
                 onOpenArena={openArena}
                 onOpenOmr={() => setOmrOpen(true)}
+                onOpenBcsSimulator={() => setBcsSimulatorOpen(true)}
+                onOpenCheatSheets={() => setCheatSheetsOpen(true)}
                 themeMode={theme}
                 onSelectThemeMode={(nextTheme) => setTheme(nextTheme)}
+                onSaveStudySession={(entry: HistoryEntry) => {
+                  const activeUser = userRef.current;
+                  if (activeUser) {
+                    setCloudHistory((prev) => {
+                      const nextList = [entry, ...prev].slice(0, 100);
+                      void syncUserLeaderboard(nextList, activeUser);
+                      return nextList;
+                    });
+                    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+                      const q = enqueueOfflineSession(entry);
+                      setOfflineQueueCount(q.length);
+                    } else {
+                      void saveCloudSession(activeUser.uid, entry)
+                        .then((savedId) => {
+                          setCloudHistory((prev) =>
+                            prev.map((item) =>
+                              item.d === entry.d && !item.id ? { ...item, id: savedId } : item,
+                            ),
+                          );
+                        })
+                        .catch(() => {
+                          const q = enqueueOfflineSession(entry);
+                          setOfflineQueueCount(q.length);
+                        });
+                    }
+                  } else {
+                    persistDB((prev) => ({
+                      ...prev,
+                      history: [entry, ...prev.history].slice(0, 100),
+                    }));
+                  }
+                }}
               />
             )}
 
@@ -4727,6 +4964,7 @@ export default function App() {
                 onClearFocusProduct={() => setStoreFocusProductId(null)}
                 resumeTarget={storeResumeTarget}
                 onClearResumeTarget={() => setStoreResumeTarget(null)}
+                questions={allQuestions}
               />
             )}
 
@@ -4805,6 +5043,7 @@ export default function App() {
                 creatorName={sanitizePublicDisplayName(user?.displayName || userUsername || 'বন্ধু')}
                 onToast={showToast}
                 onStartBcs200Mock={handleStartBcs200Mock}
+                onOpenBcsSimulator={() => setBcsSimulatorOpen(true)}
                 onOpenSyllabus={() => setSyllabusOpen(true)}
                 readyCompletions={readyCompletions}
                 onStartReadyModelTest={handleStartReadyModelTest}
@@ -4968,6 +5207,10 @@ export default function App() {
                 }}
                 rewardsState={userRewards}
                 onUpdateRewardsState={handleUpdateRewardsState}
+                referralSummary={referralSummary}
+                referralLoading={referralLoading}
+                pendingReferralCode={pendingReferralCode}
+                onClaimReferralCode={handleClaimReferralCode}
                 isAdmin={isAdmin}
                 onGoAdmin={() => goTab('up')}
                 onToast={showToast}
@@ -5616,6 +5859,14 @@ export default function App() {
           setSearchOpen(false);
           openAiTutor();
         }}
+        onOpenBcsSimulator={() => {
+          setSearchOpen(false);
+          setBcsSimulatorOpen(true);
+        }}
+        onOpenCheatSheets={() => {
+          setSearchOpen(false);
+          setCheatSheetsOpen(true);
+        }}
       />
 
       <StudyArenaModal
@@ -5782,6 +6033,24 @@ export default function App() {
         bookmarkedIds={bookmarkedIds}
         onToggleBookmark={handleToggleBookmark}
         onRecordExamResult={handleRecordOmrResult}
+        onToast={showToast}
+      />
+
+      <BcsSimulatorModal
+        open={bcsSimulatorOpen}
+        onClose={() => setBcsSimulatorOpen(false)}
+        questions={allQuestions}
+        onStartExam={handleStartBcsSimulatorExam}
+        onOpenOmr={() => {
+          setBcsSimulatorOpen(false);
+          setOmrOpen(true);
+        }}
+        onToast={showToast}
+      />
+
+      <CheatSheetsModal
+        open={cheatSheetsOpen}
+        onClose={() => setCheatSheetsOpen(false)}
         onToast={showToast}
       />
 

@@ -64,6 +64,8 @@ interface SmartSearchModalProps {
   onOpenWeaknessRadar?: () => void;
   onOpenStudyPlanner?: () => void;
   onOpenAiTutor?: () => void;
+  onOpenBcsSimulator?: () => void;
+  onOpenCheatSheets?: () => void;
 }
 
 // Lightweight module-level cache so repeated Ctrl+K opens cost zero extra Firestore reads
@@ -97,6 +99,8 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
   onOpenWeaknessRadar,
   onOpenStudyPlanner,
   onOpenAiTutor,
+  onOpenBcsSimulator,
+  onOpenCheatSheets,
 }) => {
   const [query, setQuery] = useState('');
   const [filterTab, setFilterTab] = useState<SearchFilterTab>('all');
@@ -273,6 +277,38 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
           onNavigateTab('exam');
         },
       },
+      ...(onOpenBcsSimulator
+        ? [
+            {
+              id: 'act-bcs-simulator',
+              kind: 'action' as const,
+              title: '২০০ মার্ক প্রিলি সিমুলেটর ও কাস্টম পরীক্ষা',
+              subtitle: 'আসল PSC মানবণ্টন (২০০ প্রশ্ন) অথবা বিষয়-বণ্টনে কাস্টম টেস্ট',
+              badge: 'সিমুলেটর',
+              icon: <GraduationCap className="h-4 w-4 text-brass" />,
+              onSelect: () => {
+                onClose();
+                onOpenBcsSimulator();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenCheatSheets
+        ? [
+            {
+              id: 'act-cheat-sheets',
+              kind: 'action' as const,
+              title: 'কুইক ভিজ্যুয়াল চিট-শিট ও একনজরে ছক',
+              subtitle: 'সংবিধান, নদ-নদী, আন্তর্জাতিক সংস্থা, ব্যাকরণ ও গণিতের সূত্র',
+              badge: 'চিট-শিট',
+              icon: <BookOpen className="h-4 w-4 text-emerald-brand" />,
+              onSelect: () => {
+                onClose();
+                onOpenCheatSheets();
+              },
+            },
+          ]
+        : []),
       ...(onOpenOmr
         ? [
             {
@@ -428,6 +464,8 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
       onOpenArena,
       onOpenAiTutor,
       onOpenBcsArchive,
+      onOpenBcsSimulator,
+      onOpenCheatSheets,
       onOpenGuide,
       onOpenMistakeNotebook,
       onOpenOmr,

@@ -89,10 +89,9 @@ export function matchCategoryToSyllabusId(
   return null;
 }
 
-const BUCKET_TO_SYLLABUS_ID: Record<
-  string,
-  'bn' | 'en' | 'bd' | 'intl' | 'math_mental' | 'sci_ict' | 'geo_ethics'
-> = {
+export type BcsSyllabusId = 'bn' | 'en' | 'bd' | 'intl' | 'math_mental' | 'sci_ict' | 'geo_ethics';
+
+const BUCKET_TO_SYLLABUS_ID: Record<string, BcsSyllabusId> = {
   bangla: 'bn',
   english: 'en',
   bd: 'bd',
@@ -102,12 +101,62 @@ const BUCKET_TO_SYLLABUS_ID: Record<
   geo_ethics: 'geo_ethics',
 };
 
+export interface BcsBucketCoverage {
+  id: string;
+  syllabusId: BcsSyllabusId;
+  label: string;
+  target: number;
+  availableCount: number;
+}
+
+export function getBcsBucketCoverage(allQuestions: Question[]): {
+  buckets: BcsBucketCoverage[];
+  otherCount: number;
+} {
+  const counts: Record<BcsSyllabusId, number> = {
+    bn: 0,
+    en: 0,
+    bd: 0,
+    intl: 0,
+    math_mental: 0,
+    sci_ict: 0,
+    geo_ethics: 0,
+  };
+  let otherCount = 0;
+
+  for (const q of allQuestions) {
+    const sid = matchCategoryToSyllabusId(q.cat);
+    if (sid) {
+      counts[sid] += 1;
+    } else {
+      otherCount += 1;
+    }
+  }
+
+  return {
+    buckets: BCS_200_BUCKETS.map((b) => {
+      const syllabusId = BUCKET_TO_SYLLABUS_ID[b.id];
+      return {
+        id: b.id,
+        syllabusId,
+        label: b.label,
+        target: b.target,
+        availableCount: counts[syllabusId] || 0,
+      };
+    }),
+    otherCount,
+  };
+}
+
 export interface Bcs200BuildResult {
   questions: Question[];
   breakdown: { id: string; label: string; target: number; actual: number }[];
 }
 
-export function buildBcs200MockExam(allQuestions: Question[]): Bcs200BuildResult {
+export function buildBcs200MockExam(
+  allQuestions: Question[],
+  options?: { orderMode?: 'grouped' | 'shuffled' },
+): Bcs200BuildResult {
   const maxTarget = Math.min(200, allQuestions.length);
   const usedIds = new Set<string>();
   const picked: Question[] = [];
@@ -145,7 +194,62 @@ export function buildBcs200MockExam(allQuestions: Question[]): Bcs200BuildResult
   }
 
   return {
-    questions: picked,
+    questions: options?.orderMode === 'shuffled' ? shuffleArray(picked) : picked,
+    breakdown,
+  };
+}
+
+export function buildCustomSectionExam(
+  allQuestions: Question[],
+  quotasByBucketId: Record<string, number>,
+  options?: { includeOtherCount?: number; orderMode?: 'grouped' | 'shuffled' },
+): {
+  questions: Question[];
+  breakdown: { id: string; label: string; requested: number; actual: number }[];
+} {
+  const usedIds = new Set<string>();
+  const picked: Question[] = [];
+  const breakdown: { id: string; label: string; requested: number; actual: number }[] = [];
+
+  for (const bucket of BCS_200_BUCKETS) {
+    const requested = Math.max(0, Math.min(200, Math.round(Number(quotasByBucketId[bucket.id]) || 0)));
+    if (requested <= 0) {
+      breakdown.push({ id: bucket.id, label: bucket.label, requested: 0, actual: 0 });
+      continue;
+    }
+    const syllabusId = BUCKET_TO_SYLLABUS_ID[bucket.id];
+    const candidates = shuffleArray(
+      allQuestions.filter((q) => {
+        if (usedIds.has(q.id)) return false;
+        return matchCategoryToSyllabusId(q.cat) === syllabusId;
+      }),
+    );
+    const take = candidates.slice(0, requested);
+    take.forEach((q) => {
+      usedIds.add(q.id);
+      picked.push(q);
+    });
+    breakdown.push({
+      id: bucket.id,
+      label: bucket.label,
+      requested,
+      actual: take.length,
+    });
+  }
+
+  const extraWant = Math.max(0, Math.min(100, Math.round(Number(options?.includeOtherCount) || 0)));
+  if (extraWant > 0) {
+    const extraCandidates = shuffleArray(
+      allQuestions.filter((q) => !usedIds.has(q.id) && matchCategoryToSyllabusId(q.cat) === null),
+    ).slice(0, extraWant);
+    extraCandidates.forEach((q) => {
+      usedIds.add(q.id);
+      picked.push(q);
+    });
+  }
+
+  return {
+    questions: options?.orderMode === 'shuffled' ? shuffleArray(picked) : picked,
     breakdown,
   };
 }

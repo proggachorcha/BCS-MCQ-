@@ -28,6 +28,20 @@ export default defineConfig(({ command }) => {
           }
         },
       },
+      {
+        name: 'generate-blog-sitemap',
+        apply: 'build',
+        async closeBundle(error?: Error): Promise<void> {
+          if (error) return;
+          const distSitemap = path.resolve(import.meta.dirname, 'dist', 'sitemap.xml');
+          try {
+            const { writeSitemapToFile } = await import('./scripts/generate-sitemap.mjs');
+            await writeSitemapToFile(distSitemap);
+          } catch {
+            // Keep static public/sitemap.xml fallback if offline during build
+          }
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.

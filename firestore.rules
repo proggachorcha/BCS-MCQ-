@@ -916,7 +916,7 @@ service cloud.firestore {
           'status', 'sortOrder', 'durationDays', 'createdAt', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
-        && data.type is string && (data.type in ['animation_bundle', 'pdf'])
+        && data.type is string && (data.type in ['animation_bundle', 'pdf', 'combo_pass'])
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80
         && data.description is string && data.description.size() <= 1200
         && data.highlights is list && data.highlights.size() <= 8
@@ -1006,7 +1006,7 @@ service cloud.firestore {
         && data.buyerEmail is string && data.buyerEmail.size() <= 160
         && data.productId is string && isValidId(data.productId)
         && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 140
-        && data.productType is string && (data.productType in ['animation_bundle', 'pdf'])
+        && data.productType is string && (data.productType in ['animation_bundle', 'pdf', 'combo_pass'])
         && data.amountBdt is number && data.amountBdt >= 0 && data.amountBdt <= 100000
         && data.paymentMethod is string && (data.paymentMethod in ['bkash', 'nagad', 'rocket', 'coupon'])
         && data.senderNumber is string && data.senderNumber.size() >= 6 && data.senderNumber.size() <= 24
@@ -1138,9 +1138,10 @@ service cloud.firestore {
           'amountBdt', 'couponCode', 'durationDays', 'expiresAt',
           'grantedBy', 'grantedAt'
         ])
-        && data.productId is string && data.productId == productId && isValidId(data.productId)
+        && data.productId is string && isValidId(data.productId)
+        && (data.productId == productId || (productId == '__ALL_ACCESS__' && data.productType == 'combo_pass'))
         && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 140
-        && data.productType is string && (data.productType in ['animation_bundle', 'pdf'])
+        && data.productType is string && (data.productType in ['animation_bundle', 'pdf', 'combo_pass'])
         && data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128
         && data.amountBdt is number && data.amountBdt >= 0 && data.amountBdt <= 100000
         && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.matches('^[A-Z0-9_-]{3,24}$')))
@@ -1189,9 +1190,36 @@ service cloud.firestore {
         || request.time <= purchaseData.expiresAt;
     }
 
+    function hasActiveComboPass() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/__ALL_ACCESS__)
+        && isPurchaseDocActive(get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/__ALL_ACCESS__).data);
+    }
+
     function hasActivePurchase(productId) {
-      return exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId))
-        && isPurchaseDocActive(get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId)).data);
+      return (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId))
+        && isPurchaseDocActive(get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(productId)).data)
+      ) || hasActiveComboPass();
+    }
+
+    function isValidStoreReview(data, productId, userId) {
+      return data.keys().hasAll([
+          'uid', 'productId', 'authorName', 'rating', 'comment',
+          'verifiedPurchase', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'productId', 'authorName', 'rating', 'comment',
+          'verifiedPurchase', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.productId is string && data.productId == productId && isValidId(data.productId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && !data.authorName.matches('.*@.*\\..*')
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() <= 400
+        && data.verifiedPurchase is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidAnimationLock(data) {
@@ -1206,9 +1234,52 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReferralCodeId(code) {
+      return code is string
+        && code.size() >= 6
+        && code.size() <= 12
+        && code.matches('^[A-Z0-9]{6,12}$');
+    }
+
+    function isValidReferralCodeDoc(data, code) {
+      return data.keys().hasAll(['uid', 'code', 'displayName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'code', 'displayName', 'createdAt'])
+        && data.uid is string && isValidId(data.uid)
+        && data.code is string && data.code == code && isValidReferralCodeId(data.code)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && !data.displayName.matches('.*@.*\\..*')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferralClaim(data, claimantUid) {
+      return data.keys().hasAll(['claimantUid', 'code', 'referrerUid', 'referrerName', 'rewardXp', 'createdAt'])
+        && data.keys().hasOnly(['claimantUid', 'code', 'referrerUid', 'referrerName', 'rewardXp', 'createdAt'])
+        && data.claimantUid is string && isValidId(data.claimantUid) && data.claimantUid == claimantUid
+        && data.code is string && isValidReferralCodeId(data.code)
+        && data.referrerUid is string && isValidId(data.referrerUid) && data.referrerUid != claimantUid
+        && data.referrerName is string && data.referrerName.size() >= 1 && data.referrerName.size() <= 80
+        && !data.referrerName.matches('.*@.*\\..*')
+        && data.rewardXp is int && data.rewardXp == 150
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferralReward(data, userId, claimantUid) {
+      return data.keys().hasAll(['referrerUid', 'claimantUid', 'claimantName', 'code', 'rewardXp', 'createdAt'])
+        && data.keys().hasOnly(['referrerUid', 'claimantUid', 'claimantName', 'code', 'rewardXp', 'createdAt'])
+        && data.referrerUid is string && isValidId(data.referrerUid) && data.referrerUid == userId
+        && data.claimantUid is string && isValidId(data.claimantUid) && data.claimantUid == claimantUid
+        && data.claimantUid != data.referrerUid
+        && data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 80
+        && !data.claimantName.matches('.*@.*\\..*')
+        && data.code is string && isValidReferralCodeId(data.code)
+        && data.rewardXp is int && data.rewardXp == 200
+        && data.createdAt is timestamp;
+    }
+
     function hasPurchaseForLock(lockData) {
       return isSignedIn() && (
-        hasActivePurchase(lockData.productIds[0])
+        hasActiveComboPass()
+        || hasActivePurchase(lockData.productIds[0])
         || (lockData.productIds.size() > 1
             && lockData.productIds[1] is string
             && isValidId(lockData.productIds[1])
@@ -1342,7 +1413,13 @@ service cloud.firestore {
           && incoming().grantedAt == request.time
           && (
             isAdmin()
-            || (isOwner(userId) && isValidSelfFreeCouponPurchase(incoming(), productId))
+            || (
+              isOwner(userId)
+              && (
+                (productId != '__ALL_ACCESS__' && isValidSelfFreeCouponPurchase(incoming(), productId))
+                || (productId == '__ALL_ACCESS__' && incoming().productType == 'combo_pass' && isValidSelfFreeCouponPurchase(incoming(), incoming().productId))
+              )
+            )
           );
         allow update: if isValidId(userId)
           && isValidId(productId)
@@ -1350,6 +1427,22 @@ service cloud.firestore {
           && isValidUserPurchase(incoming(), productId)
           && incoming().grantedAt == request.time;
         allow delete: if isValidId(userId) && isValidId(productId) && isAdmin();
+      }
+
+      // ---------- /users/{userId}/referrals/{claimantUid} (Immutable Invite Rewards +200 XP Each) ----------
+      match /referrals/{claimantUid} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId)
+          && isValidId(claimantUid)
+          && isSignedIn()
+          && claimantUid == request.auth.uid
+          && userId != request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && !exists(/databases/$(database)/documents/users/$(userId)/referrals/$(claimantUid))
+          && isValidReferralReward(incoming(), userId, claimantUid)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/referralClaims/$(claimantUid));
+        allow update, delete: if false;
       }
     }
 
@@ -2522,6 +2615,52 @@ service cloud.firestore {
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(productId) && isValidId(lessonId) && isAdmin();
       }
+
+      // Verified buyer reviews (no PII, readable for published products)
+      match /reviews/{userId} {
+        allow get, list: if isValidId(productId)
+          && isValidId(userId)
+          && exists(/databases/$(database)/documents/storeProducts/$(productId))
+          && (get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published' || isAdmin());
+        allow create: if isValidId(productId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidStoreReview(incoming(), productId, userId)
+          && incoming().verifiedPurchase == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || hasActivePurchase(productId)
+            || (
+              exists(/databases/$(database)/documents/storeProducts/$(productId))
+              && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'
+              && get(/databases/$(database)/documents/storeProducts/$(productId)).data.priceBdt == 0
+            )
+          );
+        allow update: if isValidId(productId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidStoreReview(incoming(), productId, userId)
+          && incoming().verifiedPurchase == true
+          && incoming().uid == existing().uid
+          && incoming().productId == existing().productId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'authorName', 'rating', 'comment', 'verifiedPurchase', 'updatedAt'
+          ])
+          && (
+            isAdmin()
+            || hasActivePurchase(productId)
+            || (
+              exists(/databases/$(database)/documents/storeProducts/$(productId))
+              && get(/databases/$(database)/documents/storeProducts/$(productId)).data.status == 'published'
+              && get(/databases/$(database)/documents/storeProducts/$(productId)).data.priceBdt == 0
+            )
+          );
+        allow delete: if isValidId(productId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     // ---------- /storeOrders/{orderId} (Private TrxID Payment Orders, Owner-Admin Approval Only) ----------
@@ -2621,6 +2760,35 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidId(couponId) && isValidId(userId) && isAdmin();
       }
+    }
+
+    // ---------- /referralCodes/{code} (Exact Invite Code Lookup, Zero List Scraping) ----------
+    match /referralCodes/{code} {
+      allow get: if isValidReferralCodeId(code) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidReferralCodeId(code)
+        && isSignedIn()
+        && isValidReferralCodeDoc(incoming(), code)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidReferralCodeId(code)
+        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+    }
+
+    // ---------- /referralClaims/{claimantUid} (One-Time Invite Redemption +150 XP) ----------
+    match /referralClaims/{claimantUid} {
+      allow get: if isValidId(claimantUid) && (isOwner(claimantUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(claimantUid)
+        && isOwner(claimantUid)
+        && !exists(/databases/$(database)/documents/referralClaims/$(claimantUid))
+        && isValidReferralClaim(incoming(), claimantUid)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/referralCodes/$(incoming().code))
+        && get(/databases/$(database)/documents/referralCodes/$(incoming().code)).data.uid == incoming().referrerUid
+        && existsAfter(/databases/$(database)/documents/users/$(incoming().referrerUid)/referrals/$(claimantUid));
+      allow update, delete: if false;
     }
   }
 }

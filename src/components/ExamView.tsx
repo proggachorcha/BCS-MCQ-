@@ -94,6 +94,7 @@ interface ExamViewProps {
   creatorName?: string;
   onToast?: (msg: string) => void;
   onStartBcs200Mock?: () => void;
+  onOpenBcsSimulator?: () => void;
   onOpenSyllabus?: () => void;
   readyCompletions?: Record<string, ReadyTestCompletion>;
   onStartReadyModelTest?: (set: ReadyModelTestSet, mode: 'practice' | 'exam') => void;
@@ -136,6 +137,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
   creatorName = 'বন্ধু',
   onToast,
   onStartBcs200Mock,
+  onOpenBcsSimulator,
   onOpenSyllabus,
   readyCompletions = {},
   onStartReadyModelTest,
@@ -1658,7 +1660,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
 
   const hasReadyTab = Boolean(onStartReadyModelTest && readyModelTests.length > 0);
   const hasSpecialTab = Boolean(
-    (onStartBcs200Mock && questions.length > 0) ||
+    ((onOpenBcsSimulator || onStartBcs200Mock) && questions.length > 0) ||
     (onOpenOmr && questions.length > 0) ||
     (onOpenBcsArchive && questions.length > 0),
   );
@@ -2124,7 +2126,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
           {/* TAB 3: SPECIAL MODES GRID */}
           {effectiveTab === 'special' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-              {onStartBcs200Mock && questions.length > 0 && (
+              {(onOpenBcsSimulator || onStartBcs200Mock) && questions.length > 0 && (
                 <div className="hero-surface flex flex-col justify-between gap-4 rounded-2xl p-4 text-white">
                   <div className="space-y-2.5">
                     <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/12 ring-1 ring-white/18">
@@ -2132,20 +2134,20 @@ export const ExamView: React.FC<ExamViewProps> = ({
                     </div>
                     <div>
                       <h3 className="text-[14.5px] font-bold text-white leading-snug">
-                        ২০০ নম্বরের পূর্ণাঙ্গ বিসিএস প্রিলি মক
+                        ২০০ নম্বরের বিসিএস সিমুলেটর ও কাস্টম সেট
                       </h3>
                       <p className="mt-1 text-xs text-white/80 tabular-nums">
-                        {toBanglaDigits(Math.min(200, questions.length))} প্রশ্ন · ১২০ মিনিট · নেগেটিভ ০.৫০
+                        {toBanglaDigits(Math.min(200, questions.length))} প্রশ্ন · পিএসসি বণ্টন বা নিজের পছন্দমতো বিষয়-কোটা
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={onStartBcs200Mock}
+                    onClick={onOpenBcsSimulator || onStartBcs200Mock}
                     className="btn-brass w-full min-h-[40px] px-4 text-xs font-bold cursor-pointer"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
-                    মক শুরু করুন
+                    সিমুলেটর খুলুন
                   </button>
                 </div>
               )}

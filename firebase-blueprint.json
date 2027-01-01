@@ -1334,7 +1334,7 @@
       "type": "object",
       "properties": {
         "title": { "type": "string", "maxLength": 140 },
-        "type": { "type": "string", "enum": ["animation_bundle", "pdf"] },
+        "type": { "type": "string", "enum": ["animation_bundle", "pdf", "combo_pass"] },
         "topic": { "type": "string", "maxLength": 80 },
         "description": { "type": "string", "maxLength": 1200 },
         "highlights": { "type": "array", "items": { "type": "string" } },
@@ -1429,7 +1429,7 @@
         "buyerEmail": { "type": "string", "maxLength": 160 },
         "productId": { "type": "string", "maxLength": 128 },
         "productTitle": { "type": "string", "maxLength": 140 },
-        "productType": { "type": "string", "enum": ["animation_bundle", "pdf"] },
+        "productType": { "type": "string", "enum": ["animation_bundle", "pdf", "combo_pass"] },
         "amountBdt": { "type": "number" },
         "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "coupon"] },
         "senderNumber": { "type": "string", "maxLength": 24 },
@@ -1468,7 +1468,7 @@
       "properties": {
         "productId": { "type": "string", "maxLength": 128 },
         "productTitle": { "type": "string", "maxLength": 140 },
-        "productType": { "type": "string", "enum": ["animation_bundle", "pdf"] },
+        "productType": { "type": "string", "enum": ["animation_bundle", "pdf", "combo_pass"] },
         "orderId": { "type": "string", "maxLength": 128 },
         "amountBdt": { "type": "number" },
         "couponCode": { "type": "string", "maxLength": 24 },
@@ -1535,6 +1535,62 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "couponCode", "orderId", "productId", "createdAt"]
+    },
+    "StoreReview": {
+      "title": "StoreReview",
+      "description": "Verified buyer rating (1-5 stars) and public review comment for a Digital Store product without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 400 },
+        "verifiedPurchase": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "productId", "authorName", "rating", "comment", "verifiedPurchase", "createdAt", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Deterministic public-safe invite code mapping uppercase code to owner UID and display name (no email).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 12, "pattern": "^[A-Z0-9]{6,12}$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "code", "displayName", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "One-time immutable claim marker granting +150 bonus XP to an invited learner upon redeeming a friend's invite code.",
+      "type": "object",
+      "properties": {
+        "claimantUid": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 12, "pattern": "^[A-Z0-9]{6,12}$" },
+        "referrerUid": { "type": "string", "maxLength": 128 },
+        "referrerName": { "type": "string", "maxLength": 80 },
+        "rewardXp": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimantUid", "code", "referrerUid", "referrerName", "rewardXp", "createdAt"]
+    },
+    "ReferralReward": {
+      "title": "ReferralReward",
+      "description": "Immutable per-friend invite reward document under /users/{userId}/referrals granting +200 bonus XP to the referrer.",
+      "type": "object",
+      "properties": {
+        "referrerUid": { "type": "string", "maxLength": 128 },
+        "claimantUid": { "type": "string", "maxLength": 128 },
+        "claimantName": { "type": "string", "maxLength": 80 },
+        "code": { "type": "string", "maxLength": 12, "pattern": "^[A-Z0-9]{6,12}$" },
+        "rewardXp": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referrerUid", "claimantUid", "claimantName", "code", "rewardXp", "createdAt"]
     }
   },
   "firestore": {
@@ -1714,6 +1770,10 @@
       "schema": { "$ref": "#/entities/StoreLesson" },
       "description": "Protected standalone HTML course lessons for Digital Store courses; readable only by owner admin, free-course viewers, or verified purchasers."
     },
+    "/storeProducts/{productId}/reviews/{userId}": {
+      "schema": { "$ref": "#/entities/StoreReview" },
+      "description": "Verified buyer star ratings and reviews for published Digital Store products (no PII)."
+    },
     "/storeOrders/{orderId}": {
       "schema": { "$ref": "#/entities/StoreOrder" },
       "description": "Private bKash/Nagad/Rocket TrxID verification orders; readable by buyer and owner admin, approved strictly by owner admin."
@@ -1733,6 +1793,18 @@
     "/storeCoupons/{couponId}/redemptions/{userId}": {
       "schema": { "$ref": "#/entities/CouponRedemption" },
       "description": "Single-use per-buyer redemption markers preventing repeat use of the same coupon code."
+    },
+    "/referralCodes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Exact-code invite lookup documents (get-only for signed-in users, zero list scraping)."
+    },
+    "/referralClaims/{claimantUid}": {
+      "schema": { "$ref": "#/entities/ReferralClaim" },
+      "description": "One-time referral claim marker per invited learner (+150 XP), paired atomically with referrer's reward doc."
+    },
+    "/users/{userId}/referrals/{claimantUid}": {
+      "schema": { "$ref": "#/entities/ReferralReward" },
+      "description": "Per-friend invite rewards (+200 XP each) readable by the referrer or owner admin."
     }
   }
 }

@@ -25,7 +25,8 @@ import {
 } from './firebase';
 import { resolveAiApiUrl } from './aiTutorApi';
 
-export type StoreProductType = 'animation_bundle' | 'pdf';
+export const COMBO_ALL_ACCESS_DOC_ID = '__ALL_ACCESS__';
+export type StoreProductType = 'animation_bundle' | 'pdf' | 'combo_pass';
 export type StoreProductStatus = 'draft' | 'published';
 export type PaymentMethod = 'bkash' | 'nagad' | 'rocket';
 export type OrderPaymentMethod = PaymentMethod | 'coupon';
@@ -154,6 +155,22 @@ export interface UserPurchase {
   expiresAt?: Date | null;
   grantedBy: string;
   grantedAt?: Date | null;
+}
+
+export interface StoreReview {
+  uid: string;
+  productId: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  verifiedPurchase: boolean;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
+}
+
+export interface StoreReviewStats {
+  avg: number;
+  count: number;
 }
 
 export const DEFAULT_STORE_CONFIG: StoreConfig = {
@@ -404,11 +421,16 @@ export function compressStoreCover(file: File): Promise<string> {
   });
 }
 
+function parseProductType(raw: unknown): StoreProductType {
+  if (raw === 'animation_bundle' || raw === 'combo_pass' || raw === 'pdf') return raw;
+  return 'pdf';
+}
+
 function mapProduct(id: string, data: DocumentData): StoreProduct {
   return {
     id,
     title: typeof data.title === 'string' ? data.title : '',
-    type: data.type === 'animation_bundle' ? 'animation_bundle' : 'pdf',
+    type: parseProductType(data.type),
     topic: typeof data.topic === 'string' ? data.topic : 'সাধারণ',
     description: typeof data.description === 'string' ? data.description : '',
     highlights: Array.isArray(data.highlights)
@@ -456,7 +478,7 @@ function mapOrder(id: string, data: DocumentData): StoreOrder {
     buyerEmail: typeof data.buyerEmail === 'string' ? data.buyerEmail : '',
     productId: typeof data.productId === 'string' ? data.productId : '',
     productTitle: typeof data.productTitle === 'string' ? data.productTitle : '',
-    productType: data.productType === 'animation_bundle' ? 'animation_bundle' : 'pdf',
+    productType: parseProductType(data.productType),
     amountBdt: typeof data.amountBdt === 'number' ? data.amountBdt : 0,
     paymentMethod: pm === 'nagad' || pm === 'rocket' || pm === 'coupon' ? pm : 'bkash',
     senderNumber: typeof data.senderNumber === 'string' ? data.senderNumber : '',
@@ -1035,9 +1057,9 @@ export async function fetchUserPurchases(uid: string): Promise<UserPurchase[]> {
     return snap.docs.map((d) => {
       const data = d.data();
       return {
-        productId: d.id,
+        productId: typeof data.productId === 'string' && data.productId ? data.productId : d.id,
         productTitle: typeof data.productTitle === 'string' ? data.productTitle : '',
-        productType: data.productType === 'animation_bundle' ? 'animation_bundle' : 'pdf',
+        productType: parseProductType(data.productType),
         orderId: typeof data.orderId === 'string' ? data.orderId : '',
         amountBdt: typeof data.amountBdt === 'number' ? data.amountBdt : 0,
         durationDays: typeof data.durationDays === 'number' ? data.durationDays : 365,
@@ -1199,7 +1221,7 @@ export async function redeemFreeCouponOrder(params: {
       updatedAt: serverTimestamp(),
       reviewedAt: serverTimestamp(),
     });
-    batch.set(purchaseRef, {
+    const purchasePayload = {
       productId: params.product.id,
       productTitle: params.product.title.slice(0, 140),
       productType: params.product.type,
@@ -1210,7 +1232,14 @@ export async function redeemFreeCouponOrder(params: {
       expiresAt,
       grantedBy: user.uid,
       grantedAt: serverTimestamp(),
-    });
+    };
+    batch.set(purchaseRef, purchasePayload);
+    if (params.product.type === 'combo_pass') {
+      batch.set(
+        doc(db, 'users', user.uid, 'purchases', COMBO_ALL_ACCESS_DOC_ID),
+        purchasePayload,
+      );
+    }
     batch.set(redemptionRef, {
       uid: user.uid,
       couponCode: cleanCoupon,
@@ -1299,7 +1328,7 @@ export async function approveStoreOrder(
       reviewedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'users', order.uid, 'purchases', order.productId), {
+    const purchasePayload = {
       productId: order.productId,
       productTitle: order.productTitle.slice(0, 140),
       productType: order.productType,
@@ -1309,7 +1338,14 @@ export async function approveStoreOrder(
       expiresAt,
       grantedBy: admin.uid,
       grantedAt: serverTimestamp(),
-    });
+    };
+    batch.set(doc(db, 'users', order.uid, 'purchases', order.productId), purchasePayload);
+    if (order.productType === 'combo_pass') {
+      batch.set(
+        doc(db, 'users', order.uid, 'purchases', COMBO_ALL_ACCESS_DOC_ID),
+        purchasePayload,
+      );
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1355,7 +1391,8 @@ export async function grantFreeOrManualPurchase(params: {
   const durationDays = Math.max(0, Math.min(3650, Math.round(params.product.durationDays ?? 365)));
   const expiresAt = durationDays > 0 ? Timestamp.fromDate(new Date(Date.now() + durationDays * 86400000)) : null;
   try {
-    await setDoc(doc(db, 'users', uid, 'purchases', params.product.id), {
+    const batch = writeBatch(db);
+    const purchasePayload = {
       productId: params.product.id,
       productTitle: params.product.title.slice(0, 140),
       productType: params.product.type,
@@ -1365,16 +1402,33 @@ export async function grantFreeOrManualPurchase(params: {
       expiresAt,
       grantedBy: admin.uid,
       grantedAt: serverTimestamp(),
-    });
+    };
+    batch.set(doc(db, 'users', uid, 'purchases', params.product.id), purchasePayload);
+    if (params.product.type === 'combo_pass') {
+      batch.set(
+        doc(db, 'users', uid, 'purchases', COMBO_ALL_ACCESS_DOC_ID),
+        purchasePayload,
+      );
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function revokeUserPurchase(targetUid: string, productId: string): Promise<void> {
+export async function revokeUserPurchase(
+  targetUid: string,
+  productId: string,
+  productType?: StoreProductType,
+): Promise<void> {
   const path = `users/${targetUid}/purchases/${productId}`;
   try {
-    await deleteDoc(doc(db, 'users', targetUid, 'purchases', productId));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'users', targetUid, 'purchases', productId));
+    if (productType === 'combo_pass' || productId === COMBO_ALL_ACCESS_DOC_ID) {
+      batch.delete(doc(db, 'users', targetUid, 'purchases', COMBO_ALL_ACCESS_DOC_ID));
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1396,8 +1450,12 @@ export async function toggleOrderAccessRevoked(
       updatedAt: serverTimestamp(),
     });
     const purchaseRef = doc(db, 'users', order.uid, 'purchases', order.productId);
+    const comboRef = doc(db, 'users', order.uid, 'purchases', COMBO_ALL_ACCESS_DOC_ID);
     if (revoke) {
       batch.delete(purchaseRef);
+      if (order.productType === 'combo_pass') {
+        batch.delete(comboRef);
+      }
     } else {
       const rawDuration =
         typeof order.durationDays === 'number'
@@ -1425,6 +1483,9 @@ export async function toggleOrderAccessRevoked(
         restorePayload.couponCode = order.couponCode;
       }
       batch.set(purchaseRef, restorePayload);
+      if (order.productType === 'combo_pass') {
+        batch.set(comboRef, restorePayload);
+      }
     }
     await batch.commit();
   } catch (error) {
@@ -2255,5 +2316,139 @@ export async function generateAiStoreAutoFill(input: {
   return data.autoFill;
 }
 
+// ---------- Verified Buyer Store Reviews ----------
 
+function sanitizeReviewAuthorName(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (!cleaned || /@.*\./.test(cleaned)) {
+    return 'প্রজ্ঞাচর্চা শিক্ষার্থী';
+  }
+  return cleaned;
+}
 
+function mapStoreReview(id: string, productId: string, data: DocumentData): StoreReview {
+  return {
+    uid: typeof data.uid === 'string' ? data.uid : id,
+    productId: typeof data.productId === 'string' ? data.productId : productId,
+    authorName: typeof data.authorName === 'string' ? data.authorName : 'শিক্ষার্থী',
+    rating:
+      typeof data.rating === 'number' && Number.isFinite(data.rating)
+        ? Math.max(1, Math.min(5, Math.round(data.rating)))
+        : 5,
+    comment: typeof data.comment === 'string' ? data.comment : '',
+    verifiedPurchase: Boolean(data.verifiedPurchase),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export async function fetchProductReviews(productId: string): Promise<StoreReview[]> {
+  if (!productId) return [];
+  const path = `storeProducts/${productId}/reviews`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'storeProducts', productId, 'reviews'), limit(50)),
+    );
+    const items = snap.docs.map((d) => mapStoreReview(d.id, productId, d.data()));
+    items.sort((a, b) => (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0));
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchStoreReviewSummaryMap(
+  productIds: string[],
+): Promise<Record<string, StoreReviewStats>> {
+  const uniqueIds = Array.from(new Set(productIds.filter(Boolean))).slice(0, 30);
+  if (!uniqueIds.length) return {};
+  const entries = await Promise.all(
+    uniqueIds.map(async (pid) => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'storeProducts', pid, 'reviews'), limit(40)),
+        );
+        if (snap.empty) return [pid, null] as const;
+        let sum = 0;
+        let count = 0;
+        snap.forEach((docSnap) => {
+          const r = docSnap.data().rating;
+          if (typeof r === 'number' && r >= 1 && r <= 5) {
+            sum += r;
+            count += 1;
+          }
+        });
+        if (!count) return [pid, null] as const;
+        return [pid, { avg: Math.round((sum / count) * 10) / 10, count }] as const;
+      } catch {
+        return [pid, null] as const;
+      }
+    }),
+  );
+  const out: Record<string, StoreReviewStats> = {};
+  for (const [pid, stats] of entries) {
+    if (stats) out[pid] = stats;
+  }
+  return out;
+}
+
+export async function upsertProductReview(input: {
+  productId: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('রিভিউ দিতে আগে লগইন করুন।');
+  const productId = input.productId.trim();
+  if (!productId) throw new Error('পণ্য নির্বাচন করুন।');
+
+  const safeRating = Math.max(1, Math.min(5, Math.round(Number(input.rating) || 5)));
+  const safeComment = input.comment.trim().slice(0, 400);
+  const safeAuthor = sanitizeReviewAuthorName(
+    input.authorName || user.displayName || 'প্রজ্ঞাচর্চা শিক্ষার্থী',
+  );
+  const docRef = doc(db, 'storeProducts', productId, 'reviews', user.uid);
+  const path = `storeProducts/${productId}/reviews/${user.uid}`;
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        authorName: safeAuthor,
+        rating: safeRating,
+        comment: safeComment,
+        verifiedPurchase: true,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        uid: user.uid,
+        productId,
+        authorName: safeAuthor,
+        rating: safeRating,
+        comment: safeComment,
+        verifiedPurchase: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteProductReview(
+  productId: string,
+  targetUid?: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('লগইন প্রয়োজন।');
+  const uid = (targetUid || user.uid).trim();
+  const path = `storeProducts/${productId}/reviews/${uid}`;
+  try {
+    await deleteDoc(doc(db, 'storeProducts', productId, 'reviews', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

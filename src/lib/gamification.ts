@@ -269,8 +269,10 @@ export function mergeHistoryIntoArchived(
 export function computeUserStats(
   history: HistoryEntry[],
   archived?: ArchivedStats | null,
+  bonusXp = 0,
 ): UserStats {
   const base = sanitizeArchivedStats(archived);
+  const safeBonusXp = Math.max(0, Math.min(500000, Math.round(Number(bonusXp) || 0)));
 
   let correctTotal = base.correctTotal;
   let wrongTotal = base.wrongTotal;
@@ -346,10 +348,10 @@ export function computeUserStats(
   const accuracy =
     attemptedTotal > 0 ? Math.min(100, Math.round((correctTotal / attemptedTotal) * 100)) : 0;
 
-  // Transparent XP formula: +10 per correct answer, +25 per session, +15 bonus for timed model exams
+  // Transparent XP formula: +10 per correct answer, +25 per session, +15 bonus for timed model exams + verified referral rewards
   const xp = Math.min(
     1000000,
-    correctTotal * 10 + sessionsCount * 25 + examSessions * 15,
+    correctTotal * 10 + sessionsCount * 25 + examSessions * 15 + safeBonusXp,
   );
   const weeklyXp = Math.min(
     1000000,

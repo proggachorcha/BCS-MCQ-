@@ -223,7 +223,7 @@ function decodeXmlEntities(text: string): string {
 async function fetchRssFeed(rssUrl: string, maxItems = 12): Promise<NewsHeadlineItem[]> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
+    const timer = setTimeout(() => controller.abort(), 2500);
     const res = await fetch(rssUrl, {
       signal: controller.signal,
       headers: { 'User-Agent': 'Mozilla/5.0' },
@@ -664,7 +664,7 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -763,11 +763,34 @@ async function startServer(): Promise<void> {
     }
 
     const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-    const message = typeof rawBody.message === 'string' ? rawBody.message.trim().slice(0, 2000) : '';
-    if (!message) {
-      res.status(400).json({ error: 'অনুগ্রহ করে আপনার প্রশ্ন বা বার্তা লিখুন।' });
+    let validatedImage: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string } | null = null;
+    if (rawBody.image && typeof rawBody.image === 'object') {
+      const imgObj = rawBody.image as Record<string, unknown>;
+      const mime = typeof imgObj.mimeType === 'string' ? imgObj.mimeType.trim().toLowerCase() : '';
+      const rawData = typeof imgObj.data === 'string' ? imgObj.data.trim() : '';
+      const cleanBase64 = rawData.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+      if (
+        (mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp') &&
+        cleanBase64.length > 0 &&
+        cleanBase64.length <= 1_400_000 &&
+        /^[A-Za-z0-9+/=]+$/.test(cleanBase64)
+      ) {
+        validatedImage = { mimeType: mime, data: cleanBase64 };
+      } else if (rawData || mime) {
+        res.status(400).json({
+          error: 'ছবিটি বৈধ নয় বা আকার অনেক বড়। অনুগ্রহ করে ১ মেগাবাইটের কম JPG/PNG ছবি দিন।',
+        });
+        return;
+      }
+    }
+
+    const rawMessage = typeof rawBody.message === 'string' ? rawBody.message.trim().slice(0, 2000) : '';
+    if (!rawMessage && !validatedImage) {
+      res.status(400).json({ error: 'অনুগ্রহ করে আপনার প্রশ্ন লিখুন বা একটি ছবি যুক্ত করুন।' });
       return;
     }
+    const message =
+      rawMessage || 'ছবিতে থাকা প্রশ্ন বা অঙ্কটি বাংলায় ধাপে ধাপে সমাধান ও ব্যাখ্যা করো।';
 
     const rawMode = typeof rawBody.mode === 'string' ? rawBody.mode.trim() : 'tutor';
     const mode: TutorMode =
@@ -836,8 +859,13 @@ async function startServer(): Promise<void> {
       'You are "প্রজ্ঞাচর্চা AI টিউটর", an expert Bangladesh BCS exam mentor.',
       'Respond directly in clear, high-yield Bengali without introductory filler, pleasantries, or conversational preamble.',
       'Start answering immediately with crisp structure, key points, or step-by-step solutions.',
+      validatedImage
+        ? 'An image of a problem or question is attached. Carefully read every digit, mathematical symbol, Bangla/English text, diagram, and MCQ option from the image first. If solving math or mental ability, show clear step-by-step calculation and an exam-hall shortcut. If any part of the image is blurry or cropped, state what is unclear.'
+        : '',
       modeGuidance[mode],
-    ].join(' ');
+    ]
+      .filter(Boolean)
+      .join(' ');
 
     const promptSections: string[] = [];
     if (questionContextBlock) {
@@ -884,22 +912,47 @@ async function startServer(): Promise<void> {
     const TUTOR_FAST_MODEL = 'gemini-helium';
     const TUTOR_HEAVY_MODEL = 'gemini-4-hydrogen';
 
-    const preferredThinking: 'minimal' | 'low' = mode === 'math' ? 'low' : 'minimal';
+    const preferredThinking: 'minimal' | 'low' = mode === 'math' && !validatedImage ? 'low' : 'minimal';
 
     const attempts: Array<{
       model: string;
       thinkingLevel?: 'minimal' | 'low';
       useTools: boolean;
-    }> = [
-      // Primary: Flash-Lite starts streaming text in ~200-300ms without thinking token pauses
-      { model: TUTOR_INSTANT_MODEL, useTools: useSearchTool },
-      // Secondary: Helium (with minimal thinking)
-      { model: TUTOR_FAST_MODEL, thinkingLevel: preferredThinking, useTools: useSearchTool },
-      ...(useSearchTool
-        ? [{ model: TUTOR_INSTANT_MODEL, useTools: false }]
-        : []),
-      { model: TUTOR_HEAVY_MODEL, thinkingLevel: 'low' as const, useTools: false },
-    ];
+    }> = validatedImage
+      ? [
+          // Fast multimodal response first: Helium with minimal thinking, then Flash-Lite
+          { model: TUTOR_FAST_MODEL, thinkingLevel: 'minimal', useTools: useSearchTool },
+          { model: TUTOR_INSTANT_MODEL, useTools: useSearchTool },
+          ...(useSearchTool
+            ? [{ model: TUTOR_FAST_MODEL, thinkingLevel: 'minimal' as const, useTools: false }]
+            : []),
+          { model: TUTOR_HEAVY_MODEL, thinkingLevel: 'low' as const, useTools: false },
+        ]
+      : [
+          // Primary: Flash-Lite starts streaming text in ~200-300ms without thinking token pauses
+          { model: TUTOR_INSTANT_MODEL, useTools: useSearchTool },
+          // Secondary: Helium (with minimal thinking)
+          { model: TUTOR_FAST_MODEL, thinkingLevel: preferredThinking, useTools: useSearchTool },
+          ...(useSearchTool
+            ? [{ model: TUTOR_INSTANT_MODEL, useTools: false }]
+            : []),
+          { model: TUTOR_HEAVY_MODEL, thinkingLevel: 'low' as const, useTools: false },
+        ];
+
+    const interactionInput: Parameters<GoogleGenAI['interactions']['create']>[0]['input'] =
+      validatedImage
+        ? [
+            {
+              type: 'image',
+              mime_type: validatedImage.mimeType,
+              data: validatedImage.data,
+            },
+            {
+              type: 'text',
+              text: composedInput,
+            },
+          ]
+        : composedInput;
 
     let delivered = false;
     let lastError: unknown = null;
@@ -912,7 +965,7 @@ async function startServer(): Promise<void> {
       try {
         const payload: Parameters<GoogleGenAI['interactions']['create']>[0] & { stream: true } = {
           model: att.model,
-          input: composedInput,
+          input: interactionInput,
           system_instruction: systemInstruction,
           stream: true,
           store: false,
@@ -1230,6 +1283,255 @@ async function startServer(): Promise<void> {
       });
     } catch (err) {
       console.error('AI GK generate error:', err);
+      const mapped = mapGeminiErrorMessage(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // 2a. Generate a Bengali BCS blog post draft for admin approval (never auto-published)
+  app.post('/api/ai/blog-generate', requireOwnerAdmin, async (req: AuthedAdminRequest, res: Response) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'সার্ভারে GEMINI_API_KEY সেট করা নেই। Settings > Secrets প্যানেলে API কী যুক্ত করুন।',
+      });
+      return;
+    }
+
+    const ALLOWED_BLOG_CATS = [
+      'বিসিএস গাইড',
+      'সাম্প্রতিক তথ্য',
+      'গণিত ট্রিকস',
+      'ইংরেজি ও বাংলা',
+      'বিজ্ঞান ও আইসিটি',
+      'পরীক্ষার নোটিশ',
+      'অন্যান্য',
+    ];
+
+    const AUTO_BLOG_IDEAS: Array<{ category: string; focus: string; search: boolean }> = [
+      { category: 'সাম্প্রতিক তথ্য', focus: 'বাংলাদেশ ও আন্তর্জাতিক সাম্প্রতিক গুরুত্বপূর্ণ সাধারণ জ্ঞান সারাংশ (বিসিএস প্রিলি স্পেশাল)', search: true },
+      { category: 'বিসিএস গাইড', focus: 'বিসিএস প্রিলিমিনারি প্রস্তুতিতে শেষ মুহূর্তের রিভিশন কৌশল ও সময় ব্যবস্থাপনা', search: false },
+      { category: 'গণিত ট্রিকস', focus: 'বিসিএস গণিতে বারবার আসা শর্টকাট সূত্র ও পরীক্ষার হলে দ্রুত সমাধানের টেকনিক', search: false },
+      { category: 'ইংরেজি ও বাংলা', focus: 'বিসিএস ইংরেজি গ্রামার ও বাংলা ব্যাকরণের সর্বাধিক বিভ্রান্তিকর নিয়ম ও মনে রাখার ছন্দ', search: false },
+      { category: 'বিজ্ঞান ও আইসিটি', focus: 'দৈনন্দিন বিজ্ঞান ও কম্পিউটার-তথ্যপ্রযুক্তি থেকে বিসিএস প্রিলিতে কমন পাওয়ার মতো গুরুত্বপূর্ণ নোট', search: false },
+      { category: 'বিসিএস গাইড', focus: 'বাংলাদেশের সংবিধানের গুরুত্বপূর্ণ অনুচ্ছেদ, সংশোধনী ও সহজে মনে রাখার কৌশল', search: false },
+      { category: 'ইংরেজি ও বাংলা', focus: 'মুক্তিযুদ্ধভিত্তিক বাংলা সাহিত্য, উপন্যাস ও গুরুত্বপূর্ণ ছদ্মনামের রিভিশন তালিকা', search: false },
+      { category: 'পরীক্ষার নোটিশ', focus: 'সাম্প্রতিক বিসিএস ও পিএসসি সংক্রান্ত গুরুত্বপূর্ণ আপডেট ও পরীক্ষার্থীদের করণীয়', search: true },
+    ];
+
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const requestedCat = String(rawBody.category || '').trim().slice(0, 80);
+    const topic = String(rawBody.topic || '').trim().slice(0, 200);
+    const existingTitles = Array.isArray(rawBody.existingTitles)
+      ? rawBody.existingTitles.slice(0, 35).map((t) => String(t || '').trim().slice(0, 140)).filter(Boolean)
+      : [];
+    const autoMode = Boolean(rawBody.autoMode);
+
+    let chosenCategory = ALLOWED_BLOG_CATS.includes(requestedCat) ? requestedCat : '';
+    let chosenFocus = topic;
+    let useWebSearch = Boolean(rawBody.useWebSearch);
+
+    if (!chosenFocus) {
+      const existingLower = existingTitles.map((t) => t.toLowerCase());
+      const pool = chosenCategory
+        ? AUTO_BLOG_IDEAS.filter((idea) => idea.category === chosenCategory)
+        : AUTO_BLOG_IDEAS;
+      const candidates = pool.length ? pool : AUTO_BLOG_IDEAS;
+      const rotated = candidates[Math.floor(Date.now() / 86_400_000) % candidates.length];
+      const fresh =
+        candidates.find((idea) => {
+          const keywords = idea.focus.split(' ').slice(0, 3).join(' ').toLowerCase();
+          return !existingLower.some((t) => t.includes(keywords));
+        }) || rotated;
+      chosenCategory = chosenCategory || fresh.category;
+      chosenFocus = fresh.focus;
+      if (fresh.search || autoMode) {
+        useWebSearch = useWebSearch || fresh.search;
+      }
+    } else if (!chosenCategory) {
+      chosenCategory = /সাম্প্রতিক|বাজেট|পুরস্কার|সম্মেলন|খেলা|আন্তর্জাতিক|নির্বাচন/.test(chosenFocus)
+        ? 'সাম্প্রতিক তথ্য'
+        : /গণিত|শতকরা|সুদ|অনুপাত|জ্যামিতি|ত্রিকোণমিতি|বীজগণিত/.test(chosenFocus)
+          ? 'গণিত ট্রিকস'
+          : /ইংরেজি|english|preposition|grammar|বাংলা|ব্যাকরণ|সাহিত্য|বাগধারা/i.test(chosenFocus)
+            ? 'ইংরেজি ও বাংলা'
+            : /বিজ্ঞান|কম্পিউটার|আইসিটি|ict|প্রযুক্তি/i.test(chosenFocus)
+              ? 'বিজ্ঞান ও আইসিটি'
+              : /নোটিশ|psc|বিসিএস সার্কুলার|পরীক্ষার তারিখ/i.test(chosenFocus)
+                ? 'পরীক্ষার নোটিশ'
+                : 'বিসিএস গাইড';
+    }
+
+    if (chosenCategory === 'সাম্প্রতিক তথ্য' || chosenCategory === 'পরীক্ষার নোটিশ') {
+      useWebSearch = true;
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    let newsDigest = '';
+    if (useWebSearch) {
+      try {
+        const liveHeadlines = await fetchLiveCurrentAffairsNews(chosenFocus);
+        newsDigest = liveHeadlines
+          .slice(0, 12)
+          .map((h, i) => `[S${i + 1}] ${h.title} (${h.pubDate || todayIso})`)
+          .join('\n');
+      } catch {
+        newsDigest = '';
+      }
+    }
+
+    const systemInstruction = [
+      `Today's date is ${todayIso}. You are the senior Bengali editorial writer for "প্রজ্ঞাচর্চা", a Bangladesh BCS exam preparation app.`,
+      'Write a crisp, genuinely helpful, exam-focused blog article in natural, accurate Bengali using clean Markdown formatting (`##` headings, bullet points, bold key terms, short readable paragraphs, and a quick practice tip or 2-3 rapid mini-MCQ self-check at the end).',
+      'Do NOT include conversational filler, greetings to an admin, or meta commentary.',
+      'Aim for roughly 450 to 800 words — concise, high-yield, easy to scan on mobile.',
+      useWebSearch
+        ? 'Use Google Search (`google_search` tool) and the provided recent news headlines to verify dates, names, awards, and current facts. Clearly note the month/year of facts. Never fabricate URLs or unverified statistics.'
+        : 'Ensure all BCS facts, formulas, grammar rules, and historical dates are accurate.',
+      'Do NOT repeat or closely paraphrase any title in existingTitles.',
+      'Also generate a short ASCII lowercase slug matching `^[a-z0-9-]+$` (e.g. `bcs-math-shortcuts`).',
+      'CRITICAL: Return ONLY a valid JSON object matching this exact schema:',
+      '{"title":"...","slug":"...","excerpt":"...","body":"..."}',
+    ].join(' ');
+
+    try {
+      // Fast-first cascade (Flash-Lite -> Helium, zero slow thinking overhead)
+      const blogAttempts: Array<{ model: string; keepTools: boolean }> = useWebSearch
+        ? [
+            { model: FALLBACK_MODEL, keepTools: true },
+            { model: SECONDARY_MODEL, keepTools: true },
+            { model: FALLBACK_MODEL, keepTools: false },
+          ]
+        : [
+            { model: FALLBACK_MODEL, keepTools: false },
+            { model: SECONDARY_MODEL, keepTools: false },
+          ];
+
+      const blogSchema = {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          slug: { type: 'string' },
+          excerpt: { type: 'string' },
+          body: { type: 'string' },
+        },
+        required: ['title', 'slug', 'excerpt', 'body'],
+      };
+
+      const promptInput =
+        `Write a high-yield BCS preparation blog post in Bengali as of ${todayIso}.` +
+        `\nCategory: ${chosenCategory}` +
+        `\nTopic / Focus: ${chosenFocus}` +
+        (newsDigest ? `\n\nRecent verified news headlines:\n${newsDigest}` : '') +
+        (existingTitles.length > 0
+          ? `\n\nAvoid duplicating these existing blog post titles:\n${existingTitles.join('\n')}`
+          : '');
+
+      let interaction: NonStreamInteraction | null = null;
+      let lastBlogErr: unknown = null;
+      for (let i = 0; i < blogAttempts.length; i++) {
+        const att = blogAttempts[i];
+        try {
+          const reqPayload: Parameters<GoogleGenAI['interactions']['create']>[0] = {
+            model: att.model,
+            input: promptInput,
+            system_instruction: systemInstruction,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: blogSchema,
+            },
+            store: false,
+            stream: false,
+          };
+          if (att.keepTools) {
+            reqPayload.tools = [{ type: 'google_search' }];
+          }
+          interaction = (await ai.interactions.create(reqPayload)) as NonStreamInteraction;
+          break;
+        } catch (err) {
+          lastBlogErr = err;
+          const status = Number((err as { status?: number })?.status) || 0;
+          const msg = String((err as { message?: string })?.message || err || '');
+          const retryable =
+            status === 429 ||
+            status === 503 ||
+            status === 500 ||
+            status === 404 ||
+            status === 400 ||
+            /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|too_many_requests|NOT_FOUND/i.test(msg);
+          if (!retryable || i === blogAttempts.length - 1) throw err;
+        }
+      }
+      if (!interaction) throw lastBlogErr || new Error('AI response unavailable');
+
+      const groundedSources = useWebSearch ? extractGroundedWebSources(interaction) : [];
+      const parsed = parseJsonSafe<{
+        title?: string;
+        slug?: string;
+        excerpt?: string;
+        body?: string;
+      }>(interaction.output_text || '', {});
+
+      const title = String(parsed.title || '').trim().slice(0, 175);
+      let body = String(parsed.body || '').trim().slice(0, 58000);
+      if (!body || body.length < 120) {
+        const fallbackRaw = String(interaction.output_text || '').trim();
+        if (fallbackRaw.length >= 120 && !fallbackRaw.startsWith('{')) {
+          body = fallbackRaw.slice(0, 58000);
+        }
+      }
+      if (!body) {
+        res.status(502).json({ error: 'AI পর্যাপ্ত লেখা তৈরি করতে পারেনি। আবার চেষ্টা করুন।' });
+        return;
+      }
+
+      if (groundedSources.length > 0 && !/তথ্যসূত্র/.test(body)) {
+        const srcLines = groundedSources
+          .slice(0, 4)
+          .map((s) => `- [${s.title}](${s.url})`)
+          .join('\n');
+        body = `${body}\n\n## তথ্যসূত্র\n${srcLines}`.slice(0, 59500);
+      }
+
+      const cleanSlugBase = String(parsed.slug || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, '')
+        .replace(/\s+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 70);
+      const uniqueSuffix = Math.random().toString(36).slice(2, 7);
+      const slug = `ai-draft-${cleanSlugBase || 'bcs-post'}-${uniqueSuffix}`
+        .replace(/-+/g, '-')
+        .slice(0, 115);
+
+      const excerptRaw = String(parsed.excerpt || '')
+        .replace(/[#>*_`~]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const finalTitle =
+        title ||
+        body
+          .split('\n')
+          .map((l) => l.replace(/[#>*_`~]+/g, '').trim())
+          .find(Boolean)
+          ?.slice(0, 175) ||
+        chosenFocus.slice(0, 120);
+
+      res.json({
+        draft: {
+          title: finalTitle,
+          slug,
+          category: chosenCategory,
+          excerpt: excerptRaw.slice(0, 390),
+          body,
+        },
+        sources: groundedSources.slice(0, 5),
+        generatedAtMs: Date.now(),
+      });
+    } catch (err) {
+      console.error('AI blog generate error:', err);
       const mapped = mapGeminiErrorMessage(err);
       res.status(mapped.status).json({ error: mapped.message });
     }
@@ -2828,6 +3130,234 @@ async function startServer(): Promise<void> {
     res.status(404).json({ error: 'AI সার্ভার রুট পাওয়া যায়নি।' });
   });
 
+  // --- SEO: Dynamic sitemap.xml, robots.txt & server-side meta/OG injection for blog posts ---
+  const SEO_PUBLIC_SITE_URL = 'https://proggachorcha.github.io/BCS-MCQ-/';
+  const SEO_DEFAULT_IMAGE = `${SEO_PUBLIC_SITE_URL}icon-512.png`;
+  const SEO_BLOG_CACHE_TTL_MS = 10 * 60 * 1000;
+
+  interface SeoBlogEntry {
+    id: string;
+    slug: string;
+    title: string;
+    category: string;
+    excerpt: string;
+    coverUrl: string;
+    publishedIso: string;
+    updatedIso: string;
+    lastmod: string;
+  }
+
+  let seoBlogCache: { expiresAt: number; posts: SeoBlogEntry[] } | null = null;
+
+  const escapeHtmlAttr = (s: string): string =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const stripMdPlain = (input: string, maxLen = 158): string => {
+    const clean = String(input || '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/^>\s+/gm, '')
+      .replace(/^[-*+]\s+/gm, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/_([^_]+)_/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean.length <= maxLen) return clean;
+    const cut = clean.slice(0, maxLen - 1);
+    const sp = cut.lastIndexOf(' ');
+    return `${(sp > maxLen * 0.6 ? cut.slice(0, sp) : cut).trimEnd()}…`;
+  };
+
+  async function fetchPublishedBlogPostsForSeo(): Promise<SeoBlogEntry[]> {
+    const now = Date.now();
+    if (seoBlogCache && seoBlogCache.expiresAt > now) {
+      return seoBlogCache.posts;
+    }
+    if (!FIREBASE_CFG.projectId) return [];
+
+    const fsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_CFG.projectId)}/databases/${encodeURIComponent(FIREBASE_CFG.firestoreDatabaseId)}/documents:runQuery`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const apiRes = await fetch(fsUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'blogPosts' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'status' },
+                op: 'EQUAL',
+                value: { stringValue: 'published' },
+              },
+            },
+            limit: 200,
+          },
+        }),
+      });
+      if (!apiRes.ok) return seoBlogCache?.posts || [];
+      const rows = (await apiRes.json()) as Array<{
+        document?: {
+          name?: string;
+          fields?: Record<string, { stringValue?: string; timestampValue?: string }>;
+        };
+      }>;
+      if (!Array.isArray(rows)) return seoBlogCache?.posts || [];
+
+      const posts: SeoBlogEntry[] = [];
+      for (const row of rows) {
+        const doc = row?.document;
+        if (!doc?.name || !doc.fields) continue;
+        const id = String(doc.name).split('/').pop() || '';
+        const f = doc.fields;
+        const rawSlug = String(f.slug?.stringValue || '').trim();
+        const slug = rawSlug && /^[a-zA-Z0-9_-]{1,120}$/.test(rawSlug) ? rawSlug : id;
+        if (!slug || !/^[a-zA-Z0-9_-]{1,120}$/.test(slug)) continue;
+        const publishedIso = String(f.publishedAt?.timestampValue || f.createdAt?.timestampValue || '');
+        const updatedIso = String(f.updatedAt?.timestampValue || publishedIso);
+        const lastmodMatch = /^(\d{4}-\d{2}-\d{2})/.exec(updatedIso || publishedIso);
+        const coverRaw = String(f.coverUrl?.stringValue || '').trim();
+        posts.push({
+          id,
+          slug,
+          title: String(f.title?.stringValue || '').trim() || 'ব্লগ পোস্ট',
+          category: String(f.category?.stringValue || '').trim() || 'বিসিএস গাইড',
+          excerpt: stripMdPlain(String(f.excerpt?.stringValue || ''), 158),
+          coverUrl: coverRaw.startsWith('https://') ? coverRaw : SEO_DEFAULT_IMAGE,
+          publishedIso,
+          updatedIso,
+          lastmod: lastmodMatch ? lastmodMatch[1] : '',
+        });
+      }
+      posts.sort((a, b) => (b.lastmod || '').localeCompare(a.lastmod || ''));
+      seoBlogCache = { expiresAt: now + SEO_BLOG_CACHE_TTL_MS, posts };
+      return posts;
+    } catch {
+      return seoBlogCache?.posts || [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function injectSeoIntoHtml(
+    html: string,
+    opts: {
+      title: string;
+      description: string;
+      canonicalUrl: string;
+      ogType: 'website' | 'article';
+      imageUrl: string;
+      jsonLd?: Record<string, unknown>;
+      noscriptHtml?: string;
+    },
+  ): string {
+    const safeTitle = escapeHtmlAttr(opts.title);
+    const safeDesc = escapeHtmlAttr(opts.description);
+    const safeUrl = escapeHtmlAttr(opts.canonicalUrl);
+    const safeImg = escapeHtmlAttr(opts.imageUrl);
+    let out = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+      .replace(
+        /<meta\s+name="description"\s+content="[\s\S]*?"\s*\/?>/i,
+        `<meta name="description" content="${safeDesc}" />`,
+      )
+      .replace(
+        /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+        `<link rel="canonical" href="${safeUrl}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:type"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:type" content="${opts.ogType}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:url" content="${safeUrl}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:title" content="${safeTitle}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:description"\s+content="[\s\S]*?"\s*\/?>/i,
+        `<meta property="og:description" content="${safeDesc}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:image" content="${safeImg}" />`,
+      )
+      .replace(
+        /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="twitter:title" content="${safeTitle}" />`,
+      )
+      .replace(
+        /<meta\s+name="twitter:description"\s+content="[\s\S]*?"\s*\/?>/i,
+        `<meta name="twitter:description" content="${safeDesc}" />`,
+      )
+      .replace(
+        /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="twitter:image" content="${safeImg}" />`,
+      );
+
+    if (opts.jsonLd) {
+      const jsonText = JSON.stringify(opts.jsonLd).replace(/</g, '\\u003c');
+      out = out.replace(
+        /<\/head>/i,
+        `    <script id="prg-dynamic-jsonld" type="application/ld+json">${jsonText}</script>\n  </head>`,
+      );
+    }
+    if (opts.noscriptHtml) {
+      out = out.replace(/<noscript>[\s\S]*?<\/noscript>/i, `<noscript>${opts.noscriptHtml}</noscript>`);
+    }
+    return out;
+  }
+
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(`User-agent: *\nAllow: /\n\nSitemap: ${SEO_PUBLIC_SITE_URL}sitemap.xml\n`);
+  });
+
+  app.get('/sitemap.xml', async (_req: Request, res: Response) => {
+    const posts = await fetchPublishedBlogPostsForSeo();
+    const staticEntries = [
+      { loc: SEO_PUBLIC_SITE_URL, changefreq: 'daily', priority: '1.0' },
+      { loc: `${SEO_PUBLIC_SITE_URL}?tab=blog`, changefreq: 'daily', priority: '0.9' },
+      { loc: `${SEO_PUBLIC_SITE_URL}?tab=contest`, changefreq: 'weekly', priority: '0.8' },
+      { loc: `${SEO_PUBLIC_SITE_URL}?tab=store`, changefreq: 'weekly', priority: '0.7' },
+    ];
+    const urlNodes = staticEntries.map(
+      (u) =>
+        `  <url>\n    <loc>${escapeHtmlAttr(u.loc)}</loc>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
+    );
+    const seen = new Set<string>();
+    for (const post of posts) {
+      if (!post.slug || seen.has(post.slug)) continue;
+      seen.add(post.slug);
+      const loc = `${SEO_PUBLIC_SITE_URL}?post=${encodeURIComponent(post.slug)}`;
+      const lastmodTag = post.lastmod ? `\n    <lastmod>${escapeHtmlAttr(post.lastmod)}</lastmod>` : '';
+      urlNodes.push(
+        `  <url>\n    <loc>${escapeHtmlAttr(loc)}</loc>${lastmodTag}\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`,
+      );
+    }
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlNodes.join('\n')}\n</urlset>\n`,
+    );
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -2837,9 +3367,91 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const indexPath = path.join(distDir, 'index.html');
+    let cachedIndexHtml = '';
+    try {
+      cachedIndexHtml = fs.readFileSync(indexPath, 'utf8');
+    } catch {
+      cachedIndexHtml = '';
+    }
+
     app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.get('*', async (req: Request, res: Response) => {
+      const postSlug = typeof req.query.post === 'string' ? req.query.post.trim() : '';
+      const tabParam = typeof req.query.tab === 'string' ? req.query.tab.trim() : '';
+
+      if (cachedIndexHtml && postSlug && /^[a-zA-Z0-9_-]{1,120}$/.test(postSlug)) {
+        const posts = await fetchPublishedBlogPostsForSeo();
+        const match = posts.find((p) => p.slug === postSlug || p.id === postSlug);
+        if (match) {
+          const postUrl = `${SEO_PUBLIC_SITE_URL}?post=${encodeURIComponent(match.slug)}`;
+          const pageTitle = `${match.title} | প্রজ্ঞাচর্চা ব্লগ`;
+          const description =
+            match.excerpt || 'প্রজ্ঞাচর্চা ব্লগে বিসিএস ও সরকারি চাকরির প্রস্তুতি গাইড পড়ুন।';
+          const jsonLd: Record<string, unknown> = {
+            '@context': 'https://schema.org',
+            '@type': 'BlogPosting',
+            headline: match.title.slice(0, 110),
+            description,
+            url: postUrl,
+            mainEntityOfPage: { '@type': 'WebPage', '@id': postUrl },
+            image: match.coverUrl,
+            inLanguage: 'bn',
+            articleSection: match.category,
+            author: { '@type': 'Organization', name: 'প্রজ্ঞাচর্চা (Proggachorcha)', url: SEO_PUBLIC_SITE_URL },
+            publisher: {
+              '@type': 'Organization',
+              name: 'প্রজ্ঞাচর্চা (Proggachorcha)',
+              url: SEO_PUBLIC_SITE_URL,
+              logo: { '@type': 'ImageObject', url: SEO_DEFAULT_IMAGE },
+            },
+          };
+          if (match.publishedIso) jsonLd.datePublished = match.publishedIso;
+          if (match.updatedIso) jsonLd.dateModified = match.updatedIso;
+
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.send(
+            injectSeoIntoHtml(cachedIndexHtml, {
+              title: pageTitle,
+              description,
+              canonicalUrl: postUrl,
+              ogType: 'article',
+              imageUrl: match.coverUrl,
+              jsonLd,
+              noscriptHtml: `<main><article><h1>${escapeHtmlAttr(match.title)}</h1><p>${escapeHtmlAttr(description)}</p><p><a href="${escapeHtmlAttr(`${SEO_PUBLIC_SITE_URL}?tab=blog`)}">সকল ব্লগ পোস্ট দেখুন</a></p></article></main>`,
+            }),
+          );
+          return;
+        }
+      }
+
+      if (cachedIndexHtml && tabParam === 'blog') {
+        const blogUrl = `${SEO_PUBLIC_SITE_URL}?tab=blog`;
+        const blogTitle = 'ব্লগ ও প্রস্তুতি গাইড · প্রজ্ঞাচর্চা | BCS MCQ';
+        const blogDesc =
+          'বিসিএস প্রিলিমিনারি, ব্যাংক ও সরকারি চাকরির প্রস্তুতি কৌশল, সাম্প্রতিক তথ্য, পরীক্ষার নোটিশ ও বিষয়ভিত্তিক বিশ্লেষণ পড়ুন প্রজ্ঞাচর্চা ব্লগে।';
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(
+          injectSeoIntoHtml(cachedIndexHtml, {
+            title: blogTitle,
+            description: blogDesc,
+            canonicalUrl: blogUrl,
+            ogType: 'website',
+            imageUrl: SEO_DEFAULT_IMAGE,
+            jsonLd: {
+              '@context': 'https://schema.org',
+              '@type': 'Blog',
+              name: 'প্রজ্ঞাচর্চা ব্লগ',
+              description: blogDesc,
+              url: blogUrl,
+              inLanguage: 'bn',
+            },
+          }),
+        );
+        return;
+      }
+
+      res.sendFile(indexPath);
     });
   }
 

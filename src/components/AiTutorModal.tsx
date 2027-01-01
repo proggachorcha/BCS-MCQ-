@@ -4,12 +4,16 @@ import {
   BookmarkPlus,
   Bot,
   Calculator,
+  Camera,
   Check,
   Copy,
   ExternalLink,
   Globe,
   History,
+  Image as ImageIcon,
+  ImagePlus,
   Lightbulb,
+  Loader2,
   LogIn,
   MessageSquarePlus,
   RefreshCw,
@@ -23,11 +27,13 @@ import type { User } from 'firebase/auth';
 import type { Question } from '../types';
 import { toBanglaDigits } from '../lib/bangladesh';
 import {
+  compressTutorImage,
   fetchTutorQuota,
   loadTutorThreads,
   saveReplyToStudyNotes,
   saveTutorThreads,
   streamTutorChat,
+  type TutorImageAttachment,
   type TutorMessage,
   type TutorMode,
   type TutorQuota,
@@ -202,10 +208,15 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
   const [quota, setQuota] = useState<TutorQuota | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [pendingImage, setPendingImage] = useState<TutorImageAttachment | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [sessionImagePreviews, setSessionImagePreviews] = useState<Record<string, string>>({});
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const lastHandledSeedNonceRef = useRef<number>(0);
 
   // Hydrate persisted chat threads when modal opens or user changes
@@ -302,30 +313,69 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
     });
   }, []);
 
+  const handlePickImageFile = useCallback(
+    async (file: File | Blob | null) => {
+      if (!file) return;
+      if (file instanceof File && file.type && !file.type.startsWith('image/')) {
+        onToast('অনুগ্রহ করে শুধু ছবি (JPG, PNG বা WebP) নির্বাচন করুন।');
+        return;
+      }
+      setImageBusy(true);
+      try {
+        const compressed = await compressTutorImage(file);
+        setPendingImage(compressed);
+        window.setTimeout(() => inputRef.current?.focus(), 40);
+      } catch (err) {
+        onToast(
+          err instanceof Error && err.message
+            ? err.message
+            : 'ছবিটি প্রসেস করা যায়নি। অন্য ছবি দিয়ে চেষ্টা করুন।',
+        );
+      } finally {
+        setImageBusy(false);
+      }
+    },
+    [onToast],
+  );
+
   const sendMessage = useCallback(
     async (
       rawText: string,
-      override?: { mode?: TutorMode; question?: Question | null; newThread?: boolean },
+      override?: {
+        mode?: TutorMode;
+        question?: Question | null;
+        newThread?: boolean;
+        image?: TutorImageAttachment | null;
+      },
     ) => {
-      const text = rawText.trim();
-      if (!text || streaming) return;
+      const activeImage = override?.image !== undefined ? override.image : pendingImage;
+      const typed = rawText.trim();
+      if ((!typed && !activeImage) || streaming || imageBusy) return;
 
       if (!user) {
         onToast('AI টিউটর চ্যাট ব্যবহার করতে অনুগ্রহ করে লগইন করুন।');
         return;
       }
 
+      const text =
+        typed || 'ছবিতে থাকা প্রশ্ন বা অঙ্কটি বাংলায় ধাপে ধাপে সমাধান ও ব্যাখ্যা করো।';
       const targetMode = override?.mode || mode;
       const contextQ = override?.question !== undefined ? override.question : pinnedQuestion;
       const isStartingFresh = Boolean(override?.newThread) || !activeThread;
 
+      const userMsgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const userMsg: TutorMessage = {
-        id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: userMsgId,
         role: 'user',
         text,
         createdAt: Date.now(),
         mode: targetMode,
+        hasImage: Boolean(activeImage),
       };
+      if (activeImage?.previewUrl) {
+        const preview = activeImage.previewUrl;
+        setSessionImagePreviews((prev) => ({ ...prev, [userMsgId]: preview }));
+      }
       const assistantId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const placeholderAssistant: TutorMessage = {
         id: assistantId,
@@ -345,7 +395,9 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
 
       const shortTitle = contextQ
         ? contextQ.q.slice(0, 42)
-        : text.slice(0, 42);
+        : typed
+          ? typed.slice(0, 42)
+          : 'ছবি থেকে প্রশ্ন সমাধান';
 
       persistThreads((prev) => {
         if (isStartingFresh) {
@@ -376,6 +428,9 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
 
       setActiveThreadId(threadId);
       setDraftInput('');
+      if (override?.image === undefined) {
+        setPendingImage(null);
+      }
       setStreaming(true);
       scheduleScrollToBottom();
 
@@ -389,6 +444,9 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
           mode: targetMode,
           history: priorHistory,
           questionContext: contextQ,
+          image: activeImage
+            ? { mimeType: activeImage.mimeType, data: activeImage.data }
+            : undefined,
           signal: controller.signal,
           onDelta: (chunk) => {
             accumulated += chunk;
@@ -461,7 +519,18 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
         saveTutorThreads(user?.uid, threadsRef.current);
       }
     },
-    [streaming, user, mode, pinnedQuestion, activeThread, persistThreads, scheduleScrollToBottom, onToast],
+    [
+      streaming,
+      imageBusy,
+      pendingImage,
+      user,
+      mode,
+      pinnedQuestion,
+      activeThread,
+      persistThreads,
+      scheduleScrollToBottom,
+      onToast,
+    ],
   );
 
   const handleRetryMessage = useCallback(
@@ -525,6 +594,7 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
     setActiveThreadId('');
     setPinnedQuestion(null);
     setDraftInput('');
+    setPendingImage(null);
     setHistoryOpen(false);
     window.setTimeout(() => inputRef.current?.focus(), 30);
   };
@@ -768,8 +838,27 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
                   আজ কোন বিষয় বা প্রশ্ন নিয়ে আলোচনা করবেন?
                 </h3>
                 <p className="text-xs text-ink-soft leading-relaxed">
-                  বাংলা, ইংরেজি, গণিত, সংবিধান, বিজ্ঞান, কম্পিউটার কিংবা যেকোনো BCS MCQ কপি করে লিখুন — সাথে সাথে ব্যাখ্যা ও শর্টকাট পেয়ে যাবেন।
+                  বাংলা, ইংরেজি, গণিত, সংবিধান, বিজ্ঞান বা যেকোনো BCS MCQ লিখে বা বই/খাতার অঙ্কের{' '}
+                  <strong className="font-bold text-ink">ছবি তুলে/আপলোড করে</strong> পাঠান — সাথে সাথে ধাপে ধাপে সমাধান ও শর্টকাট পেয়ে যাবেন।
                 </p>
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-brass-line bg-brass-tint/65 px-3 py-1.5 text-xs font-bold text-brass hover:bg-brass-tint transition-colors cursor-pointer"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    ছবি থেকে অঙ্ক / প্রশ্ন সমাধান
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-1.5 text-xs font-bold text-ink-muted hover:border-emerald-brand hover:text-emerald-brand transition-colors cursor-pointer sm:hidden"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    ক্যামেরায় ছবি তুলুন
+                  </button>
+                </div>
               </div>
 
               {pinnedQuestion ? (
@@ -830,9 +919,23 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
                       }`}
                     >
                       {isUser ? (
-                        <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed">
-                          {msg.text}
-                        </p>
+                        <div className="space-y-2">
+                          {sessionImagePreviews[msg.id] ? (
+                            <img
+                              src={sessionImagePreviews[msg.id]}
+                              alt="প্রেরিত প্রশ্নের ছবি"
+                              className="max-h-48 w-auto max-w-full rounded-xl border border-white/20 object-contain bg-white"
+                            />
+                          ) : msg.hasImage ? (
+                            <div className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white/95">
+                              <ImageIcon className="h-3.5 w-3.5" />
+                              ছবি সংযুক্ত ছিল
+                            </div>
+                          ) : null}
+                          <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed">
+                            {msg.text}
+                          </p>
+                        </div>
                       ) : isWaitingPlaceholder ? (
                         <div className="flex items-center gap-2 py-0.5 text-xs font-semibold text-emerald-deep dark:text-emerald-200">
                           <span className="relative flex h-2 w-2">
@@ -944,11 +1047,114 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
             }}
             className="shrink-0 border-t border-line bg-surface p-3 sm:px-5 sm:py-3.5"
           >
-            <div className="flex items-end gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null;
+                e.target.value = '';
+                void handlePickImageFile(file);
+              }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null;
+                e.target.value = '';
+                void handlePickImageFile(file);
+              }}
+            />
+
+            {(pendingImage || imageBusy) && (
+              <div className="mb-2.5 flex items-center justify-between gap-2.5 rounded-2xl border border-emerald-brand/30 bg-emerald-tint/35 px-3 py-2">
+                {imageBusy ? (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-deep dark:text-emerald-200">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    ছবি প্রস্তুত করা হচ্ছে…
+                  </div>
+                ) : pendingImage ? (
+                  <>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {pendingImage.previewUrl ? (
+                        <img
+                          src={pendingImage.previewUrl}
+                          alt="প্রিভিউ"
+                          className="h-12 w-12 shrink-0 rounded-xl border border-line object-cover bg-white"
+                        />
+                      ) : (
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-surface text-emerald-brand">
+                          <ImageIcon className="h-5 w-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-ink">
+                          ছবি যুক্ত হয়েছে (ফটো সলভার প্রস্তুত)
+                        </p>
+                        <p className="truncate text-[11px] text-ink-soft">
+                          সরাসরি পাঠান অথবা ছবিটি নিয়ে প্রশ্ন লিখুন
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingImage(null)}
+                      aria-label="ছবি সরান"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-surface hover:text-bad cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            )}
+
+            <div className="flex items-end gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={streaming || imageBusy}
+                title="অঙ্ক বা প্রশ্নের ছবি আপলোড করুন"
+                aria-label="ছবি আপলোড করুন"
+                className="flex h-11 w-10 sm:w-11 shrink-0 items-center justify-center rounded-2xl border border-line bg-canvas/70 text-ink-muted hover:border-emerald-brand hover:text-emerald-brand disabled:opacity-40 cursor-pointer"
+              >
+                <ImagePlus className="h-4.5 w-4.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                disabled={streaming || imageBusy}
+                title="ক্যামেরায় ছবি তুলুন"
+                aria-label="ক্যামেরায় ছবি তুলুন"
+                className="flex sm:hidden h-11 w-10 shrink-0 items-center justify-center rounded-2xl border border-line bg-canvas/70 text-ink-muted hover:border-emerald-brand hover:text-emerald-brand disabled:opacity-40 cursor-pointer"
+              >
+                <Camera className="h-4.5 w-4.5" />
+              </button>
+
               <textarea
                 ref={inputRef}
                 value={draftInput}
                 onChange={(e) => setDraftInput(e.target.value)}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items;
+                  if (!items) return;
+                  for (let i = 0; i < items.length; i++) {
+                    if (items[i].type.startsWith('image/')) {
+                      const file = items[i].getAsFile();
+                      if (file) {
+                        e.preventDefault();
+                        void handlePickImageFile(file);
+                        break;
+                      }
+                    }
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -957,7 +1163,11 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
                 }}
                 rows={2}
                 maxLength={2000}
-                placeholder="যেকোনো BCS প্রশ্ন, গণিত, ইংরেজি বা টপিক লিখে পাঠান…"
+                placeholder={
+                  pendingImage
+                    ? 'ছবিটি সম্পর্কে কোনো নির্দেশনা থাকলে লিখুন (ঐচ্ছিক)…'
+                    : 'প্রশ্ন লিখুন, স্ক্রিনশট পেস্ট করুন বা ছবি আপলোড করুন…'
+                }
                 className="min-h-[44px] max-h-32 flex-1 resize-none rounded-2xl border border-line bg-canvas/60 px-3.5 py-2.5 text-[13.5px] text-ink placeholder:text-ink-soft focus:border-emerald-brand focus:outline-none"
               />
               {streaming ? (
@@ -972,7 +1182,7 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
               ) : (
                 <button
                   type="submit"
-                  disabled={!draftInput.trim()}
+                  disabled={(!draftInput.trim() && !pendingImage) || imageBusy}
                   title="পাঠান"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-white shadow-sm hover:brightness-110 disabled:opacity-40 cursor-pointer"
                 >
@@ -981,7 +1191,7 @@ export const AiTutorModal: React.FC<AiTutorModalProps> = ({
               )}
             </div>
             <p className="mt-1.5 text-[10.5px] text-ink-soft flex items-center justify-between gap-2">
-              <span>Enter চাপলে মেসেজ যাবে · Shift+Enter নতুন লাইন</span>
+              <span>Enter চাপলে মেসেজ যাবে · ছবি আপলোড/পেস্ট করলে AI সমাধান করবে</span>
               {pinnedQuestion && (
                 <span className="truncate text-brass font-semibold">
                   প্রশ্ন সংযুক্ত আছে

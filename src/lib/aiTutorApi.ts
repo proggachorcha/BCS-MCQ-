@@ -16,6 +16,12 @@ export interface TutorQuota {
   aiConfigured?: boolean;
 }
 
+export interface TutorImageAttachment {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  data: string;
+  previewUrl?: string;
+}
+
 export interface TutorMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -23,6 +29,7 @@ export interface TutorMessage {
   createdAt: number;
   mode?: TutorMode;
   sources?: TutorSourceLink[];
+  hasImage?: boolean;
   isError?: boolean;
 }
 
@@ -66,9 +73,70 @@ export function loadTutorThreads(uid?: string | null): TutorThread[] {
 
 export function saveTutorThreads(uid: string | null | undefined, threads: TutorThread[]): void {
   try {
-    localStorage.setItem(threadKey(uid), JSON.stringify(threads.slice(0, MAX_THREADS)));
+    const compact = threads.slice(0, MAX_THREADS).map((t) => ({
+      ...t,
+      messages: t.messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        createdAt: m.createdAt,
+        mode: m.mode,
+        sources: m.sources,
+        hasImage: m.hasImage,
+        isError: m.isError,
+      })),
+    }));
+    localStorage.setItem(threadKey(uid), JSON.stringify(compact));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+export async function compressTutorImage(file: Blob): Promise<TutorImageAttachment> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('ছবিটি পড়া যায়নি। অনুগ্রহ করে JPG বা PNG ছবি দিন।'));
+      el.src = objectUrl;
+    });
+
+    const maxSide = 1280;
+    const srcW = Math.max(1, img.naturalWidth || img.width || 800);
+    const srcH = Math.max(1, img.naturalHeight || img.height || 600);
+    const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+    const width = Math.max(1, Math.round(srcW * scale));
+    const height = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('ছবি প্রসেস করা সম্ভব হয়নি।');
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    let base64 = dataUrl.split(',')[1] || '';
+    if (base64.length > 760_000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.66);
+      base64 = dataUrl.split(',')[1] || '';
+    }
+    if (!base64 || base64.length > 1_350_000) {
+      throw new Error('ছবির আকার অনেক বড় — অনুগ্রহ করে কাছ থেকে তোলা পরিষ্কার ছবি দিন।');
+    }
+
+    return {
+      mimeType: 'image/jpeg',
+      data: base64,
+      previewUrl: dataUrl,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
   }
 }
 
@@ -145,6 +213,7 @@ export interface StreamTutorChatParams {
   mode: TutorMode;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   questionContext?: Question | null;
+  image?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string } | null;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
   onSources?: (sources: TutorSourceLink[]) => void;
@@ -172,6 +241,12 @@ export async function streamTutorChat(params: StreamTutorChatParams): Promise<vo
         message: params.message,
         mode: params.mode,
         history: params.history.slice(-10),
+        image: params.image
+          ? {
+              mimeType: params.image.mimeType,
+              data: params.image.data,
+            }
+          : undefined,
         questionContext: params.questionContext
           ? {
               id: params.questionContext.id,

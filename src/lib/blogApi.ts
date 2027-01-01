@@ -13,6 +13,8 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { replaceUrlPreservingState } from './backNavigation';
+import { resolveAiApiUrl } from './aiTutorApi';
+import { generateBlogCoverImage } from './blogCoverGenerator';
 
 export type BlogPostStatus = 'draft' | 'published';
 
@@ -534,7 +536,8 @@ export async function updateBlogPost(
     pinned: prepared.pinned,
     updatedAt: serverTimestamp(),
   };
-  const becomingPublished = prepared.status === 'published' && !existing.publishedAtMs;
+  const becomingPublished =
+    prepared.status === 'published' && (existing.status === 'draft' || !existing.publishedAtMs);
   if (becomingPublished) {
     updatePayload.publishedAt = serverTimestamp();
   }
@@ -607,5 +610,239 @@ export async function deleteBlogPost(post: BlogPostMeta): Promise<void> {
     imageMemoryCache.delete(post.id);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${POSTS_COLLECTION}/${post.id}`);
+  }
+}
+
+// ---------- AI Auto-Blog Drafts & Approval Queue ----------
+
+export const AI_DRAFT_SLUG_PREFIX = 'ai-draft-';
+const AUTO_BLOG_CFG_KEY = 'prg_auto_blog_cfg_v1';
+
+export type AutoBlogIntervalHours = 24 | 48 | 168;
+
+export interface AutoBlogConfig {
+  enabled: boolean;
+  intervalHours: AutoBlogIntervalHours;
+  lastAutoRunMs: number;
+  lastAutoAttemptMs: number;
+}
+
+export function isAiDraftPost(post: BlogPostMeta): boolean {
+  return post.status === 'draft' && post.slug.startsWith(AI_DRAFT_SLUG_PREFIX);
+}
+
+export function loadAutoBlogConfig(): AutoBlogConfig {
+  const defaults: AutoBlogConfig = {
+    enabled: true,
+    intervalHours: 48,
+    lastAutoRunMs: 0,
+    lastAutoAttemptMs: 0,
+  };
+  try {
+    const raw = localStorage.getItem(AUTO_BLOG_CFG_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<AutoBlogConfig>;
+    const interval: AutoBlogIntervalHours =
+      parsed.intervalHours === 24 || parsed.intervalHours === 168 ? parsed.intervalHours : 48;
+    return {
+      enabled: parsed.enabled !== false,
+      intervalHours: interval,
+      lastAutoRunMs:
+        typeof parsed.lastAutoRunMs === 'number' && Number.isFinite(parsed.lastAutoRunMs)
+          ? parsed.lastAutoRunMs
+          : 0,
+      lastAutoAttemptMs:
+        typeof parsed.lastAutoAttemptMs === 'number' && Number.isFinite(parsed.lastAutoAttemptMs)
+          ? parsed.lastAutoAttemptMs
+          : 0,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveAutoBlogConfig(next: AutoBlogConfig): void {
+  try {
+    localStorage.setItem(AUTO_BLOG_CFG_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function shouldRunAutoBlogDraft(
+  posts: BlogPostMeta[],
+  cfg: AutoBlogConfig,
+  nowMs = Date.now(),
+): boolean {
+  if (!cfg.enabled) return false;
+  // Avoid piling up too many unreviewed AI drafts
+  const pendingAiDrafts = posts.filter((p) => isAiDraftPost(p));
+  if (pendingAiDrafts.length >= 5) return false;
+  // Back off 6 hours after a failed attempt so we don't spam API requests
+  if (cfg.lastAutoAttemptMs > 0 && nowMs - cfg.lastAutoAttemptMs < 6 * 60 * 60 * 1000) {
+    return false;
+  }
+  const intervalMs = cfg.intervalHours * 60 * 60 * 1000;
+  const latestAiDraftMs = pendingAiDrafts.reduce(
+    (max, p) => Math.max(max, p.createdAtMs || p.updatedAtMs || 0),
+    0,
+  );
+  const lastRefMs = Math.max(cfg.lastAutoRunMs || 0, latestAiDraftMs);
+  return nowMs - lastRefMs >= intervalMs;
+}
+
+export async function approveBlogDraft(post: BlogPostMeta): Promise<BlogPostMeta> {
+  if (post.status === 'published') return post;
+  const postRef = doc(db, POSTS_COLLECTION, post.id);
+  const contentRef = doc(db, CONTENTS_COLLECTION, post.id);
+  const imageRef = doc(db, IMAGES_COLLECTION, post.id);
+
+  try {
+    const batch = writeBatch(db);
+    const metaUpdate: Record<string, unknown> = {
+      status: 'published',
+      publishedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    batch.update(postRef, metaUpdate);
+    batch.update(contentRef, {
+      status: 'published',
+      updatedAt: serverTimestamp(),
+    });
+    if (post.hasUploadedImage) {
+      batch.update(imageRef, {
+        status: 'published',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+
+    const cached = contentMemoryCache.get(post.id);
+    if (cached) {
+      contentMemoryCache.set(post.id, { body: cached.body, status: 'published' });
+    }
+    const now = Date.now();
+    return {
+      ...post,
+      status: 'published',
+      publishedAtMs: now,
+      updatedAtMs: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${POSTS_COLLECTION}/${post.id}`);
+  }
+}
+
+export async function generateAiBlogDraft(options?: {
+  category?: string;
+  topic?: string;
+  existingTitles?: string[];
+  autoMode?: boolean;
+}): Promise<BlogPostMeta> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('AI ব্লগ খসড়া তৈরি করতে অ্যাডমিন হিসেবে লগইন করুন।');
+  }
+  const token = await user.getIdToken();
+  const res = await fetch(resolveAiApiUrl('/api/ai/blog-generate'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      category: options?.category || '',
+      topic: options?.topic || '',
+      existingTitles: (options?.existingTitles || []).slice(0, 35),
+      autoMode: Boolean(options?.autoMode),
+    }),
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok) {
+    if (contentType.includes('application/json')) {
+      const errData = (await res.json()) as { error?: string };
+      throw new Error(errData.error || 'AI ব্লগ খসড়া তৈরি করা যায়নি।');
+    }
+    throw new Error(`AI ব্লগ রুটটি এই সার্ভারে চালু নেই (${res.status})।`);
+  }
+
+  const data = (await res.json()) as {
+    draft?: {
+      title?: string;
+      slug?: string;
+      category?: string;
+      excerpt?: string;
+      body?: string;
+    };
+  };
+  const draft = data?.draft;
+  if (!draft?.body || !draft.title) {
+    throw new Error('AI থেকে সম্পূর্ণ ব্লগ খসড়া পাওয়া যায়নি। আবার চেষ্টা করুন।');
+  }
+
+  const safeSlug = draft.slug?.startsWith(AI_DRAFT_SLUG_PREFIX)
+    ? sanitizeSlug(draft.slug)
+    : sanitizeSlug(`${AI_DRAFT_SLUG_PREFIX}${generateSlugFromTitle(draft.title)}`);
+
+  const finalCategory = draft.category || options?.category || 'বিসিএস গাইড';
+  let autoCover: CompressedImageResult | null = null;
+  try {
+    autoCover = await generateBlogCoverImage({
+      title: draft.title,
+      category: finalCategory,
+    });
+  } catch {
+    autoCover = null;
+  }
+
+  return createBlogPost({
+    title: draft.title,
+    slug: safeSlug || `${AI_DRAFT_SLUG_PREFIX}${Date.now()}`,
+    category: finalCategory,
+    excerpt: draft.excerpt,
+    coverCredit: autoCover ? 'প্রজ্ঞাচর্চা | Nafi' : '',
+    uploadedImage: autoCover,
+    body: draft.body,
+    status: 'draft',
+    pinned: false,
+  });
+}
+
+export async function attachGeneratedCoverToPost(post: BlogPostMeta): Promise<BlogPostMeta> {
+  const cover = await generateBlogCoverImage({
+    title: post.title,
+    category: post.category,
+  });
+  const postRef = doc(db, POSTS_COLLECTION, post.id);
+  const imageRef = doc(db, IMAGES_COLLECTION, post.id);
+  const credit = post.coverCredit?.trim() || 'প্রজ্ঞাচর্চা | Nafi';
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(postRef, {
+      coverUrl: '',
+      coverCredit: credit,
+      hasUploadedImage: true,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(imageRef, {
+      dataUrl: cover.dataUrl,
+      sizeKb: cover.sizeKb,
+      status: post.status,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    imageMemoryCache.set(post.id, cover.dataUrl);
+    return {
+      ...post,
+      coverUrl: '',
+      coverCredit: credit,
+      hasUploadedImage: true,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${POSTS_COLLECTION}/${post.id}`);
   }
 }

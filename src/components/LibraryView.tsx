@@ -3,6 +3,7 @@ import {
   Activity,
   Archive,
   ArrowRight,
+  Award,
   Bookmark,
   BookOpen,
   BookOpenCheck,
@@ -17,6 +18,7 @@ import {
   EyeOff,
   FileCheck2,
   FileDown,
+  FileSpreadsheet,
   GraduationCap,
   RefreshCw,
   RotateCcw,
@@ -77,12 +79,14 @@ import {
 import { ContestCountdownBanner } from './ContestCountdownBanner';
 import { DailyChallengeCard } from './DailyChallengeCard';
 import { ExamCountdownCard } from './ExamCountdownCard';
-import { FlashcardModal } from './FlashcardModal';
 import { MathShortcutModal } from './MathShortcutModal';
+import { DailyFlipDeckModal, type SmartCardHubTab } from './DailyFlipDeckModal';
+import { loadDailyFlipProgress } from '../lib/dailyFlipDeckData';
 import { MathText } from './MathText';
 import type { ArenaMode } from './StudyArenaModal';
 import type {
   ConfirmModalState,
+  HistoryEntry,
   Question,
   ReportMistakeTarget,
   SyncState,
@@ -153,6 +157,9 @@ interface LibraryViewProps {
   syllabusCoverage?: { completed: number; total: number; pct: number };
   onOpenArena?: (mode: ArenaMode) => void;
   onOpenOmr?: () => void;
+  onOpenBcsSimulator?: () => void;
+  onOpenCheatSheets?: () => void;
+  onSaveStudySession?: (entry: HistoryEntry) => void;
   themeMode?: 'light' | 'paper' | 'sage' | 'dark' | 'midnight';
   onSelectThemeMode?: (mode: 'light' | 'paper' | 'sage' | 'dark' | 'midnight') => void;
 }
@@ -224,6 +231,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   syllabusCoverage,
   onOpenArena,
   onOpenOmr,
+  onOpenBcsSimulator,
+  onOpenCheatSheets,
+  onSaveStudySession,
   themeMode = 'light',
   onSelectThemeMode,
 }) => {
@@ -231,8 +241,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
-  const [flashcardsOpen, setFlashcardsOpen] = useState(false);
   const [mathShortcutsOpen, setMathShortcutsOpen] = useState(false);
+  const [smartCardHub, setSmartCardHub] = useState<{ open: boolean; tab: SmartCardHubTab }>({
+    open: false,
+    tab: 'daily',
+  });
+  const dailyFlipSnapshot = useMemo(() => loadDailyFlipProgress(), [smartCardHub.open]);
   const [libraryMode, setLibraryMode] = useState<'home' | 'bank'>('home');
   const [onlyBookmarked, setOnlyBookmarked] = useState(false);
   const [onlyWithExp, setOnlyWithExp] = useState(false);
@@ -250,10 +264,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   });
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [shelfTab, setShelfTab] = useState<'tools' | 'games'>('tools');
-  const [dailyPanelOpen, setDailyPanelOpen] = useState(true);
+  const [toolsOpen, setToolsOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('prg_home_tools_open') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [toolQuery, setToolQuery] = useState('');
+  const [dailyPanelOpen, setDailyPanelOpen] = useState(false);
   const [continueState, setContinueState] = useState<ContinueReadingState | null>(() =>
     loadContinueReading(),
   );
+  const toggleToolsDrawer = (next?: boolean) => {
+    setToolsOpen((prev) => {
+      const target = typeof next === 'boolean' ? next : !prev;
+      try {
+        localStorage.setItem('prg_home_tools_open', target ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return target;
+    });
+  };
   const bookmarkedSet = useMemo(() => new Set(bookmarkedIds), [bookmarkedIds]);
 
   const handleSetViewMode = (mode: 'grid' | 'compact') => {
@@ -796,7 +829,151 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </button>
         </div>
 
-        {/* Dedicated Direct Blog & Digital Store Spotlight Row */}
+        {/* Focus Card #3: Smart Card Hub (Daily Flip Deck + Bank Flashcards) */}
+        <button
+          type="button"
+          onClick={() => setSmartCardHub({ open: true, tab: 'daily' })}
+          className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-emerald-brand/35 bg-gradient-to-r from-emerald-tint/75 via-surface to-brass-tint/55 px-4 py-3.5 sm:px-5 text-left transition-all hover:border-emerald-brand hover:shadow-[var(--shadow-card-hover)] active:scale-[0.99] dark:from-emerald-deep/45 dark:via-surface dark:to-surface cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#f0d07a] shadow-xs">
+              <Layers className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="text-[15px] sm:text-[15.5px] font-extrabold text-emerald-deep dark:text-[#f0d07a]">
+                  স্মার্ট কার্ড হাব · ডেইলি ফ্লিপ ডেক
+                </p>
+                <span className="rounded-md bg-emerald-deep px-1.5 py-0.5 text-[10px] font-extrabold text-[#f0d07a] tabular-nums">
+                  আজ {toBanglaDigits(Math.min(15, dailyFlipSnapshot.todayReviewedIds.length))}/১৫
+                </span>
+                <span className="rounded-md bg-brass-tint border border-brass-line px-1.5 py-0.5 text-[10px] font-extrabold text-[#7c5308] dark:text-[#f0d07a] tabular-nums">
+                  +৭৫ XP
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs font-medium text-ink-muted">
+                ইংরেজি উচ্চারণসহ ভোকাবুলারি, বাগধারা, বানান ও প্রশ্নব্যাংক ফ্ল্যাশকার্ড
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-emerald-deep px-3 text-xs font-bold text-white transition-transform group-hover:translate-x-0.5">
+            <span className="hidden sm:inline">শুরু করুন</span>
+            <ArrowRight className="h-3.5 w-3.5 text-[#f0d07a]" />
+          </span>
+        </button>
+
+        {/* Companion Feature Row: 200-Mark BCS Simulator & Quick Cheat Sheets */}
+        {(onOpenBcsSimulator || onOpenCheatSheets) && (
+          <div
+            className={`grid gap-3 ${
+              onOpenBcsSimulator && onOpenCheatSheets ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            {onOpenBcsSimulator && (
+              <button
+                type="button"
+                onClick={onOpenBcsSimulator}
+                className="group surface-card surface-card-interactive flex items-center justify-between gap-3 rounded-2xl border border-emerald-brand/28 px-4 py-3.5 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#f0d07a]">
+                    <Award className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] sm:text-sm font-extrabold text-ink truncate">
+                      ২০০ মার্ক BCS সিমুলেটর ও কাস্টম সেট
+                    </p>
+                    <p className="mt-0.5 truncate text-[11.5px] text-ink-muted">
+                      পিএসসি মানবণ্টন ও বিষয়ভিত্তিক কোটা বিল্ডার
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="h-4 w-4 shrink-0 text-emerald-brand transition-transform group-hover:translate-x-0.5" />
+              </button>
+            )}
+            {onOpenCheatSheets && (
+              <button
+                type="button"
+                onClick={onOpenCheatSheets}
+                className="group surface-card surface-card-interactive flex items-center justify-between gap-3 rounded-2xl border border-brass-line px-4 py-3.5 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brass-tint border border-brass-line text-warn">
+                    <FileSpreadsheet className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] sm:text-sm font-extrabold text-ink truncate">
+                      কুইক ভিজ্যুয়াল চিট-শিট ও ছক
+                    </p>
+                    <p className="mt-0.5 truncate text-[11.5px] text-ink-muted">
+                      সংবিধান, নদ-নদী, সংস্থা, ছদ্মনাম ও সূত্র একনজরে
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="h-4 w-4 shrink-0 text-brass transition-transform group-hover:translate-x-0.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Smart Spaced Repetition Focus Card (3 · 7 · 14 days) */}
+        {dueMistakeCount > 0 && (
+          <div className="surface-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-brass-line bg-gradient-to-r from-brass-tint/45 via-surface to-surface px-4 py-3.5 sm:px-5">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brass-tint border border-brass-line text-warn">
+                <RotateCcw className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11.5px] font-bold text-warn flex items-center gap-1.5">
+                  <span>স্মার্ট রিভিশন সূচি (৩ · ৭ · ১৪ দিন)</span>
+                </p>
+                <p className="mt-0.5 text-sm font-bold text-ink">
+                  আজকের রিভিশন: {toBanglaDigits(dueMistakeCount)}টি ভুল প্রশ্ন প্রস্তুত
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenMistakeNotebook}
+                className="btn-secondary h-9 px-3 text-xs whitespace-nowrap"
+              >
+                তালিকা
+              </button>
+              <button
+                type="button"
+                onClick={onStartDueRevision || onOpenMistakeNotebook}
+                className="btn-primary h-9 px-3.5 text-xs whitespace-nowrap"
+              >
+                রিভিশন শুরু
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Continue Reading */}
+        {continueState && questions.some((q) => q.id === continueState.questionId) && (
+          <button
+            type="button"
+            onClick={handleContinueJump}
+            className="surface-card surface-card-interactive flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left cursor-pointer"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-emerald-brand">
+                যেখান থেকে থেমেছিলেন · {continueState.cat}
+              </p>
+              <p className="mt-0.5 truncate text-sm font-bold text-ink">
+                সর্বশেষ {toBanglaDigits(continueState.indexNumber)}নং প্রশ্ন থেকে আবার পড়ুন
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep">
+              <ArrowRight className="h-4 w-4" />
+            </span>
+          </button>
+        )}
+
+        {/* Direct Blog & Digital Store Spotlight Row */}
         <div
           className={`grid gap-3 ${
             onOpenStore ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
@@ -841,7 +1018,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     ডিজিটাল স্টোর
                   </div>
                   <p className="mt-0.5 text-xs leading-relaxed text-ink-muted truncate sm:whitespace-normal">
-                    নোট ও গাইড PDF, প্রিমিয়াম কোর্স ও স্পেশাল প্যাক
+                    নোট ও গাইড PDF, প্রিমিয়াম কোর্স ও কমবো পাস
                   </p>
                 </div>
               </div>
@@ -853,380 +1030,510 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           )}
         </div>
 
-        {/* Categorized Study Tools & Mini-Games Workspace */}
-        <div className="surface-card rounded-2xl p-3.5 sm:p-4 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl border border-line bg-canvas p-0.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setShelfTab('tools')}
-                className={`rounded-lg px-2.5 sm:px-3 py-1.5 text-[11.5px] sm:text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                  shelfTab === 'tools'
-                    ? 'bg-emerald-deep text-white shadow-xs'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                স্টাডি টুলস ({toBanglaDigits(5 + (onOpenOmr ? 1 : 0) + (onOpenSyllabus ? 1 : 0) + (onOpenBcsArchive ? 1 : 0) + (onOpenWeaknessRadar ? 1 : 0) + (onOpenStudyPlanner ? 1 : 0) + (onOpenRevisionBooklet ? 1 : 0) + (onOpenAiTutor ? 1 : 0))})
-              </button>
-              {onOpenArena && (
-                <button
-                  type="button"
-                  onClick={() => setShelfTab('games')}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3 py-1.5 text-[11.5px] sm:text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                    shelfTab === 'games'
-                      ? 'bg-emerald-deep text-white shadow-xs'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>গেম ({toBanglaDigits(9)})</span>
-                </button>
-              )}
-            </div>
+        {/* Collapsible & Searchable All-Tools & Games Drawer */}
+        {(() => {
+          const totalToolsCount =
+            5 +
+            (onOpenOmr ? 1 : 0) +
+            (onOpenBcsSimulator ? 1 : 0) +
+            (onOpenCheatSheets ? 1 : 0) +
+            (onOpenSyllabus ? 1 : 0) +
+            (onOpenBcsArchive ? 1 : 0) +
+            (onOpenWeaknessRadar ? 1 : 0) +
+            (onOpenStudyPlanner ? 1 : 0) +
+            (onOpenRevisionBooklet ? 1 : 0) +
+            (onOpenAiTutor ? 1 : 0);
+          const queryNorm = normText(toolQuery.trim());
+          const drawerExpanded = toolsOpen || queryNorm.length > 0;
+          const matchesQuery = (...parts: string[]) =>
+            !queryNorm || parts.some((p) => normText(p).includes(queryNorm));
 
-            <button
-              type="button"
-              onClick={() => {
-                setLibraryMode('bank');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] sm:text-xs font-bold text-emerald-brand hover:bg-emerald-tint/60 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <span>প্রশ্নব্যাংক</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          const toolItems = [
+            onOpenAiTutor
+              ? {
+                  id: 'ai-tutor',
+                  group: 'রিভিশন ও AI সহায়তা',
+                  label: 'AI টিউটর',
+                  sub: 'চ্যাট ও ছবি সমাধান',
+                  onClick: () => onOpenAiTutor(),
+                  Icon: Sparkles,
+                  cardCls:
+                    'border-emerald-brand/45 bg-emerald-tint/55 hover:border-emerald-brand hover:bg-emerald-tint/85',
+                  iconCls: 'bg-emerald-deep text-[#f0d07a]',
+                  titleCls: 'text-emerald-deep dark:text-emerald-200',
+                }
+              : null,
+            onOpenCheatSheets
+              ? {
+                  id: 'cheat-sheets',
+                  group: 'রিভিশন ও AI সহায়তা',
+                  label: 'চিট-শিট ও ছক',
+                  sub: 'সংবিধান, GK, সূত্র',
+                  onClick: onOpenCheatSheets,
+                  Icon: FileSpreadsheet,
+                  cardCls:
+                    'border-brass-line bg-brass-tint/45 hover:border-brass hover:bg-brass-tint/75',
+                  iconCls: 'bg-brass-tint border border-brass-line text-warn',
+                  titleCls: '',
+                }
+              : null,
+            {
+              id: 'mistakes',
+              group: 'রিভিশন ও AI সহায়তা',
+              label: 'ভুল খাতা',
+              sub:
+                dueMistakeCount > 0
+                  ? `আজ ${toBanglaDigits(dueMistakeCount)}টি বাকি`
+                  : `${toBanglaDigits(mistakeCount)}টি সংরক্ষিত`,
+              onClick: onOpenMistakeNotebook,
+              Icon: BookOpenCheck,
+              cardCls:
+                dueMistakeCount > 0
+                  ? 'border-bad/45 bg-bad-bg/70 hover:border-bad/70 hover:bg-bad-bg/90'
+                  : 'border-line bg-canvas/55 hover:border-bad/45 hover:bg-bad-bg/45',
+              iconCls: 'bg-bad-bg border border-bad/25 text-bad',
+              titleCls: '',
+            },
+            {
+              id: 'bookmarks',
+              group: 'রিভিশন ও AI সহায়তা',
+              label: 'বুকমার্ক',
+              sub: `${toBanglaDigits(bookmarkedIds.length)}টি প্রশ্ন`,
+              onClick: () => onStartBookmarkExam?.('exam'),
+              Icon: Bookmark,
+              cardCls: 'border-line bg-canvas/55 hover:border-brass/70 hover:bg-brass-tint/45',
+              iconCls: 'bg-brass-tint/70 border border-brass/30 text-brass',
+              titleCls: '',
+            },
+            onOpenRevisionBooklet
+              ? {
+                  id: 'booklet',
+                  group: 'রিভিশন ও AI সহায়তা',
+                  label: 'বুকলেট ও নোট',
+                  sub: 'PDF প্রিন্ট',
+                  onClick: onOpenRevisionBooklet,
+                  Icon: FileText,
+                  cardCls: 'border-line bg-canvas/55 hover:border-brass/70 hover:bg-brass-tint/45',
+                  iconCls: 'bg-brass-tint/70 border border-brass/30 text-brass',
+                  titleCls: '',
+                }
+              : null,
+            onOpenBcsSimulator
+              ? {
+                  id: 'bcs-sim',
+                  group: 'পরীক্ষা ও অনুশীলন',
+                  label: '২০০ মক সিমুলেটর',
+                  sub: 'কাস্টম বিষয়-বণ্টন',
+                  onClick: onOpenBcsSimulator,
+                  Icon: Award,
+                  cardCls:
+                    'border-emerald-brand/40 bg-emerald-tint/40 hover:border-emerald-brand hover:bg-emerald-tint/70',
+                  iconCls: 'bg-emerald-deep text-[#f0d07a]',
+                  titleCls: '',
+                }
+              : null,
+            onOpenOmr
+              ? {
+                  id: 'omr',
+                  group: 'পরীক্ষা ও অনুশীলন',
+                  label: 'OMR পরীক্ষা',
+                  sub: 'বৃত্ত ভরাট',
+                  onClick: onOpenOmr,
+                  Icon: FileCheck2,
+                  cardCls:
+                    'border-[#cbb988] bg-[#fbf6e6] hover:border-emerald-brand dark:border-[#33483c] dark:bg-[#18211c]',
+                  iconCls: 'bg-emerald-tint border border-emerald-brand/25 text-emerald-brand',
+                  titleCls: '',
+                }
+              : null,
+            {
+              id: 'challenge',
+              group: 'পরীক্ষা ও অনুশীলন',
+              label: 'লাইভ চ্যালেঞ্জ',
+              sub: 'বন্ধুর সাথে',
+              onClick: onOpenChallengeModal,
+              Icon: Swords,
+              cardCls: 'border-line bg-canvas/55 hover:border-brass/70 hover:bg-brass-tint/45',
+              iconCls: 'bg-brass-tint/70 border border-brass/30 text-brass',
+              titleCls: '',
+            },
+            onOpenBcsArchive
+              ? {
+                  id: 'archive',
+                  group: 'পরীক্ষা ও অনুশীলন',
+                  label: 'BCS আর্কাইভ',
+                  sub: 'বিগত সাল',
+                  onClick: onOpenBcsArchive,
+                  Icon: Archive,
+                  cardCls:
+                    'border-line bg-canvas/55 hover:border-emerald-brand/70 hover:bg-emerald-tint/45',
+                  iconCls: 'bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand',
+                  titleCls: '',
+                }
+              : null,
+            {
+              id: 'math',
+              group: 'পরীক্ষা ও অনুশীলন',
+              label: 'ম্যাথ শর্টকাট',
+              sub: 'দ্রুত সূত্র',
+              onClick: () => setMathShortcutsOpen(true),
+              Icon: Calculator,
+              cardCls:
+                'border-line bg-canvas/55 hover:border-emerald-brand/70 hover:bg-emerald-tint/45',
+              iconCls: 'bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand',
+              titleCls: '',
+            },
+            onOpenWeaknessRadar
+              ? {
+                  id: 'radar',
+                  group: 'ট্র্যাকিং, রুটিন ও ক্লাস',
+                  label: 'উইকনেস রাডার',
+                  sub: 'রেডিনেস স্কোর',
+                  onClick: onOpenWeaknessRadar,
+                  Icon: Activity,
+                  cardCls: 'border-line bg-canvas/55 hover:border-brass/70 hover:bg-brass-tint/45',
+                  iconCls: 'bg-brass-tint/70 border border-brass/30 text-brass',
+                  titleCls: '',
+                }
+              : null,
+            onOpenStudyPlanner
+              ? {
+                  id: 'planner',
+                  group: 'ট্র্যাকিং, রুটিন ও ক্লাস',
+                  label: 'স্টাডি প্ল্যানার',
+                  sub: 'দৈনিক রুটিন',
+                  onClick: onOpenStudyPlanner,
+                  Icon: CalendarCheck2,
+                  cardCls:
+                    'border-line bg-canvas/55 hover:border-emerald-brand/70 hover:bg-emerald-tint/45',
+                  iconCls: 'bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand',
+                  titleCls: '',
+                }
+              : null,
+            onOpenSyllabus
+              ? {
+                  id: 'syllabus',
+                  group: 'ট্র্যাকিং, রুটিন ও ক্লাস',
+                  label: 'সিলেবাস',
+                  sub: 'অগ্রগতি ট্র্যাক',
+                  onClick: onOpenSyllabus,
+                  Icon: ClipboardCheck,
+                  cardCls:
+                    'border-line bg-canvas/55 hover:border-emerald-brand/70 hover:bg-emerald-tint/45',
+                  iconCls: 'bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand',
+                  titleCls: '',
+                }
+              : null,
+            {
+              id: 'animations',
+              group: 'ট্র্যাকিং, রুটিন ও ক্লাস',
+              label: 'অ্যানিমেশন',
+              sub: 'ভিডিও ক্লাস',
+              onClick: onOpenAnimations,
+              Icon: Film,
+              cardCls: 'border-line bg-canvas/55 hover:border-brass/70 hover:bg-brass-tint/45',
+              iconCls: 'bg-brass-tint/70 border border-brass/30 text-brass',
+              titleCls: '',
+            },
+          ].filter((x): x is NonNullable<typeof x> => Boolean(x));
 
-          {shelfTab === 'tools' ? (
-            <div className="space-y-3.5">
-              {/* Group 1: Revision & AI */}
-              <div className="space-y-2">
-                <p className="text-[11px] font-bold text-ink-soft px-0.5">
-                  রিভিশন ও AI সহায়তা
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {onOpenAiTutor && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenAiTutor()}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-emerald-brand/45 bg-emerald-tint/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand hover:bg-emerald-tint/85 active:scale-[0.98] cursor-pointer"
-                    >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-deep text-[#f0d07a]">
-                        <Sparkles className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-bold leading-tight text-emerald-deep dark:text-emerald-200">
-                          AI টিউটর
-                        </p>
-                        <p className="truncate text-[10.5px] text-ink-soft">লাইভ চ্যাট</p>
-                      </div>
-                    </button>
-                  )}
+          const gameItems = (
+            [
+              { id: 'spin', label: 'ডেইলি স্পিন', sub: 'বোনাস XP', Icon: Gift, tone: 'text-warn bg-warn-bg border-warn-line' },
+              { id: 'sprint', label: 'র‍্যাপিড স্প্রিন্ট', sub: '৬০ সে. চ্যালেঞ্জ', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+              { id: 'word', label: 'শব্দ ধাঁধা', sub: 'শূন্যস্থান পূরণ', Icon: SpellCheck, tone: 'text-emerald-brand bg-emerald-tint/60 border-ok-line' },
+              { id: 'memory', label: 'মেমোরি ম্যাচ', sub: 'সাল ও লেখক', Icon: Grid2x2, tone: 'text-brass bg-brass-tint/50 border-brass-line' },
+              { id: 'timeline', label: 'টাইমলাইন', sub: 'ইতিহাস ক্রম', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+              { id: 'tf', label: 'সত্য/মিথ্যা', sub: '৫ সেকেন্ডে উত্তর', Icon: Swords, tone: 'text-warn bg-warn-bg border-warn-line' },
+              { id: 'ghost', label: 'Ghost ডুয়েল', sub: 'নিজের সাথে রেস', Icon: Swords, tone: 'text-bad bg-bad-bg border-bad/25' },
+              { id: 'swipe', label: 'সোয়াইপ কার্ড', sub: 'দ্রুত রিভিশন', Icon: Layers, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
+            ] as const
+          ).filter((g) => matchesQuery(g.label, g.sub, 'গেম game'));
 
+          const filteredToolItems = toolItems.filter((t) => matchesQuery(t.label, t.sub, t.group));
+
+          return (
+            <div className="surface-card rounded-2xl p-3.5 sm:p-4 space-y-3">
+              {/* Collapsible Drawer Header Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep border border-emerald-brand/20">
+                    <LayoutGrid className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-xs sm:text-[13.5px] font-extrabold text-ink truncate">
+                      সব স্টাডি টুলস ও গেমস
+                    </h3>
+                    <p className="text-[11px] text-ink-soft tabular-nums">
+                      {toBanglaDigits(totalToolsCount)}টি টুল · {toBanglaDigits(9)}টি গেম ও প্রশ্নব্যাংক
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={onOpenMistakeNotebook}
-                    className={`flex min-h-[48px] items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-ink transition-all active:scale-[0.98] cursor-pointer ${
-                      dueMistakeCount > 0
-                        ? 'border-bad/45 bg-bad-bg/70 hover:border-bad/70 hover:bg-bad-bg/90'
-                        : 'border-line bg-canvas/55 hover:border-bad/45 hover:bg-bad-bg/45'
+                    onClick={() => {
+                      setLibraryMode('bank');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-line bg-canvas/70 px-2.5 text-[11.5px] font-bold text-emerald-brand hover:border-emerald-brand/50 transition-colors cursor-pointer"
+                  >
+                    <span>প্রশ্নব্যাংক</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleToolsDrawer()}
+                    aria-expanded={drawerExpanded}
+                    className={`inline-flex h-8 items-center gap-1 rounded-xl px-3 text-[11.5px] font-extrabold transition-colors cursor-pointer ${
+                      drawerExpanded
+                        ? 'bg-emerald-deep text-[#f0d07a]'
+                        : 'border border-emerald-brand/35 bg-emerald-tint/60 text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#f0d07a]'
                     }`}
                   >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-bad-bg border border-bad/25 text-bad">
-                      <BookOpenCheck className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12px] font-bold leading-tight">ভুল খাতা</p>
-                      <p className={`truncate text-[10.5px] font-medium tabular-nums ${dueMistakeCount > 0 ? 'text-bad font-semibold' : 'text-ink-soft'}`}>
-                        {dueMistakeCount > 0
-                          ? `আজ ${toBanglaDigits(dueMistakeCount)}টি বাকি`
-                          : `${toBanglaDigits(mistakeCount)}টি সংরক্ষিত`}
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onStartBookmarkExam?.('exam')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
-                  >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
-                      <Bookmark className={`h-3.5 w-3.5 ${bookmarkedIds.length ? 'fill-current' : ''}`} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12px] font-bold leading-tight">বুকমার্ক</p>
-                      <p className="truncate text-[10.5px] text-ink-soft tabular-nums">
-                        {toBanglaDigits(bookmarkedIds.length)}টি প্রশ্ন
-                      </p>
-                    </div>
-                  </button>
-
-                  {onOpenRevisionBooklet && (
-                    <button
-                      type="button"
-                      onClick={onOpenRevisionBooklet}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
-                    >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
-                        <FileText className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-bold leading-tight">বুকলেট ও নোট</p>
-                        <p className="truncate text-[10.5px] text-ink-soft">PDF প্রিন্ট</p>
-                      </div>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Group 2: Exam & Practice */}
-              <div className="border-t border-line/70 pt-3 space-y-2">
-                <p className="text-[11px] font-bold text-ink-soft px-0.5">
-                  পরীক্ষা ও অনুশীলন
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {onOpenOmr && (
-                    <button
-                      type="button"
-                      onClick={onOpenOmr}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#cbb988] bg-[#fbf6e6] px-2.5 py-2 text-left text-[#1d231e] transition-all hover:border-emerald-brand active:scale-[0.98] dark:border-[#33483c] dark:bg-[#18211c] dark:text-[#ece5d2] cursor-pointer"
-                    >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint border border-emerald-brand/25 text-emerald-brand">
-                        <FileCheck2 className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-bold leading-tight">OMR পরীক্ষা</p>
-                        <p className="truncate text-[10.5px] opacity-75">বৃত্ত ভরাট</p>
-                      </div>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={onOpenChallengeModal}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
-                  >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
-                      <Swords className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12px] font-bold leading-tight">লাইভ চ্যালেঞ্জ</p>
-                      <p className="truncate text-[10.5px] text-ink-soft">বন্ধুর সাথে</p>
-                    </div>
-                  </button>
-
-                  {onOpenBcsArchive && (
-                    <button
-                      type="button"
-                      onClick={onOpenBcsArchive}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/45 active:scale-[0.98] cursor-pointer"
-                    >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand">
-                        <Archive className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-bold leading-tight">BCS আর্কাইভ</p>
-                        <p className="truncate text-[10.5px] text-ink-soft">বিগত সাল</p>
-                      </div>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setMathShortcutsOpen(true)}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/45 active:scale-[0.98] cursor-pointer"
-                  >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand">
-                      <Calculator className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12px] font-bold leading-tight">ম্যাথ শর্টকাট</p>
-                      <p className="truncate text-[10.5px] text-ink-soft">দ্রুত সূত্র</p>
-                    </div>
+                    <span>{drawerExpanded ? 'বন্ধ করুন' : 'সব দেখুন'}</span>
+                    {drawerExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
                   </button>
                 </div>
               </div>
 
-              {/* Group 3: Progress, Plan & Visual Classes */}
-              <div className="border-t border-line/70 pt-3 space-y-2">
-                <p className="text-[11px] font-bold text-ink-soft px-0.5">
-                  ট্র্যাকিং, রুটিন ও ক্লাস
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {onOpenWeaknessRadar && (
+              {/* Search Bar + Quick Pills when collapsed */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-soft" />
+                  <input
+                    type="text"
+                    value={toolQuery}
+                    onChange={(e) => setToolQuery(e.target.value)}
+                    placeholder="যেকোনো টুল বা গেম খুঁজুন (যেমন: OMR, BCS, স্পিন, শর্টকাট)..."
+                    className="w-full rounded-xl border border-line bg-canvas/65 pl-8 pr-8 py-1.5 text-xs text-ink placeholder:text-ink-soft focus:border-emerald-brand focus:outline-none"
+                  />
+                  {toolQuery && (
                     <button
                       type="button"
-                      onClick={onOpenWeaknessRadar}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
+                      onClick={() => setToolQuery('')}
+                      aria-label="খোঁজ মুছুন"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-soft hover:text-ink cursor-pointer"
                     >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
-                        <Activity className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-bold leading-tight">উইকনেস রাডার</p>
-                        <p className="truncate text-[10.5px] text-ink-soft">রেডিনেস স্কোর</p>
-                      </div>
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   )}
-
-                  {onOpenStudyPlanner && (
-                    <button
-                      type="button"
-                      onClick={onOpenStudyPlanner}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/45 active:scale-[0.98] cursor-pointer"
-                    >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand">
-                        <CalendarCheck2 className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-bold leading-tight">স্টাডি প্ল্যানার</p>
-                        <p className="truncate text-[10.5px] text-ink-soft">দৈনিক রুটিন</p>
-                      </div>
-                    </button>
-                  )}
-
-                  {onOpenSyllabus && (
-                    <button
-                      type="button"
-                      onClick={onOpenSyllabus}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-emerald-brand/70 hover:bg-emerald-tint/45 active:scale-[0.98] cursor-pointer"
-                    >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-tint/80 border border-emerald-brand/25 text-emerald-brand">
-                        <ClipboardCheck className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-bold leading-tight">সিলেবাস</p>
-                        <p className="truncate text-[10.5px] text-ink-soft">অগ্রগতি ট্র্যাক</p>
-                      </div>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={onOpenAnimations}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/55 px-2.5 py-2 text-left text-ink transition-all hover:border-brass/70 hover:bg-brass-tint/45 active:scale-[0.98] cursor-pointer"
-                  >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brass-tint/70 border border-brass/30 text-brass">
-                      <Film className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12px] font-bold leading-tight">অ্যানিমেশন</p>
-                      <p className="truncate text-[10.5px] text-ink-soft">ভিডিও ক্লাস</p>
-                    </div>
-                  </button>
                 </div>
-              </div>
-            </div>
-          ) : (
-            onOpenArena && (
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(
-                    [
-                      { id: 'spin', label: 'ডেইলি স্পিন', sub: 'বোনাস XP', Icon: Gift, tone: 'text-warn bg-warn-bg border-warn-line' },
-                      { id: 'sprint', label: 'র‍্যাপিড স্প্রিন্ট', sub: '৬০ সে. চ্যালেঞ্জ', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
-                      { id: 'word', label: 'শব্দ ধাঁধা', sub: 'শূন্যস্থান পূরণ', Icon: SpellCheck, tone: 'text-emerald-brand bg-emerald-tint/60 border-ok-line' },
-                      { id: 'memory', label: 'মেমোরি ম্যাচ', sub: 'সাল ও লেখক', Icon: Grid2x2, tone: 'text-brass bg-brass-tint/50 border-brass-line' },
-                      { id: 'timeline', label: 'টাইমলাইন', sub: 'ইতিহাস ক্রম', Icon: Clock, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
-                      { id: 'tf', label: 'সত্য/মিথ্যা', sub: '৫ সেকেন্ডে উত্তর', Icon: Swords, tone: 'text-warn bg-warn-bg border-warn-line' },
-                      { id: 'ghost', label: 'Ghost ডুয়েল', sub: 'নিজের সাথে রেস', Icon: Swords, tone: 'text-bad bg-bad-bg border-bad/25' },
-                      { id: 'swipe', label: 'সোয়াইপ কার্ড', sub: 'দ্রুত রিভিশন', Icon: Layers, tone: 'text-emerald-deep bg-emerald-tint border-ok-line' },
-                    ] as const
-                  ).map(({ id, label, sub, Icon, tone }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onOpenArena(id)}
-                      className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/65 px-2.5 py-2 text-left transition-colors hover:border-emerald-brand/60 hover:bg-emerald-tint/25 active:scale-[0.98] cursor-pointer"
-                    >
-                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${tone}`}>
-                        <Icon className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[12px] font-bold text-ink truncate leading-tight">{label}</p>
-                        <p className="text-[10.5px] text-ink-soft truncate">{sub}</p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenGames}
-                  className="group hero-surface flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-white transition-all hover:brightness-110 active:scale-[0.99] cursor-pointer"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Gamepad2 className="h-4 w-4 shrink-0 text-[#f0d07a]" />
-                    <span className="truncate text-xs sm:text-[13px] font-bold">
-                      গেম ঘর — আরও গেম তালিকা খুলুন
-                    </span>
+
+                {!drawerExpanded && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                    {onOpenAiTutor && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAiTutor()}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-emerald-brand/35 bg-emerald-tint/60 px-2.5 text-[11px] font-bold text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#f0d07a] cursor-pointer"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        AI টিউটর
+                      </button>
+                    )}
+                    {onOpenOmr && (
+                      <button
+                        type="button"
+                        onClick={onOpenOmr}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-line bg-canvas/75 px-2.5 text-[11px] font-bold text-ink hover:border-emerald-brand/50 cursor-pointer"
+                      >
+                        <FileCheck2 className="h-3 w-3 text-emerald-brand" />
+                        OMR
+                      </button>
+                    )}
+                    {onOpenBcsArchive && (
+                      <button
+                        type="button"
+                        onClick={onOpenBcsArchive}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-line bg-canvas/75 px-2.5 text-[11px] font-bold text-ink hover:border-emerald-brand/50 cursor-pointer"
+                      >
+                        <Archive className="h-3 w-3 text-emerald-brand" />
+                        BCS
+                      </button>
+                    )}
+                    {onOpenArena && (
+                      <button
+                        type="button"
+                        onClick={onOpenGames}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-brass-line bg-brass-tint/55 px-2.5 text-[11px] font-bold text-[#7c5308] dark:text-[#f0d07a] cursor-pointer"
+                      >
+                        <Gamepad2 className="h-3 w-3" />
+                        গেম ঘর
+                      </button>
+                    )}
                   </div>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-[#f0d07a] transition-transform group-hover:translate-x-0.5" />
-                </button>
+                )}
               </div>
-            )
-          )}
-        </div>
-      </section>
 
-      {/* Smart Spaced Repetition Schedule Card (3 · 7 · 14 days) */}
-      {dueMistakeCount > 0 && (
-        <div className="surface-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-brass-line bg-gradient-to-r from-brass-tint/45 via-surface to-surface px-4 py-3.5 sm:px-5">
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brass-tint border border-brass-line text-warn">
-              <RotateCcw className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[11.5px] font-bold text-warn flex items-center gap-1.5">
-                <span>স্মার্ট রিভিশন সূচি (৩ · ৭ · ১৪ দিন)</span>
-              </p>
-              <p className="mt-0.5 text-sm font-bold text-ink">
-                আজকের রিভিশন: {toBanglaDigits(dueMistakeCount)}টি ভুল প্রশ্ন প্রস্তুত
-              </p>
-              <p className="text-[11.5px] text-ink-muted">
-                মনে রাখার সঠিক সময়ে সিস্টেম প্রশ্নগুলো আলাদা করেছে — এক ক্লিকে রিভিশন শুরু করুন।
-              </p>
+              {/* Expanded Tools & Games Grid */}
+              {drawerExpanded && (
+                <div className="space-y-3.5 border-t border-line/70 pt-3">
+                  {!queryNorm && onOpenArena && (
+                    <div className="inline-flex rounded-xl border border-line bg-canvas p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setShelfTab('tools')}
+                        className={`rounded-lg px-3 py-1.5 text-[11.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                          shelfTab === 'tools'
+                            ? 'bg-emerald-deep text-white shadow-xs'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        স্টাডি টুলস ({toBanglaDigits(totalToolsCount)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShelfTab('games')}
+                        className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                          shelfTab === 'games'
+                            ? 'bg-emerald-deep text-white shadow-xs'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>মিনি-গেম ({toBanglaDigits(9)})</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {(queryNorm || shelfTab === 'tools') && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {filteredToolItems.map((item) => {
+                        const Icon = item.Icon;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={item.onClick}
+                            className={`flex min-h-[48px] items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-ink transition-all active:scale-[0.98] cursor-pointer ${item.cardCls}`}
+                          >
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${item.iconCls}`}
+                            >
+                              <Icon className="h-3.5 w-3.5" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className={`truncate text-[12px] font-bold leading-tight ${item.titleCls}`}>
+                                {item.label}
+                              </p>
+                              <p className="truncate text-[10.5px] text-ink-soft">{item.sub}</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {onOpenArena && (queryNorm || shelfTab === 'games') && gameItems.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {gameItems.map(({ id, label, sub, Icon, tone }) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => onOpenArena(id)}
+                            className="flex min-h-[48px] items-center gap-2 rounded-xl border border-line bg-canvas/65 px-2.5 py-2 text-left transition-colors hover:border-emerald-brand/60 hover:bg-emerald-tint/25 active:scale-[0.98] cursor-pointer"
+                          >
+                            <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${tone}`}>
+                              <Icon className="h-3.5 w-3.5" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[12px] font-bold text-ink truncate leading-tight">{label}</p>
+                              <p className="text-[10.5px] text-ink-soft truncate">{sub}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onOpenGames}
+                        className="group hero-surface flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-white transition-all hover:brightness-110 active:scale-[0.99] cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Gamepad2 className="h-4 w-4 shrink-0 text-[#f0d07a]" />
+                          <span className="truncate text-xs sm:text-[13px] font-bold">
+                            গেম ঘর — সব গেমের তালিকা খুলুন
+                          </span>
+                        </div>
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[#f0d07a] transition-transform group-hover:translate-x-0.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {queryNorm && filteredToolItems.length === 0 && gameItems.length === 0 && (
+                    <p className="py-4 text-center text-xs text-ink-soft">
+                      "{toolQuery}" নামে কোনো টুল বা গেম পাওয়া যায়নি।
+                    </p>
+                  )}
+
+                  {/* Quick Resource Actions tucked cleanly inside drawer */}
+                  {!queryNorm && (
+                    <div className="border-t border-line/70 pt-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                        <span className="font-bold text-ink">রিসোর্স ও দ্রুত অপশন</span>
+                        <span className="tabular-nums">
+                          {offlinePackCount > 0 ? `অফলাইন ${toBanglaDigits(offlinePackCount)}টি প্রশ্ন` : 'অধ্যয়ন সহায়ক'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {onOpenSubmitQuestion && (
+                          <button
+                            type="button"
+                            onClick={onOpenSubmitQuestion}
+                            className="btn-secondary w-full min-h-[36px] px-3 text-[11.5px]"
+                          >
+                            <FilePlus2 className="h-3.5 w-3.5 text-brass shrink-0" />
+                            <span className="truncate">প্রশ্ন জমা দিন</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={onOpenGuide}
+                          className="btn-secondary w-full min-h-[36px] px-3 text-[11.5px]"
+                        >
+                          <FileDown className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
+                          <span className="truncate">PDF গাইড</span>
+                        </button>
+                        {onSaveOfflinePack && (
+                          <button
+                            type="button"
+                            onClick={onSaveOfflinePack}
+                            className="btn-secondary w-full min-h-[36px] px-3 text-[11.5px]"
+                          >
+                            <Download className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
+                            <span className="truncate">অফলাইন প্যাক</span>
+                          </button>
+                        )}
+                        {onToggleFocusMode && (
+                          <button
+                            type="button"
+                            onClick={onToggleFocusMode}
+                            className={`w-full min-h-[36px] px-3 text-[11.5px] ${
+                              focusMode
+                                ? 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-ok-line bg-emerald-tint font-semibold text-emerald-deep cursor-pointer'
+                                : 'btn-secondary'
+                            }`}
+                            title="সাইডবার লুকিয়ে শান্ত পরিবেশে পড়ুন"
+                          >
+                            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{focusMode ? 'ফোকাস চালু' : 'ফোকাস মোড'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenMistakeNotebook}
-              className="btn-secondary h-9 px-3 text-xs whitespace-nowrap"
-            >
-              তালিকা দেখুন
-            </button>
-            <button
-              type="button"
-              onClick={onStartDueRevision || onOpenMistakeNotebook}
-              className="btn-primary h-9 px-3.5 text-xs whitespace-nowrap"
-            >
-              রিভিশন শুরু করুন
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Continue Reading */}
-      {continueState && questions.some((q) => q.id === continueState.questionId) && (
-        <button
-          type="button"
-          onClick={handleContinueJump}
-          className="surface-card surface-card-interactive flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left cursor-pointer"
-        >
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-emerald-brand">
-              যেখান থেকে থেমেছিলেন · {continueState.cat}
-            </p>
-            <p className="mt-0.5 truncate text-sm font-bold text-ink">
-              সর্বশেষ {toBanglaDigits(continueState.indexNumber)}নং প্রশ্ন থেকে আবার পড়ুন
-            </p>
-          </div>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-tint text-emerald-deep">
-            <ArrowRight className="h-4 w-4" />
-          </span>
-        </button>
-      )}
+          );
+        })()}
+      </section>
 
       {/* Always-visible National Contest & Today's Goal Banner */}
       <ContestCountdownBanner
@@ -1288,62 +1595,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
         )}
       </section>
-
-      {/* Consolidated Resources & Offline Pack Bar */}
-      <div className="surface-card rounded-2xl p-3.5 sm:p-4 text-sm overflow-hidden space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-          <span className="font-bold text-ink">রিসোর্স ও দ্রুত অপশন</span>
-          <span className="tabular-nums">
-            {offlinePackCount > 0 ? `অফলাইন ${toBanglaDigits(offlinePackCount)}টি প্রশ্ন` : 'অধ্যয়ন সহায়ক'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {onOpenSubmitQuestion && (
-            <button
-              type="button"
-              onClick={onOpenSubmitQuestion}
-              className="btn-secondary w-full min-h-[38px] px-3 text-[12px]"
-            >
-              <FilePlus2 className="h-3.5 w-3.5 text-brass shrink-0" />
-              <span className="truncate">প্রশ্ন জমা দিন</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenGuide}
-            className="btn-secondary w-full min-h-[38px] px-3 text-[12px]"
-          >
-            <FileDown className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
-            <span className="truncate">PDF গাইড</span>
-          </button>
-          {onSaveOfflinePack && (
-            <button
-              type="button"
-              onClick={onSaveOfflinePack}
-              className="btn-secondary w-full min-h-[38px] px-3 text-[12px]"
-            >
-              <Download className="h-3.5 w-3.5 text-emerald-brand shrink-0" />
-              <span className="truncate">অফলাইন প্যাক</span>
-            </button>
-          )}
-          {onToggleFocusMode && (
-            <button
-              type="button"
-              onClick={onToggleFocusMode}
-              className={`w-full min-h-[38px] px-3 text-[12px] ${
-                focusMode
-                  ? 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-ok-line bg-emerald-tint font-semibold text-emerald-deep cursor-pointer'
-                  : 'btn-secondary'
-              }`}
-              title="সাইডবার লুকিয়ে শান্ত পরিবেশে পড়ুন"
-            >
-              <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{focusMode ? 'ফোকাস চালু' : 'ফোকাস মোড'}</span>
-            </button>
-          )}
-        </div>
-      </div>
 
       {/* Admin Backup & Restore (kept cleanly on Home tab so Question Bank stays distraction-free) */}
       {isAdmin && (
@@ -1752,11 +2003,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setFlashcardsOpen(true)}
+              onClick={() => setSmartCardHub({ open: true, tab: 'bank' })}
               className="btn-brass h-9 px-3 text-xs whitespace-nowrap"
             >
               <Layers className="h-3.5 w-3.5 shrink-0" />
-              ফ্ল্যাশকার্ড ({toBanglaDigits(filteredQuestions.length)})
+              স্মার্ট কার্ড ({toBanglaDigits(filteredQuestions.length)})
             </button>
           </div>
         )}
@@ -2242,22 +2493,39 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       )}
 
-      {/* Feature 13: Flashcard Revision Modal */}
-      <FlashcardModal
-        open={flashcardsOpen}
-        onClose={() => setFlashcardsOpen(false)}
-        questions={filteredQuestions}
-        categoryLabel={
-          effectiveCat || (libQ ? `খোঁজ: "${libQ}"` : 'সকল বিষয়')
-        }
-        onReportMistake={onReportMistake}
-      />
       {/* Math Shortcut & Formula Flashcards Modal */}
       <MathShortcutModal
         open={mathShortcutsOpen}
         onClose={() => setMathShortcutsOpen(false)}
         onToast={onToast}
         isAdmin={isAdmin}
+      />
+      {/* Unified Smart Card Hub (Daily Vocab/Grammar + Question Bank Flashcards) */}
+      <DailyFlipDeckModal
+        open={smartCardHub.open}
+        initialTab={smartCardHub.tab}
+        onClose={() => setSmartCardHub((s) => ({ ...s, open: false }))}
+        questions={filteredQuestions}
+        allQuestions={questions}
+        categoryLabel={
+          effectiveCat || (libQ ? `খোঁজ: "${libQ}"` : 'সকল বিষয়')
+        }
+        onReportMistake={onReportMistake}
+        onToast={onToast}
+        onAwardDailyXp={() => {
+          onSaveStudySession?.({
+            d: Date.now(),
+            mode: 'practice',
+            total: 5,
+            c: 5,
+            w: 0,
+            s: 0,
+            score: 5,
+            neg: 0,
+            secs: 150,
+            cm: { 'ভোকাবুলারি ও ব্যাকরণ': [5, 5] },
+          });
+        }}
       />
     </div>
   );

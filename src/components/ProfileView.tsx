@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -14,6 +15,7 @@ import {
   Flag,
   Flame,
   Gamepad2,
+  Gift,
   History,
   KeyRound,
   Loader2,
@@ -24,6 +26,7 @@ import {
   MessageSquare,
   Printer,
   RefreshCw,
+  Share2,
   Shield,
   ShieldCheck,
   ShoppingBag,
@@ -31,6 +34,8 @@ import {
   Target,
   Trash2,
   Trophy,
+  UserPlus,
+  Users,
   X,
   Zap,
 } from 'lucide-react';
@@ -59,6 +64,12 @@ import {
   type UserStats,
 } from '../lib/gamification';
 import { OWNER_ADMIN_EMAIL } from '../lib/firebase';
+import {
+  buildReferralShareUrl,
+  CLAIMANT_REWARD_XP,
+  REFERRER_REWARD_XP,
+  type ReferralSummary,
+} from '../lib/referralApi';
 
 interface ProfileViewProps {
   user: User | null;
@@ -102,6 +113,10 @@ interface ProfileViewProps {
   onUpdateAvatarUrl?: (nextAvatarUrl: string) => Promise<void>;
   rewardsState?: UserRewardsState;
   onUpdateRewardsState?: (next: UserRewardsState) => Promise<void>;
+  referralSummary?: ReferralSummary | null;
+  referralLoading?: boolean;
+  pendingReferralCode?: string;
+  onClaimReferralCode?: (code: string) => Promise<void>;
   isAdmin?: boolean;
   onGoAdmin?: () => void;
   onToast?: (msg: string) => void;
@@ -159,6 +174,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onUpdateAvatarUrl,
   rewardsState,
   onUpdateRewardsState,
+  referralSummary,
+  referralLoading = false,
+  pendingReferralCode = '',
+  onClaimReferralCode,
   isAdmin = false,
   onGoAdmin,
   onToast,
@@ -192,8 +211,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [shopOpen, setShopOpen] = useState(false);
   const [posterSummary, setPosterSummary] = useState<StudyInsightsSummary | null>(null);
   const [milestoneShare, setMilestoneShare] = useState<SocialSharePayload | null>(null);
+  const [refCodeInput, setRefCodeInput] = useState(() => pendingReferralCode || '');
+  const [refClaimBusy, setRefClaimBusy] = useState(false);
+  const [refCopied, setRefCopied] = useState<'code' | 'link' | null>(null);
+
+  useEffect(() => {
+    if (pendingReferralCode && !refCodeInput) {
+      setRefCodeInput(pendingReferralCode);
+    }
+  }, [pendingReferralCode, refCodeInput]);
   const [showAllSubjects, setShowAllSubjects] = useState(false);
-  const [profileTab, setProfileTab] = useState<'performance' | 'rewards' | 'certificate' | 'account'>(
+  const [profileTab, setProfileTab] = useState<'performance' | 'rewards' | 'account'>(
     'performance',
   );
   const securitySectionRef = useRef<HTMLElement | null>(null);
@@ -872,17 +900,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       </section>
 
-      {/* Organized Profile Sub-Navigation Tabs */}
+      {/* Organized Profile 3-Tab Navigation */}
       <nav
         aria-label="প্রোফাইল বিভাগসমূহ"
-        className="surface-card grid grid-cols-4 gap-1 rounded-2xl p-1"
+        className="surface-card grid grid-cols-3 gap-1 rounded-2xl p-1"
       >
         {(
           [
-            { id: 'performance', label: 'পারফরম্যান্স', icon: Target },
-            { id: 'rewards', label: 'XP ও ব্যাজ', icon: ShoppingBag },
-            { id: 'certificate', label: 'সার্টিফিকেট', icon: Award },
-            { id: 'account', label: 'অ্যাকাউন্ট', icon: Shield },
+            { id: 'performance', label: 'আমার স্কোর ও র‍্যাংক', icon: Target },
+            { id: 'rewards', label: 'অর্জন ও XP শপ', icon: ShoppingBag },
+            { id: 'account', label: 'অ্যাকাউন্ট ও নিরাপত্তা', icon: Shield },
           ] as const
         ).map((t) => {
           const Icon = t.icon;
@@ -1132,14 +1159,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         onOpenMilestonePoster={(summary) => setPosterSummary(summary)}
       />
 
-      {/* Daily Secret Badges & Streak Freeze */}
-      <StreakFreezeBadgesCard
-        streak={stats.streak}
-        bestStreak={stats.bestStreak}
-        sessionsCount={stats.sessionsCount}
-        onToast={onToast}
-      />
-
       {/* BCS Syllabus Coverage */}
       {onOpenSyllabus && (
         <section className="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1180,7 +1199,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </>
       )}
 
-      {/* TAB 2: XP Rewards Shop, Streak Freeze & Achievements */}
+      {/* TAB 2: XP Rewards Shop, Streak Freeze, Achievements & Certificate */}
       {profileTab === 'rewards' && (
         <>
           {onUpdateRewardsState && (
@@ -1213,6 +1232,227 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
             </section>
           )}
+
+          {/* Invite & Earn Referral Card */}
+          <section className="surface-card rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-deep text-[#f0d07a]">
+                  <Gift className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-[15px] font-extrabold text-ink">
+                    বন্ধু ইনভাইট ও বোনাস XP
+                  </h3>
+                  <p className="mt-0.5 text-xs text-ink-muted leading-snug">
+                    প্রতি বন্ধুর প্রথম জয়েনে আপনি পাবেন{' '}
+                    <strong className="text-emerald-deep dark:text-[#7de0b7] tabular-nums">
+                      +{toBanglaDigits(REFERRER_REWARD_XP)} XP
+                    </strong>{' '}
+                    এবং আপনার বন্ধু পাবেন{' '}
+                    <strong className="text-warn tabular-nums">
+                      +{toBanglaDigits(CLAIMANT_REWARD_XP)} XP
+                    </strong>
+                  </p>
+                </div>
+              </div>
+              {referralSummary && (
+                <div className="flex items-center gap-2 shrink-0 text-xs font-bold tabular-nums">
+                  <span className="rounded-xl border border-emerald-brand/30 bg-emerald-tint/60 px-2.5 py-1 text-emerald-deep dark:bg-emerald-deep/40 dark:text-[#7de0b7]">
+                    <Users className="inline h-3.5 w-3.5 mr-1 -mt-0.5" />
+                    {toBanglaDigits(referralSummary.invitedCount)} জন
+                  </span>
+                  <span className="rounded-xl border border-brass-line bg-brass-tint/70 px-2.5 py-1 text-warn">
+                    +{toBanglaDigits(referralSummary.totalBonusXp)} XP
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {user ? (
+              referralLoading && !referralSummary ? (
+                <div className="flex items-center gap-2 rounded-xl border border-line bg-canvas/60 px-4 py-3 text-xs text-ink-muted">
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-brand" />
+                  <span>আপনার ইনভাইট কোড লোড হচ্ছে...</span>
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {referralSummary?.myCode && (
+                    <div className="rounded-2xl border border-emerald-brand/25 bg-emerald-tint/35 p-3.5 space-y-2.5 dark:bg-emerald-deep/20">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-bold text-ink-muted">আপনার নিজস্ব ইনভাইট কোড</p>
+                          <p className="mt-0.5 font-mono text-lg font-extrabold tracking-wider text-emerald-deep dark:text-[#f0d07a]">
+                            {referralSummary.myCode}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard
+                                ?.writeText(referralSummary.myCode)
+                                .then(() => {
+                                  setRefCopied('code');
+                                  onToast?.('রেফারেল কোড কপি হয়েছে!');
+                                  window.setTimeout(() => setRefCopied(null), 1800);
+                                })
+                                .catch(() => onToast?.('কপি করা যায়নি।'));
+                            }}
+                            className="inline-flex h-8 items-center gap-1 rounded-xl border border-line bg-surface px-2.5 text-[11px] font-bold text-ink hover:border-emerald-brand cursor-pointer"
+                          >
+                            {refCopied === 'code' ? (
+                              <Check className="h-3.5 w-3.5 text-ok" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                            কোড কপি
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const shareUrl = buildReferralShareUrl(referralSummary.myCode);
+                              void navigator.clipboard
+                                ?.writeText(shareUrl)
+                                .then(() => {
+                                  setRefCopied('link');
+                                  onToast?.('ইনভাইট লিংক কপি হয়েছে!');
+                                  window.setTimeout(() => setRefCopied(null), 1800);
+                                })
+                                .catch(() => onToast?.('লিংক কপি করা যায়নি।'));
+                            }}
+                            className="inline-flex h-8 items-center gap-1 rounded-xl bg-emerald-deep px-2.5 text-[11px] font-bold text-white hover:bg-emerald-hover cursor-pointer"
+                          >
+                            {refCopied === 'link' ? (
+                              <Check className="h-3.5 w-3.5 text-[#f0d07a]" />
+                            ) : (
+                              <Share2 className="h-3.5 w-3.5 text-[#f0d07a]" />
+                            )}
+                            লিংক কপি
+                          </button>
+                          {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const url = buildReferralShareUrl(referralSummary.myCode);
+                                void navigator
+                                  .share({
+                                    title: 'প্রজ্ঞাচর্চা — বিসিএস প্রস্তুতি',
+                                    text: `আমার ইনভাইট কোড ${referralSummary.myCode} ব্যবহার করে জয়েন করলে পাবে +${CLAIMANT_REWARD_XP} বোনাস XP!`,
+                                    url,
+                                  })
+                                  .catch(() => {
+                                    // ignore user cancel
+                                  });
+                              }}
+                              className="inline-flex h-8 items-center gap-1 rounded-xl border border-brass-line bg-brass-tint/70 px-2.5 text-[11px] font-bold text-ink cursor-pointer"
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                              শেয়ার
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Claim Referral Code Box or Already Claimed Banner */}
+                  {referralSummary?.claim ? (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-ok-line bg-ok-bg px-3.5 py-2.5 text-xs text-ok">
+                      <span className="font-semibold">
+                        <CheckCircle2 className="inline h-4 w-4 mr-1.5 -mt-0.5" />
+                        {referralSummary.claim.referrerName}-এর কোড ({referralSummary.claim.code}) ব্যবহার করে বোনাস পাওয়া গেছে
+                      </span>
+                      <span className="font-extrabold tabular-nums shrink-0">
+                        +{toBanglaDigits(referralSummary.claim.rewardXp)} XP
+                      </span>
+                    </div>
+                  ) : onClaimReferralCode ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = refCodeInput.trim();
+                        if (!trimmed || refClaimBusy) return;
+                        setRefClaimBusy(true);
+                        void onClaimReferralCode(trimmed)
+                          .then(() => setRefCodeInput(''))
+                          .finally(() => setRefClaimBusy(false));
+                      }}
+                      className="rounded-xl border border-line bg-canvas/55 p-3 space-y-2"
+                    >
+                      <label
+                        htmlFor="referral-claim-input"
+                        className="flex items-center gap-1.5 text-[11.5px] font-bold text-ink"
+                      >
+                        <UserPlus className="h-3.5 w-3.5 text-emerald-brand" />
+                        <span>কারও ইনভাইট কোড আছে? (+{toBanglaDigits(CLAIMANT_REWARD_XP)} XP পাবেন)</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="referral-claim-input"
+                          type="text"
+                          value={refCodeInput}
+                          onChange={(e) => setRefCodeInput(e.target.value.toUpperCase())}
+                          placeholder="যেমন: PRG8K4M2"
+                          maxLength={12}
+                          className="h-9 flex-1 min-w-0 rounded-xl border border-line bg-surface px-3 font-mono text-xs font-bold uppercase tracking-wider text-ink placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:font-normal placeholder:text-ink-soft focus:border-emerald-brand focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={refClaimBusy || !refCodeInput.trim()}
+                          className="btn-primary h-9 px-3.5 text-xs shrink-0 disabled:opacity-50"
+                        >
+                          {refClaimBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            'সংগ্রহ করুন'
+                          )}
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  {/* Invited Friends List */}
+                  {referralSummary && referralSummary.invitedFriends.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-bold text-ink-muted">
+                        আপনার আমন্ত্রণে যোগ দিয়েছেন ({toBanglaDigits(referralSummary.invitedFriends.length)})
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {referralSummary.invitedFriends.slice(0, 8).map((friend) => (
+                          <div
+                            key={friend.claimantUid}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas/50 px-3 py-2 text-xs"
+                          >
+                            <span className="font-semibold text-ink truncate">{friend.claimantName}</span>
+                            <span className="shrink-0 font-extrabold text-emerald-deep dark:text-[#7de0b7] tabular-nums">
+                              +{toBanglaDigits(friend.rewardXp)} XP
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-canvas/55 px-4 py-3">
+                <p className="text-xs text-ink-muted leading-snug">
+                  {pendingReferralCode
+                    ? `আপনার রেফারেল কোড (${pendingReferralCode}) সংরক্ষিত আছে — এখন লগইন করলেই +${toBanglaDigits(CLAIMANT_REWARD_XP)} বোনাস XP নিতে পারবেন!`
+                    : 'লগইন করলে আপনার নিজস্ব ইনভাইট কোড তৈরি হবে এবং বন্ধুদের সাথে শেয়ার করে বোনাস XP পাবেন।'}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenLogin}
+                  className="btn-primary h-9 px-3.5 text-xs shrink-0"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  লগইন করুন
+                </button>
+              </div>
+            )}
+          </section>
 
           {/* Daily Secret Badges & Streak Freeze */}
           <StreakFreezeBadgesCard
@@ -1272,55 +1512,53 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               })}
             </div>
           </section>
+
+          {/* Official Membership Certificate Card */}
+          <section className="rounded-3xl border border-brass-line/85 bg-gradient-to-br from-brass-tint/75 via-surface to-surface p-6 space-y-4 shadow-xs dark:from-brass/14 dark:via-surface dark:to-surface dark:border-brass/30">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-[#f0d07a] shadow-sm">
+                  <Award className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-base sm:text-[17px] font-bold text-emerald-deep dark:text-ink">
+                    অফিসিয়াল সদস্যপদ সনদ
+                  </h3>
+                  <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                    {user
+                      ? 'আপনার নাম ও যাচাইযোগ্য সনদ নম্বরসহ প্রজ্ঞাচর্চার ডিজিটাল সার্টিফিকেট প্রিভিউ ও ডাউনলোড করুন।'
+                      : 'আপনার নিজস্ব নামে অফিসিয়াল সার্টিফিকেট তৈরি ও ডাউনলোড করতে আগে লগইন করুন।'}
+                  </p>
+                </div>
+              </div>
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => setCertOpen(true)}
+                  className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  সনদ দেখুন ও ডাউনলোড
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenLogin}
+                  className="btn-secondary h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  লগইন করুন
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-ink-muted border-t border-brass-line/50 pt-3">
+              প্রতিটি সনদে কিউআর/ভেরিফিকেশন আইডি থাকে, যা অ্যাপের ভেরিফিকেশন লিংক থেকে যাচাই করা যায়।
+            </p>
+          </section>
         </>
       )}
 
-      {/* TAB 3: Membership Certificate */}
-      {profileTab === 'certificate' && (
-        <section className="rounded-3xl border border-brass-line/85 bg-gradient-to-br from-brass-tint/75 via-surface to-surface p-6 space-y-4 shadow-xs dark:from-brass/14 dark:via-surface dark:to-surface dark:border-brass/30">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-deep text-[#f0d07a] shadow-sm">
-                <Award className="h-6 w-6" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-base sm:text-[17px] font-bold text-emerald-deep dark:text-ink">
-                  অফিসিয়াল সদস্যপদ সনদ
-                </h3>
-                <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
-                  {user
-                    ? 'আপনার নাম ও যাচাইযোগ্য সনদ নম্বরসহ প্রজ্ঞাচর্চার ডিজিটাল সার্টিফিকেট প্রিভিউ ও ডাউনলোড করুন।'
-                    : 'আপনার নিজস্ব নামে অফিসিয়াল সার্টিফিকেট তৈরি ও ডাউনলোড করতে আগে লগইন করুন।'}
-                </p>
-              </div>
-            </div>
-            {user ? (
-              <button
-                type="button"
-                onClick={() => setCertOpen(true)}
-                className="btn-brass h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
-              >
-                <Download className="h-3.5 w-3.5" />
-                সনদ দেখুন ও ডাউনলোড
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="btn-secondary h-10 rounded-xl px-5 text-xs shrink-0 self-start sm:self-center"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                লগইন করুন
-              </button>
-            )}
-          </div>
-          <p className="text-xs text-ink-muted border-t border-brass-line/50 pt-3">
-            প্রতিটি সনদে কিউআর/ভেরিফিকেশন আইডি থাকে, যা অ্যাপের ভেরিফিকেশন লিংক থেকে যাচাই করা যায়।
-          </p>
-        </section>
-      )}
-
-      {/* TAB 4: Account, Security & Contact Feedback */}
+      {/* TAB 3: Account, Security & Contact Feedback */}
       {profileTab === 'account' && (
         <>
       <section ref={securitySectionRef} className="surface-card rounded-2xl p-6 space-y-4">
