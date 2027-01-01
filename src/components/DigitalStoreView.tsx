@@ -161,35 +161,63 @@ export const ProductPosterCover: React.FC<{
     );
   }
 
+  const metaBadge =
+    product.type === 'pdf'
+      ? product.pageCount > 0
+        ? `${toBanglaDigits(product.pageCount)} পৃষ্ঠা`
+        : product.fileSizeLabel || 'A4 PDF'
+      : (() => {
+          const totalLessons = getStoreProductTotalLessons(product);
+          return totalLessons > 0 ? `${toBanglaDigits(totalLessons)}টি লেসন` : 'পূর্ণাঙ্গ কোর্স';
+        })();
+
   return (
     <div
       className={`relative flex w-full flex-col justify-between overflow-hidden p-4 sm:p-5 text-white ${tone.bg} ${
         compact ? 'aspect-[16/9]' : 'aspect-[16/10]'
       }`}
     >
-      {/* Subtle geometric ornament */}
-      <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full border border-white/10" />
-      <div className="pointer-events-none absolute -right-4 -top-4 h-20 w-20 rounded-full border border-[#f0d07a]/20" />
-      <div className="pointer-events-none absolute bottom-0 right-0 left-0 h-1/2 bg-gradient-to-t from-black/25 to-transparent" />
+      {/* Luxury ambient sheen & fine editorial frame */}
+      <div className="pointer-events-none absolute inset-2.5 rounded-xl border border-[#f0d07a]/18" />
+      <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[#f0d07a]/12 blur-2xl" />
+      <div className="pointer-events-none absolute -left-10 -bottom-10 h-32 w-32 rounded-full bg-black/25 blur-xl" />
+      <div className="pointer-events-none absolute bottom-0 right-0 left-0 h-2/3 bg-gradient-to-t from-black/38 via-black/10 to-transparent" />
+
+      {/* Crisp watermarked brand emblem */}
+      <img
+        src="./icon-192.png"
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none absolute right-5 top-1/2 h-24 w-24 sm:h-28 sm:w-28 -translate-y-1/2 rounded-3xl border border-[#f0d07a]/20 object-cover opacity-[0.22] mix-blend-luminosity shadow-2xl transition-transform duration-500 group-hover:scale-105 group-hover:opacity-[0.3]"
+        loading="lazy"
+      />
 
       <div className="relative z-10 flex items-center justify-between gap-2">
-        <span className={`text-[11px] font-bold tracking-wide opacity-90 ${tone.accent}`}>
+        <span className="inline-flex items-center gap-1 rounded-md border border-[#f0d07a]/30 bg-black/20 px-2 py-0.5 text-[10.5px] font-bold tracking-wide text-[#f7e097] backdrop-blur-xs">
           {product.type === 'animation_bundle' ? 'কোর্স প্যাক' : 'PDF নোট'}
+        </span>
+        <span className="rounded-md bg-black/25 px-2 py-0.5 text-[10px] font-semibold text-white/90 tabular-nums backdrop-blur-xs">
+          {metaBadge}
         </span>
       </div>
 
-      <div className="relative z-10 mt-auto">
-        <p className={`text-[11px] font-semibold opacity-90 ${tone.accent}`}>
+      <div className="relative z-10 mt-auto max-w-[82%]">
+        <p className={`text-[11px] font-semibold opacity-95 ${tone.accent}`}>
           {product.topic}
         </p>
         <h4
-          className={`mt-1 font-extrabold leading-snug line-clamp-2 ${
-            compact ? 'text-[14px]' : 'text-[16px] sm:text-[17px]'
+          className={`mt-1 font-extrabold leading-snug line-clamp-2 drop-shadow-[0_1px_6px_rgba(0,0,0,0.28)] ${
+            compact ? 'text-[14px]' : 'text-[16px] sm:text-[17.5px]'
           }`}
         >
           {product.title}
         </h4>
-        <div className={`mt-2.5 h-[2px] w-10 rounded-full ${tone.line}`} />
+        <div className="mt-2.5 flex items-center gap-2">
+          <div className={`h-[2px] w-10 rounded-full ${tone.line}`} />
+          <span className="text-[9.5px] font-semibold tracking-wider text-white/65">
+            প্রজ্ঞাচর্চা
+          </span>
+        </div>
       </div>
     </div>
   );

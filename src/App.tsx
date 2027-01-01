@@ -3950,7 +3950,7 @@ export default function App() {
     groupHeader?: string;
   }[] = [
     { id: 'lib', label: 'Home', bn: 'প্রস্তুতি ও প্রশ্নব্যাংক', mobileBn: 'হোম', icon: Home, groupHeader: 'শেখা ও প্রস্তুতি' },
-    { id: 'exam', label: 'Exam', bn: 'পরীক্ষা ও মডেল টেস্ট', icon: ClipboardCheck },
+    { id: 'exam', label: 'Exam', bn: 'পরীক্ষা ও মডেল টেস্ট', mobileBn: 'পরীক্ষা', icon: ClipboardCheck },
     { id: 'blog', label: 'Blog', bn: 'ব্লগ ও টিপস', icon: Newspaper },
     ...(canSeeStoreUi
       ? [
@@ -3964,9 +3964,9 @@ export default function App() {
         ]
       : []),
     { id: 'contest', label: 'Contest', bn: 'লাইভ প্রতিযোগিতা', mobileBn: 'কনটেস্ট', icon: Award, groupHeader: 'প্রতিযোগিতা ও রেকর্ড' },
-    { id: 'rank', label: 'Leaderboard', bn: 'র‍্যাংকিং', icon: Trophy },
-    { id: 'hist', label: 'History', bn: 'পরীক্ষার ইতিহাস', icon: History },
-    { id: 'profile', label: 'Profile', bn: 'প্রোফাইল ও লক্ষ্য', icon: UserIcon, groupHeader: 'অ্যাকাউন্ট' },
+    { id: 'rank', label: 'Leaderboard', bn: 'র‍্যাংকিং', mobileBn: 'র‍্যাংকিং', icon: Trophy },
+    { id: 'hist', label: 'History', bn: 'পরীক্ষার ইতিহাস', mobileBn: 'ইতিহাস', icon: History },
+    { id: 'profile', label: 'Profile', bn: 'প্রোফাইল ও লক্ষ্য', mobileBn: 'প্রোফাইল', icon: UserIcon, groupHeader: 'অ্যাকাউন্ট' },
     // Strictly visible only when verified owner email (nafitheqa@gmail.com) is signed in
     ...(isAdmin
       ? [
@@ -3974,6 +3974,7 @@ export default function App() {
             id: 'up' as TabId,
             label: 'Admin',
             bn: 'অ্যাডমিন প্যানেল',
+            mobileBn: 'অ্যাডমিন',
             icon: Shield,
           },
         ]
@@ -4051,7 +4052,7 @@ export default function App() {
   return (
     <div
       className={`min-h-screen bg-canvas text-ink ${
-        focusMode ? 'pb-12' : 'pb-24 lg:pb-10'
+        focusMode ? 'pb-12' : 'pb-32 lg:pb-12'
       } ${revisionBookletOpen ? 'no-print' : ''}`}
     >
       <FocusPomodoroBar
@@ -4138,7 +4139,7 @@ export default function App() {
                     onClick={() => setPomodoroOpen((v) => !v)}
                     aria-label="পমোডোরো টাইমার"
                     title="পমোডোরো টাইমার"
-                    className={`flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                    className={`flex h-[32px] w-[32px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                       pomodoroOpen
                         ? 'bg-white/18 text-[#f0d07a]'
                         : 'text-white/88 hover:bg-white/12 hover:text-white'
@@ -4174,7 +4175,7 @@ export default function App() {
                               ? 'থিম: রাত (ক্লিকে রয়্যাল মিডনাইট)'
                               : 'থিম: রয়্যাল মিডনাইট (ক্লিকে দিন)'
                     }
-                    className="flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                    className="flex h-[32px] w-[32px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/88 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                   >
                     {theme === 'midnight' ? (
                       <Star className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px] text-[#f2c862]" strokeWidth={2} />
@@ -4189,31 +4190,15 @@ export default function App() {
                     )}
                   </button>
 
-                  {/* Admin Quick Icon & Notification (owner admin only — always visible on mobile header & Profile) */}
+                  {/* Admin Notification Bell (Admin Panel button lives cleanly in Profile & desktop sidebar) */}
                   {isAdmin && (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => goTab('up')}
-                        aria-label="অ্যাডমিন প্যানেল"
-                        title="অ্যাডমিন প্যানেল"
-                        className={`flex md:hidden relative h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${
-                          activeTab === 'up'
-                            ? 'bg-white/18 text-[#f0d07a]'
-                            : 'text-[#f0d07a] hover:bg-white/12 hover:text-white'
-                        }`}
-                      >
-                        <Shield className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px]" strokeWidth={2} />
-                        {unreadFeedbackCount > 0 && (
-                          <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[#f0d07a]" />
-                        )}
-                      </button>
                       <button
                         type="button"
                         onClick={() => setAdminNotifOpen(true)}
                         aria-label="অ্যাডমিন নোটিফিকেশন"
                         title="ইউজার টিকেট ও নোটিফিকেশন"
-                        className="relative flex h-[30px] w-[30px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                        className="relative flex h-[32px] w-[32px] min-[380px]:h-[34px] min-[380px]:w-[34px] sm:h-[36px] sm:w-[36px] shrink-0 items-center justify-center rounded-xl text-white/85 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                       >
                         <Bell className="h-[16px] w-[16px] min-[380px]:h-[17px] min-[380px]:w-[17px] sm:h-[18px] sm:w-[18px]" strokeWidth={2} />
                         {unseenAdminNotifCount > 0 && (

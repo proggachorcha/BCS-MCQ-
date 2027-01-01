@@ -18,13 +18,13 @@
   --color-ink-muted: #5d4d38;
   --color-ink-soft: #7c684d;
 
-  --color-emerald-deep: #064e3b;
-  --color-emerald-brand: #05694b;
-  --color-emerald-hover: #04523b;
-  --color-emerald-tint: #eaf1e6;
-  --color-brass: #b87c18;
-  --color-brass-tint: #fceec9;
-  --color-brass-line: #e3c17a;
+  --color-emerald-deep: #064c34;
+  --color-emerald-brand: #086346;
+  --color-emerald-hover: #053e2a;
+  --color-emerald-tint: #e8f1eb;
+  --color-brass: #c58e28;
+  --color-brass-tint: #fbf0cf;
+  --color-brass-line: #e2c179;
 
   --color-ok: #0d6842;
   --color-ok-bg: #e8f1e4;
@@ -290,11 +290,11 @@
 
 @layer components {
   .hero-surface {
-    background-color: #064e3b;
+    background-color: #064c34;
     background-image:
-      radial-gradient(500px 260px at 96% -10%, rgba(235, 180, 68, 0.3), transparent 66%),
-      linear-gradient(145deg, #053b2c 0%, #06533d 54%, #0d6a49 100%);
-    box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.2), var(--shadow-hero);
+      radial-gradient(500px 260px at 96% -10%, rgba(223, 176, 75, 0.28), transparent 66%),
+      linear-gradient(145deg, #043927 0%, #064c34 52%, #0a684a 100%);
+    box-shadow: inset 0 1px 0 rgba(250, 230, 164, 0.22), var(--shadow-hero);
   }
 
   html.dark[data-theme="midnight"] .hero-surface {
@@ -306,18 +306,18 @@
   }
 
   .nav-glass-surface {
-    background-color: color-mix(in srgb, var(--color-surface) 84%, transparent);
-    backdrop-filter: blur(18px) saturate(155%);
-    -webkit-backdrop-filter: blur(18px) saturate(155%);
-    border-color: color-mix(in srgb, var(--color-brass-line) 55%, var(--color-line));
-    box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.45), 0 8px 30px -10px rgba(36, 27, 17, 0.12);
+    background-color: color-mix(in srgb, var(--color-surface) 95%, transparent);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    border-color: color-mix(in srgb, var(--color-brass-line) 62%, var(--color-line));
+    box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.6), 0 -4px 24px -8px rgba(6, 76, 52, 0.14);
     transition: background-color 180ms ease, box-shadow 200ms ease, border-color 180ms ease;
   }
 
   html.dark .nav-glass-surface {
-    background-color: color-mix(in srgb, var(--color-surface) 78%, transparent);
-    border-color: color-mix(in srgb, var(--color-brass) 24%, var(--color-line));
-    box-shadow: inset 0 1px 0 rgba(240, 208, 122, 0.12), 0 10px 32px -10px rgba(0, 0, 0, 0.55);
+    background-color: color-mix(in srgb, var(--color-surface) 92%, transparent);
+    border-color: color-mix(in srgb, var(--color-brass) 28%, var(--color-line));
+    box-shadow: inset 0 1px 0 rgba(240, 208, 122, 0.14), 0 -6px 28px -8px rgba(0, 0, 0, 0.6);
   }
 
   .nav-glass-scrolled {
